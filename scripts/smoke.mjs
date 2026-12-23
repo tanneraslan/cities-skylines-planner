@@ -39,7 +39,7 @@ try{
   }
   await btn('tab-Layers')
   if(!real){
-    for(const layer of ['districts','walk','cycle','zoning']){
+    for(const layer of ['districts','walk','cycle','zoning','power','pipe']){
       await btn('layer-'+layer)
       assert.equal(await page.locator('[data-action="layer-'+layer+'"]').getAttribute('aria-pressed'),'true')
     }

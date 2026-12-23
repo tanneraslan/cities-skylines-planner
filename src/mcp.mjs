@@ -41,16 +41,17 @@ register('get_drawing','Read full source ink, annotation or proposal including c
   if(!drawing)throw Error('Unknown drawing.')
   return {snapshot:p.snapshot,revision:p.revision,drawing}
 })
-register('map_window','Read saved network segments in a plan-coordinate box. Controls are [east,south,elevation]. IDs belong only to the returned snapshot. Node IDs encode saved connectivity. Bounding boxes may include nearby segments.',{bbox:bounds,...page,layer:z.enum(['roads','rails','waterways','paths','all']).default('all')},({bbox,offset,limit,layer})=>{
+register('map_window','Read saved network segments in a plan-coordinate box. Controls are [east,south,elevation]. IDs belong only to the returned snapshot. Node IDs encode saved connectivity. Bounding boxes may include nearby segments. Power and pipe layers cover standalone utility geometry. Capacity and active flow are unknown.',{bbox:bounds,...page,layer:z.enum(['roads','rails','waterways','paths','power','pipe','all']).default('all')},({bbox,offset,limit,layer})=>{
   if(bbox[2]<bbox[0]||bbox[3]<bbox[1])throw Error('Use [left,top,right,bottom].')
   const m=readManifest(),city=loadCity(m)
-  const extra=m.waterways&&['all','waterways','paths'].includes(layer)?JSON.parse(file(m,'waterways')):[]
-  const paths=m.paths&&['all','paths'].includes(layer)?JSON.parse(file(m,'paths')):[]
-  const list=city.network.concat(extra,paths).flatMap((s,i)=>{
+  const extra=m.waterways&&!['roads','rails'].includes(layer)?JSON.parse(file(m,'waterways')):[]
+  const paths=m.paths&&['all','paths','power','pipe'].includes(layer)?JSON.parse(file(m,'paths')):[]
+  const utilities=m.utilities&&['all','power','pipe'].includes(layer)?JSON.parse(file(m,'utilities')):[]
+  const list=city.network.concat(extra,paths,utilities).flatMap((s,i)=>{
     if(layer==='paths'?!['walk','cycle','shared'].includes(s.kind)&&!s.pedestrian&&!s.cycle:layer!=='all'&&s.kind!==layer)return []
     const c=cubicOf(s)
     if(!intersects(extents(c),bbox))return []
-    return [{id:'base-'+i,kind:s.kind,prefab:s.prefab,pedestrian:s.pedestrian,cycle:s.cycle,nodes:s.nodes,controls:c.map(([x,y],k)=>[x,y,s.pts[k*3+1]])}]
+    return [{id:'base-'+i,kind:s.kind,prefab:s.prefab,voltage:s.voltage,form:s.form,contents:s.contents,pedestrian:s.pedestrian,cycle:s.cycle,nodes:s.nodes,controls:c.map(([x,y],k)=>[x,y,s.pts[k*3+1]])}]
   })
   const segments=list.slice(offset,offset+limit).map(s=>{
     const {length,maxGrade,minRadius}=analyzeDesign([s.controls])

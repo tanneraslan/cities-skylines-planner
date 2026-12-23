@@ -3,6 +3,7 @@ import { check } from './archive.mjs';
 import { placesOf, linesOf, serviceCoverage } from './locations.mjs';
 import { laneModes, pathKind, roadModes } from './paths.mjs';
 import { zoningOf } from './landuse.mjs';
+import { utilityTemplate, utilityEdge } from './utilities.mjs';
 
 // CS II's serialization is an observed binary layout, not a supported public API.
 // Keep bounds strict. A rejected revision must leave the last good snapshot intact.
@@ -203,43 +204,49 @@ export function registry(p) {
 function networkData(blocks, archetypes, system) {
   const prefabs = registry(system('Game.Prefabs.PrefabSystem'));
   const lookup = new Map();
+  const utilityTemplates = new Map();
   for (const ar of archetypes) {
     if (!ar.count || !ar.types.has('Game.Prefabs.PrefabData')) continue;
     const indices = columns(ar, blocks)('Game.Prefabs.PrefabData', 4);
     for (let j = 0; j < ar.count; j++) {
       const prefab = prefabs[word(indices, j * 4)];
       if (prefab) lookup.set(ar.base + j, prefab);
+      const template = utilityTemplate(prefab, ar.types);
+      if (template) utilityTemplates.set(ar.base + j, template);
     }
   }
   const read = ar => columns(ar, blocks);
   const modes = laneModes(archetypes, read, lookup);
-  const network = [], waterways = [], paths = [];
+  const network = [], waterways = [], paths = [], utilities = [];
   let unresolved = 0;
   for (const ar of archetypes) {
     const has = type => ar.types.has('Game.Net.' + type);
     if (!ar.count || !has('Edge') || !has('Curve')) continue;
     const kind = has('TrainTrack') ? 'rails' : has('Road') ? 'roads' : has('Waterway') ? 'waterways' : null;
-    // Freestanding paths have no equivalent to the Road or TrainTrack tag.
+    // Freestanding paths and utility lines require explicit prefab evidence.
     if (!kind && (has('Marker') || ar.types.has('Game.Common.Owner') ||
-      !ar.types.has('Game.Prefabs.PrefabRef') || !modes.size)) continue;
+      !ar.types.has('Game.Prefabs.PrefabRef') || (!modes.size && !utilityTemplates.size))) continue;
     const parts = fields(blocks[ar.row]());
     const get = columns(ar, blocks, parts);
     const refs = get('Game.Prefabs.PrefabRef', 4, 4);
     if (!kind) {
       let candidate = false;
       for (let j = 0; j < ar.count && !candidate; j++) {
-        candidate = Boolean(pathKind(lookup.get(word(refs, j * 4)), modes.get(ar.base + j)));
+        const ref = word(refs, j * 4);
+        candidate = Boolean(utilityEdge(utilityTemplates.get(ref), ar.types) ||
+          pathKind(lookup.get(ref), modes.get(ar.base + j)));
       }
       if (!candidate) continue;
     }
     const nodes = get('Game.Net.Edge', 8);
     const curves = get('Game.Net.Curve', 48, 12);
-    check(ar.count + network.length + waterways.length + paths.length <= 500000, 'Too many edges');
+    check(ar.count + network.length + waterways.length + paths.length + utilities.length <= 500000, 'Too many edges');
     const scores = kind === 'roads' && serviceCoverage(ar, parts);
     for (let j = 0; j < ar.count; j++) {
-      const prefab = lookup.get(word(refs, 4 * j));
+      const ref = word(refs, 4 * j), prefab = lookup.get(ref);
       const lanes = modes.get(ar.base + j);
-      const resolvedKind = kind ?? pathKind(prefab, lanes);
+      const utility = kind ? null : utilityEdge(utilityTemplates.get(ref), ar.types);
+      const resolvedKind = kind ?? utility?.kind ?? pathKind(prefab, lanes);
       if (!resolvedKind) continue;
       const pts = Array.from({ length: 12 }, (_, k) => curves.readFloatLE(j * 48 + k * 4));
       check(pts.every((v, k) => Number.isFinite(v) && Math.abs(v) <= (k % 3 === 1 ? 8192 : 65536)),
@@ -249,6 +256,10 @@ function networkData(blocks, archetypes, system) {
         kind: resolvedKind, pts, nodes: [word(nodes, j * 8), word(nodes, j * 8 + 4)],
         prefab: prefab?.name ?? null, prefabType: prefab?.type ?? null,
       };
+      if (utility) {
+        utilities.push({ id: 'utility-' + (ar.base + j), ...record, ...utility });
+        continue;
+      }
       if (!kind) {
         paths.push(record);
         continue;
@@ -263,7 +274,7 @@ function networkData(blocks, archetypes, system) {
   const locations = placesOf(archetypes, read, lookup, new Set(districts.map(d => d.id)));
   const lines = linesOf(archetypes, read, lookup, locations);
   const zoning = zoningOf(archetypes, read, lookup, unpack);
-  return { network, waterways, prefabs, unresolved, places: locations.places, lines, districts, paths, zoning };
+  return { network, waterways, prefabs, unresolved, places: locations.places, lines, districts, paths, zoning, utilities };
 }
 
 function terrainData(raw) {

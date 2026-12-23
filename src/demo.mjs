@@ -41,6 +41,10 @@ export function makeDemo(){
       [[0,'North Pier'],[2,'Arts District'],[3,'Museum'],[4,'Stadium'],[6,'Riverside'],[7,'City Hall'],[8,'North Pier']],'#b6366d')
   ]
   const places=[['education','West College',-640,475],['health','Riverport Hospital',-950,285],['fire','Station 1',550,475],['park','Lakefront Park',650,-855],['police','South Precinct',650,1050],['administration','City Hall',350,-215]].map(([service,prefab,x,y])=>({kind:'building',district:x<0?'district-1':undefined,service,prefab,pos:[x,106,-y],flags:[]}))
+  const utilities=[
+    {kind:'power',voltage:'high',form:'overhead',nodes:[7,8],pts:[-1650,114,825,-1600,114,100,-1570,114,-430,-1490,114,-980],prefab:'Example transmission line'},
+    {kind:'pipe',contents:'combined',nodes:[9,10],pts:[300,99,650,300,99,100,300,99,-410,300,99,-1280],prefab:'Example pipe'}
+  ]
   const zones=['residential','commercial','industrial','office'].map((kind,i)=>({id:i+1,kind,prefab:'Example '+kind}))
   const blocks=[]
   for(let j=0;j<5;j++)for(let i=0;i<7;i++){
@@ -51,8 +55,8 @@ export function makeDemo(){
   const zoning={zones,blocks,count:blocks.length*60}
   const spec={width:n,height:n}
   return {manifest:{version:1,id:'demo-v1',demo:true,cityName:'Riverport',bounds:{minX:-half,maxX:half,minZ:-half,maxZ:half},
-    seaLevel:100,createdAt:null,paths:{count:paths.length},districts:{count:districts.length},zoning:{count:zoning.count},places:{count:places.length,buildings:places.length,stops:0,connections:0},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
-    zoning:Buffer.from(JSON.stringify(zoning)),districts:Buffer.from(JSON.stringify(districts)),paths:Buffer.from(JSON.stringify(paths)),
+    seaLevel:100,createdAt:null,paths:{count:paths.length},districts:{count:districts.length},utilities:{count:utilities.length,power:1,pipe:1},zoning:{count:zoning.count},places:{count:places.length,buildings:places.length,stops:0,connections:0},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
+    utilities:Buffer.from(JSON.stringify(utilities)),zoning:Buffer.from(JSON.stringify(zoning)),districts:Buffer.from(JSON.stringify(districts)),paths:Buffer.from(JSON.stringify(paths)),
     transit:Buffer.from(JSON.stringify(transit)),places:Buffer.from(JSON.stringify(places)),
     network:Buffer.from(JSON.stringify(streets)),terrain:Buffer.from(z.buffer),water:Buffer.from(w.buffer)}
 }

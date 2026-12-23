@@ -83,7 +83,7 @@ export function makeMap(canvas,state){
       const points=lotOutline(p)
       return points?[{feature:{kind:'area',points},bounds:extents(points),place:{id:'place-'+i,point:[p.pos[0],-p.pos[2]],name:p.prefab||'Building',service:p.service,source:p}}]:[]
     })
-    edges=state.city.network.concat(state.city.channels,state.city.paths).map((e,i)=>{
+    edges=state.city.network.concat(state.city.channels,state.city.paths,state.city.utilities).map((e,i)=>{
       const c=cubicOf(e),rail=e.kind==='rails',main=/Large|Medium|Highway|Bridge/i.test(e.prefab),dirt=/Gravel/.test(e.prefab)
       return {...e,id:'base-'+i,cubics:[c],bounds:extents(c),main,rail,dirt}
     })
@@ -160,6 +160,13 @@ export function makeMap(canvas,state){
     if(l.walk||l.cycle)for(const e of visible){
       if(cycling(e))stroke(e.path,'#087960',Math.max(2.2,z*4))
       if(walking(e))stroke(e.path,cycling(e)?'#f5f9db':'#98591f',Math.max(1.6,z*2.5),[2,4])
+    }
+    if(l.pipe||l.power)for(const e of visible){
+      if(e.kind==='pipe')stroke(e.path,e.contents==='sewage'?'#72482f':'#006885',2.5,[8,3])
+      if(e.kind==='power'){
+        stroke(e.path,'#99366a',e.voltage==='high'?2.4:1.7,e.form==='cable'?[5,4]:[])
+        if(z>.18&&e.form==='overhead')for(const p of [e.cubics[0][0],e.cubics[0][3]])dot(p,'#99366a',2.8)
+      }
     }
     if(l.tracks)for(const e of visible)if(e.tram)stroke(e.path,'#5c5293',Math.max(1.8,z*4),[4,2])
     stroke(groups.rail,'#613d36',rw)

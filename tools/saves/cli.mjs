@@ -34,6 +34,7 @@ function report(status, m, skipped = 0) {
     (m.districts ? ', ' + m.districts.count + ' districts' : '') +
     (m.paths ? ', ' + m.paths.count + ' paths' : '') +
     (m.zoning ? ', ' + m.zoning.count + ' zoned cells' : '') +
+    (m.utilities ? ', ' + m.utilities.power + ' power lines, ' + m.utilities.pipe + ' pipes' : '') +
     (skipped ? ' | skipped ' + skipped + ' unreadable candidate(s)' : '') +
     (status === 'older' ? ' | keeping latest snapshot. Use once --file for explicit rollback.' : '');
 }

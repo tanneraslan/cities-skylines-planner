@@ -66,6 +66,14 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   assert.equal(districts.districts[0].id,places.places[0].district)
   const boundary=await read('district_boundaries',{id:places.places[0].district,offset:1,limit:2})
   assert.deepEqual(boundary.points,[[-400,-470],[-400,820]])
+  for(const layer of ['power','pipe']){
+    const grid=await read('map_window',{bbox:[-2000,-2000,2000,2000],layer})
+    assert.equal(grid.total,1)
+    assert.equal(grid.segments[0].kind,layer)
+    assert.equal(grid.segments[0].form||grid.segments[0].contents,layer==='power'?'overhead':'combined')
+    const all=await read('map_window',{bbox:[-2000,-2000,2000,2000],limit:60,offset:60})
+    assert.equal(all.segments.find(s=>s.kind===layer).id,grid.segments[0].id)
+  }
   const paths=await read('map_window',{bbox:[0,-1000,1600,0],layer:'paths'})
   assert.deepEqual(paths.segments.map(e=>e.kind),['walk','shared','cycle'])
   await reject('site_candidates',{id:'none',query:'park'},/snapshot/i)

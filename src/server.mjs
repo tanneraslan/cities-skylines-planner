@@ -92,9 +92,9 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         if(url.searchParams.get('id')!==m.id)return send(409,{error:'Snapshot changed.'})
         return ok(fromWaypoints(JSON.parse(file(m,'lines')),m.places?JSON.parse(file(m,'places')):[]))
       }
-      if(['network','terrain','water','waterways','places','transit','districts','paths','zoning'].includes(k)&&m[k]){
+      if(['network','terrain','water','waterways','places','transit','districts','paths','zoning','utilities'].includes(k)&&m[k]){
         if(url.searchParams.get('id')!==m.id)return send(409,{error:'Save changed. Reload the map.'})
-        return ok(file(m,k),['network','waterways','places','transit','districts','paths','zoning'].includes(k)?'application/json':'application/octet-stream')
+        return ok(file(m,k),['network','waterways','places','transit','districts','paths','zoning','utilities'].includes(k)?'application/json':'application/octet-stream')
       }
       send(404,{error:'Unknown route.'})
     }catch(e){

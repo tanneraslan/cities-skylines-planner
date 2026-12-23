@@ -135,15 +135,21 @@ test('district buffers split packed node rows and ignore non-coordinate sentinel
 test('synthetic game with real raster sizes, tagged edges and UTF-16 string counts', () => {
   const type = (flags, text) => cat(Buffer.from([flags]), str(text));
   const types = table(type(2, 'Game.Prefabs.PrefabData'), type(0, 'Game.Net.Road'),
-    type(34, 'Game.Net.Curve'), type(2, 'Game.Net.Edge'), type(34, 'Game.Prefabs.PrefabRef'));
+    type(34, 'Game.Net.Curve'), type(2, 'Game.Net.Edge'), type(34, 'Game.Prefabs.PrefabRef'),
+    type(0, 'Game.Prefabs.PowerLineData'), type(0, 'Game.Net.ElectricityConnection'),
+    type(0, 'Game.Prefabs.PipelineData'), type(0, 'Game.Net.WaterPipeConnection'));
   const systems = table(str('Game.Prefabs.PrefabSystem'), str('Game.Simulation.TerrainSystem'),
     str('Game.Simulation.WaterSystem'));
-  const rows = table(cat(int(1), int(1), int(0)), cat(int(1), int(4), int(1), int(2), int(3), int(4)));
+  const row = (...types) => cat(int(1), int(types.length), ...types.map(int));
+  const rows = table(row(0), row(1, 2, 3, 4, 6, 8), row(0, 5), row(0, 7), row(2, 3, 4, 6), row(2, 3, 4, 8));
   const pts = Array.from({ length: 12 }, (_, i) => i - 4.5);
   const coords = Buffer.alloc(48);
   pts.forEach((v, i) => coords.writeFloatLE(v, i * 4));
-  const road = cat(field(planes(coords, 12)), field(cat(int(21), int(22))), field(int(0)));
-  const prefabs = field(cat(int(1), int(0), str('RoadPrefab'), str('São 🚦'), Buffer.alloc(16)));
+  const edge = (ref, node) => cat(field(planes(coords, 12)), field(cat(int(node), int(node + 1))),
+    field(planes(int(ref), 4)));
+  const prefabs = field(cat(int(3), int(0), str('RoadPrefab'), str('São 🚦'), Buffer.alloc(16),
+    str('PowerLinePrefab'), str('High-voltage Line'), Buffer.alloc(16),
+    str('PipelinePrefab'), str('Combined Small Pipe'), Buffer.alloc(16)));
   const n = 4096 ** 2;
   const terrain = Buffer.alloc(n * 4 + 68);
   terrain.writeUInt32LE(terrain.length - 4);
@@ -154,7 +160,8 @@ test('synthetic game with real raster sizes, tagged edges and UTF-16 string coun
   water.writeUInt32LE(2048, 20);
   water.writeUInt32LE(2048, 24);
   water.writeFloatLE(176, 28 + 16 * 2048 ** 2);
-  const save = cat(int(0), ...[types, systems, rows, field(int(0)), road, prefabs, terrain, water].map(frame));
+  const save = cat(int(0), ...[types, systems, rows, field(int(0)), edge(0, 21), field(int(1)), field(int(2)),
+    edge(2, 31), edge(3, 41), prefabs, terrain, water].map(frame));
   const r = decode(save);
   assert.deepEqual(r.network, [{ kind: 'roads', nodes: [21, 22], pts, prefab: 'São 🚦',
     prefabType: 'RoadPrefab', tram: false }]);
@@ -166,6 +173,12 @@ test('synthetic game with real raster sizes, tagged edges and UTF-16 string coun
   assert.deepEqual(r.districts, []);
   assert.deepEqual(r.paths, []);
   assert.deepEqual(r.zoning, { count: 0, zones: [], blocks: [] });
+  assert.deepEqual(r.utilities, [
+    { id: 'utility-4', kind: 'power', pts, nodes: [31, 32], prefab: 'High-voltage Line',
+      prefabType: 'PowerLinePrefab', voltage: 'high', form: 'overhead' },
+    { id: 'utility-5', kind: 'pipe', pts, nodes: [41, 42], prefab: 'Combined Small Pipe',
+      prefabType: 'PipelinePrefab', contents: 'combined' },
+  ]);
 });
 
 const decodeFn = data => ({
@@ -240,6 +253,12 @@ test('v1 manifests with or without place and line files remain readable', async 
   assert.equal(manifest.districts.count, 0);
   assert.equal(manifest.paths.count, 0);
   assert.equal(manifest.zoning.count, 0);
+  assert.equal(manifest.utilities.count, 0);
+  await writeFile(join(out, manifest.utilities.path), 'changed');
+  await assert.rejects(verify(out), /Corrupt snapshot file for utilities/);
+  delete manifest.utilities;
+  await writeFile(join(out, 'snapshot.json'), JSON.stringify(manifest));
+  assert.deepEqual(await verify(out), manifest);
   await writeFile(join(out, manifest.zoning.path), 'changed');
   await assert.rejects(verify(out), /Corrupt snapshot file for zoning/);
   delete manifest.zoning;

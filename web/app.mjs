@@ -5,7 +5,7 @@ import {placesFor,stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,inspect,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
-const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
+const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
 Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
 let busy=false,timer,drag=null,preset=null,loading=false
@@ -50,7 +50,12 @@ function choose(id,locate=false){
     if(f.author==='legacy')s.layers[f.category==='former'?'former':'legacy']=true
     if(f.transport){s.layers.lines=true;s.layers['type_'+f.transport.type]=true;if(f.transport.cargo)s.layers.cargo=true;s.isolate=null}
     if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
-    if(locate){if(innerWidth<721)document.body.classList.add('fold');map.fit(featureBounds(f),1.6,true)}
+    if(locate){
+      if(innerWidth<721)document.body.classList.add('fold')
+      const source=f.status==='review'&&s.plan.features.find(a=>a.id===f.sourceId)
+      const [x,y,a,b]=featureBounds(f),[r,t,u,v]=source?featureBounds(source):featureBounds(f)
+      map.fit([Math.min(x,r),Math.min(y,t),Math.max(a,u),Math.max(b,v)],1.6,true)
+    }
   }
   refresh()
 }
@@ -58,11 +63,11 @@ async function openCity(){
   loading=true
   try{
     const city=await api('city'),url=k=>k+'?id='+encodeURIComponent(city.id)
-    const [network,channels,heights,water,plan,places,transit,districts,paths,zoning]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[],
-      city.districtCount?api(url('districts')):[],city.pathCount?api(url('paths')):[],city.zonedCells?api(url('zoning')):null])
+    const [network,channels,heights,water,plan,places,transit,districts,paths,zoning,utilities]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[],
+      city.districtCount?api(url('districts')):[],city.pathCount?api(url('paths')):[],city.zonedCells?api(url('zoning')):null,city.utilityCount?api(url('utilities')):[]])
     if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
     remember()
-    s.city={...city,network,channels,places,transit,paths,zoning,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
+    s.city={...city,network,channels,places,transit,paths,zoning,utilities,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
     s.isolate=null;s.city.observedTransit=transit
     s.plan=plan;s.inventory=null;s.query='';s.filter=''
     const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]

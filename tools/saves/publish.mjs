@@ -7,7 +7,7 @@ import { decode } from './decode.mjs';
 const schema = 1;
 const sha = data => createHash('sha256').update(data).digest('hex');
 const saveID = (city, data) => createHash('sha256')
-  .update(JSON.stringify(['planner-save-v1-zoning-1', city])).update(data).digest('hex').slice(0, 32);
+  .update(JSON.stringify(['planner-save-v1-utilities-1', city])).update(data).digest('hex').slice(0, 32);
 
 export async function current(out) {
   try {
@@ -22,7 +22,7 @@ export async function current(out) {
 }
 
 const members = manifest => ['network', 'terrain', 'water', 'waterways', 'prefabs',
-  ...['places', 'lines', 'districts', 'paths', 'zoning'].filter(key => Object.hasOwn(manifest, key))];
+  ...['places', 'lines', 'districts', 'paths', 'zoning', 'utilities'].filter(key => Object.hasOwn(manifest, key))];
 async function verifyFiles(out, manifest) {
   for (const key of members(manifest)) {
     const item = manifest[key];
@@ -91,7 +91,8 @@ export async function publish(out, { cityName, data }, {
   }
   const decoded = decodeFn(data);
   const { network, terrain, water, bounds, seaLevel, prefabs, waterways, unresolved,
-    places = [], lines = [], districts = [], paths = [], zoning = { count: 0, zones: [], blocks: [] } } = decoded;
+    places = [], lines = [], districts = [], paths = [], utilities = [],
+    zoning = { count: 0, zones: [], blocks: [] } } = decoded;
   const roads = network.filter(edge => edge.kind === 'roads').length;
   const manifest = {
     version: schema, id, cityName, createdAt: new Date().toISOString(), modifiedMs,
@@ -106,6 +107,8 @@ export async function publish(out, { cityName, data }, {
     lines: { count: lines.length },
     districts: { count: districts.length },
     zoning: { count: zoning.count },
+    utilities: { count: utilities.length, power: utilities.filter(e => e.kind === 'power').length,
+      pipe: utilities.filter(e => e.kind === 'pipe').length },
     paths: { count: paths.length, walk: paths.filter(p => p.kind === 'walk').length,
       cycle: paths.filter(p => p.kind === 'cycle').length, shared: paths.filter(p => p.kind === 'shared').length },
   };
@@ -117,7 +120,7 @@ export async function publish(out, { cityName, data }, {
   await mkdir(temp);
   try {
     for (const [key, value] of Object.entries({ network, terrain, water, waterways, prefabs,
-      places, lines, districts, paths, zoning })) {
+      places, lines, districts, paths, zoning, utilities })) {
       const binary = Buffer.isBuffer(value);
       const bytes = binary ? value : Buffer.from(JSON.stringify(value));
       const name = key + (binary ? '.bin' : '.json');

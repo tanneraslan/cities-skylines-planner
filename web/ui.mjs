@@ -9,7 +9,7 @@ export const button=(id,n,label,cls='',title=label)=>'<button type="button" data
 const b=button
 export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],transit:['bus','Transit line','Click stops and bends in travel order'],measure:['ruler','Measure','Click points to measure']}
 export const layers=[
-  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
+  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['power','Power lines & cables','#99366a'],['pipe','Water & sewage pipes','#006885'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
 export function toolbar(s){
@@ -25,7 +25,7 @@ function layerReport(c){
   const {observed:o}=c
   const counts={'Terrain':c.terrain.width+' × '+c.terrain.height,'Water':c.water.width+' × '+c.water.height,
     'Roads':c.roads,'Rail':c.rails,'Shipping lanes':o.shipping,'Standalone paths':c.pathCount,
-    'Buildings':o.buildings,'Districts':c.districtCount,'Painted zone cells':c.zonedCells,'Stops':o.stops,
+    'Power edges':o.power,'Pipe edges':o.pipe,'Buildings':o.buildings,'Districts':c.districtCount,'Painted zone cells':c.zonedCells,'Stops':o.stops,
     'Outside connections':o.connections,'Transit lines':c.lineCount,'Prefab entries':o.prefabs,'Unresolved road or rail types':o.unresolved}
   return '<details class="audit"><summary>Map data · '+(c.demo?'example':'saved snapshot')+'</summary>'+
     '<p>'+esc(c.createdAt?new Date(c.createdAt).toLocaleString():'Synthetic map')+' · '+esc(c.id.slice(0,8))+'</p>'+
@@ -41,7 +41,7 @@ export function sidebar(s){
   const el=$('#contents'),top=el.scrollTop
   if(s.tab==='Layers'){
     el.innerHTML=(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
-    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
+    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='power'||k==='pipe'?s.city.observed[k]:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
       '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
       (s.layers.zoning&&s.city.zoning?'<h3>Painted cells · '+s.city.zonedCells.toLocaleString()+'</h3>'+
         Object.entries(zoneColors).map(([k,col])=>'<button class="line '+(s.layers['zone_'+k]?'':'off')+'" data-action="layer-zone_'+k+'" aria-pressed="'+s.layers['zone_'+k]+'"><i style="background:'+col+'"></i>'+k[0].toUpperCase()+k.slice(1)+icon(s.layers['zone_'+k]?'eye':'eye-off')+'</button>').join('')+
@@ -97,7 +97,7 @@ export function panel(title,body){
 export function basePanel(e){
   const a=analyzeDesign([e.cubics[0].map(([x,y],i)=>[x,y,e.pts[i*3+1]])],{maxGrade:e.rail?1:6})
   e.analysis=a
-  panel(e.prefab||'Saved segment','<div class="mark">'+esc(e.kind)+(e.pedestrian?' · pedestrian':'')+(e.cycle?' · cycling':'')+' · saved</div>'+profile(a,true)+'<p>Elevation follows the saved curve. Grades and radii are sampled estimates.</p><small>'+esc(e.id)+' · nodes '+esc(e.nodes?.join(' → '))+'</small>')
+  panel(e.prefab||'Saved segment','<div class="mark">'+esc(e.kind)+(e.pedestrian?' · pedestrian':'')+(e.cycle?' · cycling':'')+' · saved</div>'+(['power','pipe'].includes(e.kind)?'<p>'+esc([e.voltage,e.form,e.contents].filter(Boolean).join(' · '))+'</p><p>Standalone alignment. Network capacity, flow and active service are unknown.</p>':'')+profile(a,true)+'<p>Elevation follows the saved curve. Grades and radii are sampled estimates.</p><small>'+esc(e.id)+' · nodes '+esc(e.nodes?.join(' → '))+'</small>')
 }
 const modes=mode=>'<label>Alignment<select id="mode">'+['ground','bridge','tunnel'].map(m=>'<option '+(m===mode?'selected':'')+'>'+m+'</option>').join('')+'</select></label>'
 export function editPanel(f,creating=false){
