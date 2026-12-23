@@ -55,6 +55,35 @@ pnpm run live --file 'D:\Save copies\Example.cok'
 
 Continue using that command for a specific timeline. The double-click watcher always searches the default Saves directory by city name. The launcher does not persist file or folder overrides.
 
+## Verified offline backup and upgrade
+
+1. Stop the launcher, save watcher and connected MCP clients. Close any other planner writers. Export any open unsaved drawing first. Keep the previous release and its data intact.
+2. In PowerShell, open the **old** planner folder. Choose a new sibling directory for the backup. Replace `node` with `.\runtime\node.exe` when using a bundled release. With no `--home`, creation reads `PLANNER_HOME` or the project's `.local` folder. Use the actual old data path if that release predates this utility.
+
+```powershell
+$backup = Join-Path (Split-Path -Parent $PWD.Path) 'Planner backup 01'
+node scripts/windows/backup.mjs create --home .\.local --out "$backup"
+node scripts/windows/backup.mjs verify --from "$backup"
+```
+
+3. Check for a successful exit and the expected totals for profiles, databases, snapshots and review files. Extract the new release separately. From its folder in the same terminal, verify the backup with the new runtime and restore to a fresh folder. **The destination must not exist**, even if empty. Its parent must already exist. Stop at any error.
+
+```powershell
+$restored = Join-Path $PWD.Path '.local-recovered'
+node scripts/windows/backup.mjs verify --from "$backup"
+node scripts/windows/backup.mjs restore --from "$backup" --home "$restored"
+$env:PLANNER_HOME = $restored
+& '.\Launch Planner.cmd'
+```
+
+4. Choose **S** to inspect the current snapshot before watching saves. Confirm the map, drawings and history, and check each additional profile. Point the MCP client at the same recovered home before reconnecting. This PowerShell setting lasts for the current session. To use the normal double-click default, restore directly to the new release's absent `.local` folder instead. For rollback, stop the new release and reopen the untouched previous installation with its original home.
+
+The backup covers the selected home, launcher-managed `profiles/<id>` folders and `windows-demo`. For each, it includes all retained SQLite plan history, validated `asset-reviews.json` when present and only the active verified city snapshot. Back up any manually configured timeline separately with its own `--home`. The tool excludes game saves, older cached revisions, installed mods, thumbnails and unrelated exports. Back up the game separately.
+
+The tool stages a stable SQLite copy with any committed write-ahead log, uses Node's SQLite backup API, checks database integrity and history cursors, validates review notes and verifies snapshot member paths, sizes and digests. It rejects linked input members and unsupported layouts. Restores are checked in a temporary sibling folder before publication. Allow free space for the copy and temporary database files. Verification stages a copy in the local temporary folder. If a snapshot is damaged, keep the original home intact and follow the recovery table below.
+
+Keep backup folders private and offline. They contain city names, local plans, reviewed asset notes and derived map data in plain files. Checksums detect accidental changes. Only restore backups you trust. The tool makes no uploads. Run `node --test scripts/windows/backup.test.mjs` to rehearse with temporary synthetic cities.
+
 ## Recovery
 
 | Symptom | What to do |

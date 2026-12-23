@@ -21,6 +21,15 @@ export function toolbar(s){
   hint.innerHTML=s.buffer?'Drag handles, then save or cancel':tools[s.tool][2]+(s.ink.length>1?' · '+units(length):'')+
     (s.ink.length>=(s.tool==='area'?3:2)?b('finish','check','Finish','primary'):'')+(s.ink.length?b('back','undo-2','','','Remove last point'):'')+b('cancel','x','','','Cancel')
 }
+function referencePanel(a){
+  return '<div id="comparison"><h3>Network comparison</h3>'+
+    (a?a.groups.map(g=>'<p>'+g.matched+' matching '+g.kind+'<br>'+ (g.saved-g.matched)+' save only · '+(g.reference-g.matched)+' file only</p>').join('')+
+      a.warnings.map(w=>'<small>'+esc(w)+'</small>').join('')+
+      (a.differences.length?'<p><b style="color:#175fc4">Blue</b> shows current save geometry. <b style="color:#a3276c">Pink dashes</b> show archived geometry. Segments may have split or changed.</p>'+
+        b('difference','scan','Next difference'+(a.index>=0?' · '+(a.index+1)+' / '+a.differences.length:''),'outline'):'<p>All horizontal controls match within 3 cm.</p>')+
+      b('uncompare','x','Clear comparison','line'):b('reference','layers','Compare .cs2map','outline')+
+      '<small>Compare roads and rails in this browser. Your plans stay separate.</small>')+'</div>'
+}
 function layerReport(c){
   const {observed:o}=c
   const counts={'Terrain':c.terrain.width+' × '+c.terrain.height,'Water':c.water.width+' × '+c.water.height,
@@ -47,7 +56,7 @@ export function sidebar(s){
         Object.entries(zoneColors).map(([k,col])=>'<button class="line '+(s.layers['zone_'+k]?'':'off')+'" data-action="layer-zone_'+k+'" aria-pressed="'+s.layers['zone_'+k]+'"><i style="background:'+col+'"></i>'+k[0].toUpperCase()+k.slice(1)+icon(s.layers['zone_'+k]?'eye':'eye-off')+'</button>').join('')+
         '<small>Classes inferred from saved zone codes. Select an exposed zone to see its prefab.</small>':'')+
       (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
-      '<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
+      referencePanel(s.comparison)+'<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
       s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'+layerReport(s.city)
   }else if(s.tab==='Transit'){
     el.innerHTML=serviceTab(s)

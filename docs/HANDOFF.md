@@ -51,6 +51,10 @@ A write acquires an immediate SQLite transaction, verifies the expected revision
 
 The portable `city-plan/1` JSON contains the features, source relationships, city, bounds, snapshot and revision. Merge preserves existing IDs. It is a plan backup, not a database backup or game save. Close the website server and MCP processes before copying a whole workspace, including SQLite sidecar files. For a full restore, use a fresh data home. Run the snapshot verifier before relying on recovered rasters.
 
+### Windows recovery
+
+The [backup guide](windows.md) covers consistent SQLite copies, active snapshots, local review records and restoring to a new home. Keep separate backups of game saves, manually exported plan JSON and historical atlas materials. The backup utility deliberately excludes them. [Network comparison](mapview.md) can help verify an earlier archive against the current city.
+
 ### Legacy atlas
 
 The private archive carries the old source, static outputs, build inputs and baseline JSON. Its HTML persisted edits using browser-local storage and media in IndexedDB. Return to the original browser profile and original file URL to export any later changes. The baseline does not contain those changes. The importer reads `cheboygan-plan` version 1, maps overview rectangle `[109,62,1064,1066]` onto game bounds and retains names, notes, layer categories, player revisions and planned or removed corridors. This is an approximate registration. Unchanged built traces yield to saved geometry. The earlier plans and retired tracks have independent visibility toggles subject to status filters. Prefer a player export before the baseline, since IDs already in the plan are skipped. If the only change is the initial seed, undo it before importing a player export. Browser media still requires separate recovery.

@@ -29,6 +29,8 @@ Use a different `PLANNER_HOME` for separate cities or same-name timelines. Set i
 
 ## Try the planning loop
 
+Use **Layers → Compare .cs2map** to step through [differences in road and rail geometry](docs/mapview.md) between your save and an older map archive. The browser keeps the comparison local.
+
 Use the **Transit** tab to sketch routes and stops, isolate a line, explore service sites and compare a CS2MapView export. The [transit guide](docs/transit.md) explains why a tram track, a saved waypoint and a scheduled service are separate layers.
 
 1. Use the hand to pan and select. The wheel zooms around the cursor. Click a saved street or track for its prefab, deck height profile and sampled grade. Map views and layer visibility are local to this browser.

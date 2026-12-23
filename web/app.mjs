@@ -68,7 +68,7 @@ async function openCity(){
     if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
     remember()
     s.city={...city,network,channels,places,transit,paths,zoning,utilities,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
-    s.isolate=null;s.city.observedTransit=transit
+    s.comparison=null;s.isolate=null;s.city.observedTransit=transit
     s.plan=plan;s.inventory=null;s.query='';s.filter=''
     const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
     const custom=/cheboygan/i.test(city.cityName)
@@ -175,6 +175,15 @@ async function handle(action){
   if(type==='view'||action==='full'){map.fit(s.views[Number(key||0)][1]);remember();return}
   if(type==='layer'){s.layers[key]=!s.layers[key];sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
   if(type==='tab'){s.tab=key;sidebar(s);return}
+  if(action==='reference')return $('#reference').click()
+  if(action==='uncompare'){s.comparison=null;sidebar(s);map.redraw();return}
+  if(action==='difference'&&s.comparison?.differences.length){
+    const a=s.comparison
+    a.index=(a.index+1)%a.differences.length
+    const d=a.differences[a.index]
+    map.fit(d.bounds,1.9,!!selected());sidebar(s)
+    return toast((a.index+1)+' / '+a.differences.length+' · '+d.kind+' · '+(d.side==='save'?'current save':'archive'))
+  }
   if(action==='mapview')return $('#mapview').click()
   if(action==='unload'){
     s.city.transit=s.city.observedTransit;s.isolate=null;choose(null);return
@@ -339,6 +348,18 @@ $('#file').onchange=async e=>{
     if(file.size>15000000)throw Error('Choose a JSON plan smaller than 15 MB.')
     await send({op:'import',document:JSON.parse(await file.text())})
   }catch(e){toast(e.message)}
+}
+$('#reference').onchange=async e=>{
+  const file=e.target.files[0],city=s.city;e.target.value=''
+  if(!file)return
+  try{
+    const [{readNetworkReference},{compareNetworks}]=await Promise.all([import('./mapview.mjs'),import('/comparison.mjs')])
+    const reference=await readNetworkReference(file,city)
+    if(s.city!==city||s.buffer||s.vertical||s.ink.length)throw Error('Finish your drawing or reload the reference after the map change.')
+    s.comparison=compareNetworks(city,reference)
+    sidebar(s);map.redraw()
+    $('#comparison')?.scrollIntoView({block:'nearest'})
+  }catch(error){toast(error.message,6500)}
 }
 $('#mapview').onchange=async e=>{
   const file=e.target.files[0],current=s.city;e.target.value=''

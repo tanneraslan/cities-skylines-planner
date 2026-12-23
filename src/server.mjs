@@ -17,7 +17,7 @@ function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
   if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
-  if(/^\/(spatial|transit|zoning|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(/^\/(spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
 export function makeServer(workspace=openWorkspace(),watch=null){

@@ -174,6 +174,16 @@ export function makeMap(canvas,state){
     if(l.names&&city.cityName.toLowerCase().includes('cheboygan')&&z<.65){
       for(const [x,y,t] of [[0,-5260,'LAKE HURON'],[2950,-4200,'DUNCAN BAY'],[-650,5380,'MULLETT LAKE']])label([x,y],t,'#295d70',13,3)
     }
+    if(state.comparison){
+      const a=state.comparison
+      for(const d of a.differences){
+        if(!intersects(box,d.bounds))continue
+        const p=path(d)
+        if(a.differences[a.index]===d)stroke(p,'#ffdc5a',9)
+        if(d.side==='save')stroke(p,'#175fc4',3.2)
+        else stroke(p,'#a3276c',3.5,[6,4])
+      }
+    }
     if(state.base)stroke(path(state.base),'#1981bb',5)
     const items=plan.features.filter(f=>f.kind!=='transit'&&display(f)&&l[f.status]&&(!f.service||l.facilities&&l['svc_'+f.service]!==false)&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&intersects(box,featureBounds(f)))
     hitList=[]

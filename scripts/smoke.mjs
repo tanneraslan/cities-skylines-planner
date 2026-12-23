@@ -28,6 +28,13 @@ try{
   const wait=()=>page.waitForFunction(()=>document.querySelector('#scale span').textContent.length>0)
   const plan=async()=>fetch(local+'/api/plan',{headers:{'X-Planner':'1'}}).then(r=>r.json())
   await page.goto(local);await wait();await shot('map')
+  if(real&&existsSync('.local/handoff/outputs/Cheboygan.cs2map')){
+    await page.setInputFiles('#reference','.local/handoff/outputs/Cheboygan.cs2map')
+    await page.waitForSelector('[data-action="uncompare"]')
+    console.log((await page.locator('#comparison p').allTextContents()).slice(0,2))
+    if(await page.locator('[data-action="difference"]').count())await btn('difference')
+    await shot('comparison');await btn('uncompare')
+  }
   await btn('tab-Transit')
   if(!real){
     await btn('route-sample-12');await btn('isolate');await btn('station-2')

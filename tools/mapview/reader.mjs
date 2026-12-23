@@ -1,4 +1,4 @@
-// Browser-only, read-only adapter. Slice just the ZIP directory and two XML
+// Browser-only, read-only adapter. Slice just the ZIP directory and requested XML
 // records from the chosen file. No filesystem paths, requests or game code.
 const MiB = 1024 * 1024
 const limits = { 'main.xml': MiB, 'transports.xml': 24 * MiB }
@@ -30,7 +30,7 @@ async function read(file, at, count) {
   return new DataView(data)
 }
 
-async function directory(file) {
+async function directory(file, required=limits) {
   check(file instanceof Blob && file.size >= 22 && file.size <= 1024 * MiB,
     'Choose a .cs2map ZIP export up to 1 GiB.')
   const start = Math.max(0, file.size - 65535 - 22)
@@ -55,8 +55,8 @@ async function directory(file) {
     const offset = u32(records, i + 42)
     check(!(flags & ~0x80e) && (method === 0 || method === 8) && length !== 0xffffffff &&
       offset + 30 + nameSize + compressed <= at && (method !== 0 || compressed === length))
-    if (Object.hasOwn(limits, name)) {
-      check(length > 0 && length <= limits[name] && compressed > 0 && compressed <= limits[name] + 65536,
+    if (Object.hasOwn(required, name)) {
+      check(length > 0 && length <= required[name] && compressed > 0 && compressed <= required[name] + 65536,
         name + ' is empty or exceeds the import size limit.')
     }
     entries.set(name, { name, flags, method, crc, compressed, length, offset, nameSize })
@@ -68,7 +68,7 @@ async function directory(file) {
     entry.end = ordered[j + 1]?.offset ?? at
     check(entry.offset + 30 + entry.nameSize + entry.compressed <= entry.end)
   }
-  for (const name of Object.keys(limits)) check(entries.has(name), 'The map export is missing ' + name + '.')
+  for (const name of Object.keys(required)) check(entries.has(name), 'The map export is missing ' + name + '.')
   return entries
 }
 
@@ -255,4 +255,30 @@ export async function readMapView(file, city) {
   matchCity(main, city, warnings)
   const data = xml(await extract(file, entries.get('transports.xml')), 'CS2TransportLineData')
   return { lines: readTransit(data, warnings), warnings }
+}
+
+// This optional comparison deliberately uses different members and limits
+// from the transit reader. Empty transit data is valid on a new map.
+export async function readNetworkReference(file,city){
+  const required={'main.xml':MiB,'roads.xml':32*MiB,'rails.xml':24*MiB}
+  const entries=await directory(file,required),warnings=[]
+  const root=xml(await extract(file,entries.get('main.xml')),'CS2MainData')
+  const name=scalar(child(root,'CityName')).normalize('NFC')
+  const alias=city.cityName==='Cheboygan, MI'&&name==='Cheboygan'
+  matchCity(root,alias?{...city,cityName:name}:city,warnings)
+  if(alias){
+    check(city.bounds&&child(root,'WorldBounds',true)&&!warnings.length,'The earlier map needs matching bounds.')
+    warnings.push('Earlier Cheboygan name. Confirm alignment at a known bridge.')
+  }
+  const result={alias,warnings}
+  for(const [kind,stem] of [['roads','Road'],['rails','Rail']]){
+    const data=xml(await extract(file,entries.get(kind+'.xml')),'CS2'+stem+'sData')
+    const curves=result[kind]=[]
+    for(const segment of items(data,stem+'Segments','Segment')){
+      check(curves.length<60000,'Network comparison exceeds 60,000 segments per layer.')
+      const c=child(segment,'Curve')
+      curves.push([0,1,2,3].map(i=>[coordinate(c.getAttribute('x'+i)),coordinate(c.getAttribute('y'+i))]))
+    }
+  }
+  return result
 }

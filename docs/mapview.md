@@ -1,4 +1,16 @@
-# Using transit from CS2MapView
+# Comparing a CS2MapView archive
+
+## Networks
+
+Open **Layers → Compare .cs2map** for a road and rail comparison. **Next difference** frames each unmatched segment. Blue indicates current save geometry. Pink dashes indicate file geometry. A split segment, an exporter omission and a rebuilt road can all produce unmatched curves. The comparison cannot establish demolition. **Clear comparison** restores the ordinary view. Loading a new snapshot also clears the comparison.
+
+The browser compares all four horizontal curve controls within 3 cm, accepts either direction and counts each match once. Elevation, node connectivity, type within a network, width, service and ownership are outside this comparison. Overlapping decks may look identical. Roads and rails are read from `roads.xml` and `rails.xml`, bounded at 32 MiB and 24 MiB respectively, with a maximum of 60,000 segments per type. A comparison does not need transit data.
+
+Use an archive with the same city name. One earlier local export uses “Cheboygan” for “Cheboygan, MI”. The network comparison permits this alias only if world bounds match within a metre, at least 10 curves match and at least half the smaller network matches. Transit still requires the active city name. An older archive derived from the same save reader is a regression fixture. Independent verification needs an actual game export.
+
+References include the upstream [road serialization](https://github.com/gansaku/CS2MapView/blob/ecba18732777acb3de18a8378f06ab5047bc0e23/CS2MapView.Serialization/CS2RoadsData.cs), [rail serialization](https://github.com/gansaku/CS2MapView/blob/ecba18732777acb3de18a8378f06ab5047bc0e23/CS2MapView.Serialization/CS2RailsData.cs) and [map-space geometry](https://github.com/gansaku/CS2MapView/blob/ecba18732777acb3de18a8378f06ab5047bc0e23/CS2MapView.Serialization/CS2Geometry.cs).
+
+## Transit
 
 Open **Transit → Open .cs2map** and select an export from the city currently loaded in the planner. The browser replaces the observed route guides for this view. Your sketches and proposed lines remain separate. Use **Restore save lines** to return to the saved guides.
 

@@ -79,7 +79,9 @@ test('browser reads CS2MapView transit without network or disk extraction', {
   await page.route('**/*', route => { requests.push(route.request().url()); return route.abort() })
   await page.evaluate(async source => {
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
-    window.readMapView = (await import(url)).readMapView
+    const reader=await import(url)
+    window.readMapView=reader.readMapView
+    window.readNetworkReference=reader.readNetworkReference
     URL.revokeObjectURL(url)
   }, readFileSync(new URL('./reader.mjs', import.meta.url), 'utf8'))
   const read = (bytes, city = area) => page.evaluate(async ({ data, city }) => {
@@ -87,6 +89,14 @@ test('browser reads CS2MapView transit without network or disk extraction', {
     return window.readMapView(file, city)
   }, { data: bytes.toString('base64'), city })
 
+  await t.test('reads road and rail references without transit and keeps map Y as south',async()=>{
+    const file=zip([['main.xml',main],['roads.xml','<CS2RoadsData><RoadSegments><Segment>'+curve+'</Segment></RoadSegments></CS2RoadsData>'],
+      ['rails.xml','<CS2RailsData><RailSegments/></CS2RailsData>']])
+    const ref=await page.evaluate(({data,city})=>window.readNetworkReference(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))]),city),
+      {data:file.toString('base64'),city:area})
+    assert.deepEqual(ref.roads,[[[-10,25],[-10,75],[90,75],[90,25]]])
+    assert.deepEqual(ref.rails,[])
+  })
   await t.test('preserves entity IDs, numeric mode, cargo flag, exact cubic, color and shared stop', async () => {
     const { lines, warnings } = await read(zip([
       ['terrain.dat', 'ignored', { crc: 0 }], ['transports.xml', routes, { descriptor: true }], ['main.xml', main]
