@@ -1,4 +1,5 @@
 // Small synthetic river city. No game or player data ships in this fixture.
+import {makeLine} from './transit.mjs'
 export function makeDemo(){
   const n=512, half=2048, streets=[],z=new Uint16Array(n*n),w=new Float32Array(n*n)
   const river=y=>180*Math.sin(y/440)-100
@@ -23,8 +24,20 @@ export function makeDemo(){
   edge(-1850,-1650,-810,-720,'rails','Main line')
   edge(-810,-720,-810,2020,'rails','Main line')
   edge(-810,1440,2050,1540,'rails','Main line')
+  const transit=[
+    makeLine('tram','T1','Harbor tram',[[-1350,-790],[-810,-790],[-550,-790],[-550,-330],[450,-330],[850,-330],[1150,-330]],
+      [[0,'West Pier'],[1,'Union Station'],[3,'Market'],[4,'City Hall'],[5,'Arts District'],[6,'Harbor East']]),
+    makeLine('bus','12','Crosstown',[[-1350,1050],[-1350,360],[-850,360],[-550,360],[-550,-330],[450,-330],[450,-675],[450,-790]],
+      [[0,'Parkside'],[1,'West Square'],[2,'Medical Center'],[3,'University'],[4,'Market'],[5,'City Hall'],[7,'North Pier']]),
+    makeLine('train','R2','Valley local',[[-810,1550],[-810,935],[-810,360],[-810,-330],[-810,-790]],
+      [[0,'South Yard'],[2,'Medical Center'],[3,'Central'],[4,'Union Station']]),
+    makeLine('bus','5','Museum loop',[[450,-790],[850,-790],[850,-330],[850,360],[850,935],[450,935],[450,360],[450,-330],[450,-790]],
+      [[0,'North Pier'],[2,'Arts District'],[3,'Museum'],[4,'Stadium'],[6,'Riverside'],[7,'City Hall'],[8,'North Pier']],'#b6366d')
+  ]
+  const places=[['education','West College',-640,475],['health','Riverport Hospital',-950,285],['fire','Station 1',550,475],['park','Lakefront Park',650,-855],['police','South Precinct',650,1050],['administration','City Hall',350,-215]].map(([service,prefab,x,y])=>({kind:'building',service,prefab,pos:[x,106,-y],flags:[]}))
   const spec={width:n,height:n}
   return {manifest:{version:1,id:'demo-v1',demo:true,cityName:'Riverport',bounds:{minX:-half,maxX:half,minZ:-half,maxZ:half},
-    seaLevel:100,createdAt:null,network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
+    seaLevel:100,createdAt:null,places:{count:places.length},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
+    transit:Buffer.from(JSON.stringify(transit)),places:Buffer.from(JSON.stringify(places)),
     network:Buffer.from(JSON.stringify(streets)),terrain:Buffer.from(z.buffer),water:Buffer.from(w.buffer)}
 }

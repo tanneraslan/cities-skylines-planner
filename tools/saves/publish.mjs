@@ -7,7 +7,7 @@ import { decode } from './decode.mjs';
 const schema = 1;
 const sha = data => createHash('sha256').update(data).digest('hex');
 const saveID = (city, data) => createHash('sha256')
-  .update(JSON.stringify(['planner-save-v1', city])).update(data).digest('hex').slice(0, 32);
+  .update(JSON.stringify(['planner-save-v1-locations-1', city])).update(data).digest('hex').slice(0, 32);
 
 export async function current(out) {
   try {
@@ -21,9 +21,10 @@ export async function current(out) {
   }
 }
 
-const names = ['network', 'terrain', 'water', 'waterways', 'prefabs'];
+const members = manifest => ['network', 'terrain', 'water', 'waterways', 'prefabs',
+  ...['places', 'lines'].filter(key => Object.hasOwn(manifest, key))];
 async function verifyFiles(out, manifest) {
-  for (const key of names) {
+  for (const key of members(manifest)) {
     const item = manifest[key];
     check(item?.path === 'versions/' + manifest.id + '/' + key +
       (['terrain', 'water'].includes(key) ? '.bin' : '.json'), 'Unexpected snapshot file path');
@@ -64,6 +65,7 @@ export async function prune(out, active) {
   for (const { dir, tag, old, time } of candidates.slice(2)) {
     if (time > Date.now() - 5 * 60000) continue;
     try {
+      const names = members(old);
       if ((await readdir(dir)).length !== names.length + 1) continue;
       await verifyFiles(out, old);
       if ((await current(out))?.id !== active.id) return;
@@ -88,16 +90,19 @@ export async function publish(out, { cityName, data }, {
     if (!allowRollback && modifiedMs < last.modifiedMs) return { status: 'older', manifest: last };
   }
   const decoded = decodeFn(data);
-  const { network, terrain, water, bounds, seaLevel, prefabs, waterways, unresolved } = decoded;
+  const { network, terrain, water, bounds, seaLevel, prefabs, waterways, unresolved, places = [], lines = [] } = decoded;
   const roads = network.filter(edge => edge.kind === 'roads').length;
   const manifest = {
     version: schema, id, cityName, createdAt: new Date().toISOString(), modifiedMs,
     bounds, seaLevel,
-    network: { roads, rails: network.length - roads, unresolved },
+    network: { roads, rails: network.length - roads, unresolved, coverage: network.filter(e => e.coverage).length },
     terrain: { width: 4096, height: 4096, format: 'u16le', scale: 1 / 16 },
     water: { width: 2048, height: 2048, format: 'f32le', scale: 1 },
     waterways: { count: waterways.length },
     prefabs: { count: prefabs.length },
+    places: { count: places.length, buildings: places.filter(p => p.kind === 'building').length,
+      stops: places.filter(p => p.kind === 'stop').length, connections: places.filter(p => p.kind === 'connection').length },
+    lines: { count: lines.length },
   };
   const versions = join(out, 'versions');
   const temp = join(versions, '.tmp-' + randomUUID());
@@ -106,7 +111,7 @@ export async function publish(out, { cityName, data }, {
   await mkdir(versions, { recursive: true });
   await mkdir(temp);
   try {
-    for (const [key, value] of Object.entries({ network, terrain, water, waterways, prefabs })) {
+    for (const [key, value] of Object.entries({ network, terrain, water, waterways, prefabs, places, lines })) {
       const binary = Buffer.isBuffer(value);
       const bytes = binary ? value : Buffer.from(JSON.stringify(value));
       const name = key + (binary ? '.bin' : '.json');

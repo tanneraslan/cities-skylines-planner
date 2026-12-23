@@ -4,14 +4,18 @@ import { join, extname,resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readManifest,publicInfo,file,root,loadCity } from './base.mjs'
 import { gradeCheck } from './grade.mjs'
+import {fromWaypoints} from './transit.mjs'
+import {inspectTopology} from './geometry/topology.mjs'
+import {siteCandidates} from './sites.mjs'
 import { openWorkspace } from './workspace.mjs'
 import { inventory } from './catalog.mjs'
 
 const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml'}
 function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
-  if(/^\/(app|map|overlay|ui|style)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
-  if(/^\/(spatial|geometry\/(index|analysis|curves|snapping))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
+  if(/^\/(app|map|overlay|ui|style|services|transport)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(spatial|transit|geometry\/(index|analysis|curves|snapping))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
 export function makeServer(workspace=openWorkspace(),watch=null){
@@ -46,6 +50,13 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       const m=readManifest()
       if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch})
       if(path==='/api/plan')return ok(workspace.state(m))
+      if(path==='/api/topology'||path==='/api/sites'){
+        const p=workspace.state(m),q=url.searchParams,id=q.get('id'),f=p.features.find(f=>f.id===id)
+        if(!f)throw Error('Choose a plan feature.')
+        const details=path==='/api/topology'?inspectTopology(loadCity(m),p.features,{focusId:id,kind:f.kind}):
+          await siteCandidates(loadCity(m),f,{query:q.get('q'),access:q.get('access')||'road',asset:(q.get('asset')||'').slice(0,100)})
+        return ok({revision:p.revision,snapshot:m.id,...details})
+      }
       if(path==='/api/grade'){
         const limit=Number(url.searchParams.get('limit'))
         if(!(limit>=.05&&limit<=30))throw Error('Choose a grade between 0.05% and 30%.')
@@ -64,9 +75,13 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         asset:(url.searchParams.get('asset')||'').slice(0,120),offset:Math.max(0,Number.parseInt(url.searchParams.get('offset'),10)||0)
       }))
       const k=path.slice(5)
-      if(['network','terrain','water','waterways'].includes(k)&&m[k]){
+      if(k==='transit'&&m.lines){
+        if(url.searchParams.get('id')!==m.id)return send(409,{error:'Snapshot changed.'})
+        return ok(fromWaypoints(JSON.parse(file(m,'lines')),m.places?JSON.parse(file(m,'places')):[]))
+      }
+      if(['network','terrain','water','waterways','places','transit'].includes(k)&&m[k]){
         if(url.searchParams.get('id')!==m.id)return send(409,{error:'Save changed. Reload the map.'})
-        return ok(file(m,k),['network','waterways'].includes(k)?'application/json':'application/octet-stream')
+        return ok(file(m,k),['network','waterways','places','transit'].includes(k)?'application/json':'application/octet-stream')
       }
       send(404,{error:'Unknown route.'})
     }catch(e){

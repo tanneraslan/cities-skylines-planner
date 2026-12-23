@@ -75,6 +75,9 @@ test('rejects malformed frame lengths and decodes across plane boundaries', () =
   assert.throws(() => unpack(Buffer.alloc(5), 2), /Misaligned/);
   assert.throws(() => splitBlocks(cat(int(0), int(40), int(50))), /oversized/);
   assert.throws(() => registry(field(cat(int(1), int(0), int(120)))), /Truncated/);
+  const one = cat(str('BuildingPrefab'), str('Hospital'), Buffer.alloc(16));
+  assert.equal(registry(field(cat(int(1), int(1), one, one))).length, 2);
+  assert.throws(() => registry(field(cat(int(1), int(0), one, one))), /Unknown prefab registry/);
 });
 
 function frame(bytes) {
@@ -122,6 +125,8 @@ test('synthetic game with real raster sizes, tagged edges and UTF-16 string coun
   assert.equal(r.seaLevel, 176);
   assert.equal(r.water.length, 2048 ** 2 * 4);
   assert.equal(r.terrain.length, n * 2);
+  assert.deepEqual(r.places, []);
+  assert.deepEqual(r.lines, []);
 });
 
 const decodeFn = data => ({
@@ -185,4 +190,19 @@ test('prune respects active, recent and modified cache entries', async t => {
   assert.deepEqual((await readdir(join(out, 'versions'))).sort(),
     [0, 3, 4, 5].map(i => versions[i].id).sort());
   assert.deepEqual(await verify(out), versions[5]);
+});
+
+test('v1 manifests with or without place and line files remain readable', async t => {
+  const { out } = await workspace(t);
+  const { manifest } = await publish(out, { cityName: city, data: Buffer.from('demo') },
+    { decodeFn, modifiedMs: 1 });
+  assert.equal(manifest.places.count, 0);
+  assert.equal(manifest.lines.count, 0);
+  await writeFile(join(out, manifest.lines.path), 'changed');
+  await assert.rejects(verify(out), /Corrupt snapshot file for lines/);
+  delete manifest.places;
+  delete manifest.lines;
+  delete manifest.network.coverage;
+  await writeFile(join(out, 'snapshot.json'), JSON.stringify(manifest));
+  assert.deepEqual(await verify(out), manifest);
 });

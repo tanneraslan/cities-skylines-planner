@@ -2,6 +2,8 @@
 
 ## A good first session
 
+**Implementation update.** The current branch adds a [derived junction graph](topology.md), [transit and service maps](transit.md), [lot previews](sites.md), [additional observed save layers](../research/save-coverage.md) and four more read-only MCP tools. [Private sharing](sharing.md) is still an offline reference design.
+
 The player saves the game and opens the same city in a browser. They trace a freight lead beside a canal, outline a terminal and write “keep the elevated approach, stay under 1%, leave room for a roundhouse.” The assistant compares options on the actual saved network. Each suggestion includes an explanation, the changed geometry, the assumptions and the remaining checks. Only the player promotes an alternative. The accepted plan remains usable through the next save and can guide construction.
 
 Keep a single present-day map. Former railways, easements, redevelopment boundaries and removed yards are optional contextual layers. Preserve working industry and active tracks separately. There is no need for a historical time slider. Revision history is for safe editing.

@@ -41,6 +41,8 @@ The [official SDK](https://github.com/modelcontextprotocol/typescript-sdk) drive
 
 ## Editing, persistence and recovery
 
+The prototype also exposes four read-only tools. Use `network_junctions` with a road or rail `focusId` to simulate its graph, `site_candidates` with an area ID and specific local package, `city_places` with a plan bbox and `transit_lines` for routes or a line's stops. See [transit](transit.md), [site checks](sites.md), [topology](topology.md) and [private sync design](sharing.md). Browser-only comparisons do not change MCP data.
+
 The browser calls `/api/city` and loads network, waterways and both arrays pinned to the manifest ID. `/api/status` reports snapshot, revision and optional watcher status. Existing geometry stays separate. During input, refreshing waits for the drawing to finish. If a save changes mid-edit, export the in-progress notes and geometry before cancelling. The export's optional `unfinished` recovery field is separate from imported features.
 
 Only requests with a loopback Host, compatible Origin and `X-Planner: 1` reach the API. JSON writes use `POST /api/edit` with `snapshot`, `revision` and `action`. The local machine is the trust boundary. This is not authentication against another local process. Do not reuse these rules for a hosted server.

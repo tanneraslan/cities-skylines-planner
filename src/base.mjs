@@ -23,7 +23,7 @@ export function publicInfo(m){
   const {id,cityName,bounds,seaLevel,createdAt,version,demo=false}=m
   const raster=({width,height,scale,format})=>({width,height,scale,format})
   return {id,cityName,bounds,seaLevel,createdAt,version,demo,terrain:raster(m.terrain),water:raster(m.water),
-    roads:m.network.roads,rails:m.network.rails,waterways:!!m.waterways}
+    roads:m.network.roads,rails:m.network.rails,waterways:!!m.waterways,placeCount:m.places?.count??null,lineCount:m.lines?.count??m.transit?.count??null}
 }
 let cached
 export function loadCity(m=readManifest()){

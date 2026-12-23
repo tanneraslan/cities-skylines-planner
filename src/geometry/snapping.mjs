@@ -104,6 +104,7 @@ function matches(chain, targets, options) {
     checkChain(target.cubics);
     for (let j = 0; j < 2; j++) {
       const hit = nearest(target.cubics, points[j], radius, mode);
+      if (hit && target.allows && !target.allows(hit)) continue;
       // Never pull the end through its own adjacent knot.
       if (hit && distance(points[j], adjacent[j]) > EPS &&
           dotFrom(adjacent[j], points[j], hit.point) <= 0) continue;

@@ -1,9 +1,12 @@
 import {sample,inside,featureBounds,extents,cubicOf} from '/spatial.mjs'
 import {makeMap,moveHandle,display} from './map.mjs'
+import {placesFor,stopPoints,modes} from '/transit.mjs'
+import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,inspect,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
+Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
 let busy=false,timer,drag=null,preset=null,loading=false
 function toast(message,ms=4300){
   clearTimeout(timer);$('#toast').textContent=message;$('#toast').hidden=false
@@ -29,15 +32,19 @@ function refresh(){
   const f=selected()
   if(s.buffer)editPanel(s.buffer,!s.buffer.id)
   else if(f)inspect(f,s)
+  else if(s.group||s.route||s.place)showService(s)
   else if(s.base)basePanel(s.base)
   else $('#inspector').hidden=true
 }
 function choose(id,locate=false){
+  s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=null
   s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
   const f=selected()
   if(f){
     s.layers[f.status]=true
     if(f.author==='legacy')s.layers[f.category==='former'?'former':'legacy']=true
+    if(f.transport){s.layers.lines=true;s.layers['type_'+f.transport.type]=true;if(f.transport.cargo)s.layers.cargo=true;s.isolate=null}
+    if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
     if(locate){if(innerWidth<721)document.body.classList.add('fold');map.fit(featureBounds(f),1.6,true)}
   }
   refresh()
@@ -46,10 +53,11 @@ async function openCity(){
   loading=true
   try{
     const city=await api('city'),url=k=>k+'?id='+encodeURIComponent(city.id)
-    const [network,channels,heights,water,plan]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan')])
+    const [network,channels,heights,water,plan,places,transit]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[]])
     if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
     remember()
-    s.city={...city,network,channels,heights:new Uint16Array(heights),depths:new Float32Array(water)}
+    s.city={...city,network,channels,places,transit,markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
+    s.isolate=null;s.city.observedTransit=transit
     s.plan=plan;s.inventory=null;s.query='';s.filter=''
     const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
     const custom=/cheboygan/i.test(city.cityName)
@@ -124,7 +132,7 @@ function finish(){
   refresh();$('#name').focus();$('#name').select()
 }
 function save(){
-  const f=s.buffer,common={name:$('#name').value,note:$('#note').value,mode:$('#mode')?.value||'ground'}
+  const f=s.buffer,common={name:$('#name').value,note:$('#note').value,mode:$('#mode')?.value||'ground',...readFields(f)}
   if(!f.id)return send({op:'create',kind:f.kind,points:f.points,...common})
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
   return send({op:'edit',id:f.id,...common,...delta})
@@ -149,6 +157,10 @@ async function handle(action){
   if(type==='view'||action==='full'){map.fit(s.views[Number(key||0)][1]);remember();return}
   if(type==='layer'){s.layers[key]=!s.layers[key];sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
   if(type==='tab'){s.tab=key;sidebar(s);return}
+  if(action==='mapview')return $('#mapview').click()
+  if(action==='unload'){
+    s.city.transit=s.city.observedTransit;s.isolate=null;choose(null);return
+  }
   if(type==='page')return search(Number(key))
   if(s.buffer)return toast('Save or cancel your current changes first.')
   if(action==='finish')return finish()
@@ -163,6 +175,40 @@ async function handle(action){
     return exportOverlay(s.city,features)
   }
   if(type==='select')return choose(action.slice(7),true)
+  if(type==='route'){
+    const route=s.city.transit.find(v=>v.id===action.slice(6))
+    if(!route)return
+    choose(null);s.route=route;s.layers.lines=true;s.layers['type_'+route.transport.type]=true
+    if(route.transport.cargo)s.layers.cargo=true
+    s.isolate=null;map.fit(featureBounds(route),1.4,true);refresh();return
+  }
+  if(type==='station'){
+    const [x,y]=stopPoints(f||s.route)[Number(key)].point
+    map.fit([x-230,y-230,x+230,y+230],1.35,true);return
+  }
+  if(action==='isolate'||action==='showall'){
+    s.isolate=action==='isolate'?(f||s.route).id:null
+    s.layers.lines=true;sidebar(s);map.redraw();return
+  }
+  if(action==='topology'){
+    const a=await api('topology?id='+encodeURIComponent(f.id))
+    if(s.selection!==f.id||s.buffer||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return toast('Plan changed. Inspect again.')
+    s.topo=a
+    const el=$('#junctions')
+    el.innerHTML='<p>'+a.summary.components+' components in combined network · '+a.summary.tees+' split junctions</p>'+
+      a.connections.map((c,i)=>button('junction-'+i,'scan',c.endpoint+' · '+c.status+' · '+c.degree+' edges','outline')).join('')+
+      a.issues.map(q=>button('junction-'+a.connections.findIndex(c=>c.endpoint===q.endpoint),null,q.message,'notice')).join('')
+    map.redraw();el.scrollIntoView({block:'nearest'});return
+  }
+  if(type==='junction'){
+    const [x,y]=s.topo.connections[Number(key)].point
+    map.fit([x-125,y-125,x+125,y+125],1.4,true);return
+  }
+  if(type==='preview'||type==='reserve'){
+    const m=s.matches.matches[Number(key)]
+    if(type==='preview'){s.siteOutline=m.outline;map.fit(extents(m.outline),1.6,true);map.redraw();return}
+    return send({op:'create',name:m.name.slice(0,120),kind:'pin',points:[m.center],note:m.packageName+' · '+m.packageId+' · '+m.lotMetres.width+' × '+m.lotMetres.depth+' m · '+m.rotationDegrees+'° · Verify in game. '+m.issues.join(', ')})
+  }
   if(action==='review'){s.tab='Plans';s.filter='';choose(s.plan.features.find(v=>v.status==='review')?.id,true);return}
   if(action==='focus')return choose(f.id,true)
   if(action==='grade'){
@@ -210,6 +256,19 @@ $('#contents').oninput=e=>{
   if(e.target.id==='filter'){s.filter=e.target.value;drawings(s)}
 }
 $('#contents').onsubmit=e=>{e.preventDefault();run(search())}
+$('#inspector').onchange=e=>{if(e.target.id==='vehicle')$('#routeColor').value=modes[e.target.value][1]}
+$('#inspector').onsubmit=async e=>{
+  e.preventDefault()
+  if(e.target.id!=='siteForm')return
+  const box=$('#siteResults'),id=s.selection
+  box.textContent='Checking local lots…'
+  const q=new URLSearchParams({id,q:$('#siteQuery').value,asset:$('#member').value,access:$('#access').value})
+  try{
+    const a=await api('sites?'+q)
+    if(id!==s.selection||!box.isConnected||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return
+    s.matches=a;box.innerHTML=renderMatches(a);box.scrollIntoView({block:'nearest'})
+  }catch(e){box.textContent=e.message}
+}
 async function search(offset=0){
   if(s.searching)return
   const query=s.query=$('#query').value.trim()
@@ -226,6 +285,18 @@ $('#file').onchange=async e=>{
     if(file.size>15000000)throw Error('Choose a JSON plan smaller than 15 MB.')
     await send({op:'import',document:JSON.parse(await file.text())})
   }catch(e){toast(e.message)}
+}
+$('#mapview').onchange=async e=>{
+  const file=e.target.files[0],current=s.city;e.target.value=''
+  if(!file)return
+  try{
+    const {readMapView}=await import('./mapview.mjs')
+    const {lines,warnings}=await readMapView(file,current)
+    if(current!==s.city||s.ink.length||s.buffer)throw Error('The map changed. Reopen the export when ready.')
+    if(!lines.length)throw Error(warnings[0]||'No supported transit geometry in the export.')
+    s.city.transit=lines;s.isolate=null;s.layers.lines=true;choose(null)
+    toast('Loaded '+lines.length+' exported lines for this view. '+warnings.slice(0,2).join(' '),7000)
+  }catch(error){toast(error.message)}
 }
 const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
 canvas.oncontextmenu=e=>e.preventDefault()
@@ -264,6 +335,9 @@ canvas.onpointerup=e=>{
   if(s.tool==='pan'){
     const hit=map.hit(p)
     choose(hit.feature?.id)
+    if(hit.route||hit.group||hit.place&&!hit.place.feature){
+      s.route=hit.route;s.group=hit.group;s.place=hit.place;refresh()
+    }
     if(hit.base){s.base=hit.base;refresh()}
     return
   }

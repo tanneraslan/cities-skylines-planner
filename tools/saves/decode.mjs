@@ -1,5 +1,6 @@
 import { zstdDecompressSync } from 'node:zlib';
 import { check } from './archive.mjs';
+import { placesOf, linesOf, serviceCoverage } from './locations.mjs';
 
 // CS II's serialization is an observed binary layout, not a supported public API.
 // Keep bounds strict. A rejected revision must leave the last good snapshot intact.
@@ -98,8 +99,7 @@ export function unpack(raw, stride) {
   return out;
 }
 
-function columns(ar, blocks) {
-  const parts = fields(blocks[ar.row]());
+function columns(ar, blocks, parts = fields(blocks[ar.row]())) {
   return (type, width, stride = 0) => {
     const column = ar.columns.get(type);
     check(column != null, 'Missing ' + type + ' field');
@@ -111,7 +111,8 @@ function columns(ar, blocks) {
 }
 
 export function registry(p) {
-  check(word(p, 0) === p.length - 4 && word(p, 4) <= 500000, 'Invalid prefab table');
+  const count = word(p, 4) + word(p, 8);
+  check(word(p, 0) === p.length - 4 && count <= 500000, 'Invalid prefab table');
   // UTF-8 payload, but strings are prefixed with their .NET UTF-16 unit count.
   let offset = 12;
   function readName() {
@@ -129,7 +130,7 @@ export function registry(p) {
     return new TextDecoder('utf-8', { fatal: true }).decode(p.subarray(start, offset));
   }
   const result = [];
-  for (let i = 0; i < word(p, 4); i++) {
+  for (let i = 0; i < count; i++) {
     result.push({ type: readName(), name: readName() });
     offset += 16; // omit the opaque identifier
   }
@@ -155,11 +156,13 @@ function networkData(blocks, archetypes, system) {
     if (!ar.count || !has('Edge') || !has('Curve')) continue;
     const kind = has('TrainTrack') ? 'rails' : has('Road') ? 'roads' : has('Waterway') ? 'waterways' : null;
     if (!kind) continue;
-    const get = columns(ar, blocks);
+    const parts = fields(blocks[ar.row]());
+    const get = columns(ar, blocks, parts);
     const nodes = get('Game.Net.Edge', 8);
     const curves = get('Game.Net.Curve', 48, 12);
     const refs = get('Game.Prefabs.PrefabRef', 4, 4);
     check(ar.count + network.length + waterways.length <= 500000, 'Too many edges');
+    const scores = kind === 'roads' && serviceCoverage(ar, parts);
     for (let j = 0; j < ar.count; j++) {
       const pts = Array.from({ length: 12 }, (_, k) => curves.readFloatLE(j * 48 + k * 4));
       check(pts.every((v, k) => Number.isFinite(v) && Math.abs(v) <= (k % 3 === 1 ? 8192 : 65536)),
@@ -170,10 +173,14 @@ function networkData(blocks, archetypes, system) {
         kind, pts, nodes: [word(nodes, j * 8), word(nodes, j * 8 + 4)],
         prefab: prefab?.name ?? null, prefabType: prefab?.type ?? null, tram: has('TramTrack'),
       };
+      if (scores) record.coverage = scores[j];
       (kind === 'waterways' ? waterways : network).push(record);
     }
   }
-  return { network, waterways, prefabs, unresolved };
+  const read = ar => columns(ar, blocks);
+  const locations = placesOf(archetypes, read, lookup);
+  const lines = linesOf(archetypes, read, lookup, locations);
+  return { network, waterways, prefabs, unresolved, places: locations.places, lines };
 }
 
 function terrainData(raw) {

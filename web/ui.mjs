@@ -1,13 +1,14 @@
 import {display,units,colors} from './map.mjs'
 import {analyzeDesign} from '/geometry/index.mjs'
+import {fields,serviceTab,itinerary,siteForm} from './services.mjs'
 export const $=s=>document.querySelector(s)
 export const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 export const icon=n=>'<img src="/icons/'+n+'.svg" alt="">'
 export const button=(id,n,label,cls='',title=label)=>'<button type="button" data-action="'+esc(id)+'" class="'+cls+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+(n?icon(n):'')+(label?'<span>'+esc(label)+'</span>':'')+'</button>'
 const b=button
-export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],measure:['ruler','Measure','Click points to measure']}
+export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],transit:['bus','Transit line','Click stops and bends in travel order'],measure:['ruler','Measure','Click points to measure']}
 export const layers=[
-  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
+  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['lots','Building lots','#b5ae99'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
 export function toolbar(s){
@@ -21,7 +22,7 @@ export function toolbar(s){
 }
 export function sidebar(s){
   const all=s.plan.features.filter(display),count=key=>all.filter(f=>f.status===key).length,pending=count('review')
-  $('#tabs').innerHTML=['Layers','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
+  $('#tabs').innerHTML=['Layers','Transit','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
   $('#revision').textContent='Revision '+s.plan.revision+'  ·  '+s.city.roads.toLocaleString()+' roads  ·  '+s.city.rails.toLocaleString()+' rails'
   $('[data-action="undo"]').disabled=!s.plan.undo
   $('[data-action="redo"]').disabled=!s.plan.redo
@@ -33,6 +34,8 @@ export function sidebar(s){
       (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
       '<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
       s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'
+  }else if(s.tab==='Transit'){
+    el.innerHTML=serviceTab(s)
   }else if(s.tab==='Plans'){
     el.innerHTML='<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
     drawings(s)
@@ -84,12 +87,13 @@ export function basePanel(e){
 const modes=mode=>'<label>Alignment<select id="mode">'+['ground','bridge','tunnel'].map(m=>'<option '+(m===mode?'selected':'')+'>'+m+'</option>').join('')+'</select></label>'
 export function editPanel(f,creating=false){
   panel(creating?'New '+f.kind:'Edit '+f.kind,'<label>Name<input id="name" maxlength="120" value="'+esc(f.name)+'"></label><label>Notes<textarea id="note" maxlength="6000" placeholder="What should the plan account for?">'+esc(f.note)+'</textarea></label>'+
-    (['road','rail'].includes(f.kind)?modes(f.mode):'')+'<hr><div class="row">'+b('save','check',creating?'Save draft':'Save changes','primary')+b('cancel',null,'Cancel')+'</div>')
+    fields(f)+(['road','rail'].includes(f.kind)?modes(f.mode):'')+'<hr><div class="row">'+b('save','check',creating?'Save draft':'Save changes','primary')+b('cancel',null,'Cancel')+'</div>')
 }
 export function inspect(f,s){
   const review=f.status==='review',draft=f.status==='draft',route=!!f.cubics,old=f.snapshot!==s.city.id
   panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
     (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
+    (f.transport?itinerary(f):'')+
     (old?'<div class="notice">Older save. Check against the current map.</div>':'')+
     (f.reason?'<h3>Design rationale</h3><p>'+esc(f.reason)+'</p>':'')+
     (review&&f.sourceId?'<p>Pink dashes show the original. Accepting archives it. Undo restores it.</p>':'')+
@@ -97,6 +101,8 @@ export function inspect(f,s){
     (route?'<label>Grade ceiling (%)<div class="row"><input id="limit" type="number" min=".05" max="30" step=".05" value="'+(f.kind==='rail'?'0.95':'6')+'">'+b('grade',null,'Check profile','outline')+'</div></label><div id="estimate"></div>':'')+
     (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?'Accept':'Approve draft','primary'))+(review?b('decline','x','Dismiss','outline'):'')+'</div>':'')+
     (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
+    (route?'<hr>'+b('topology','waypoints','Inspect junctions','outline')+'<div id="junctions"></div>':'')+
+    (f.kind==='area'&&!s.city.demo?siteForm():'')+
     '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
 }
 export function gradePanel(a){

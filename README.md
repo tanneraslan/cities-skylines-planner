@@ -27,12 +27,16 @@ Use a different `PLANNER_HOME` for separate cities or same-name timelines. Set i
 
 ## Try the planning loop
 
+Use the **Transit** tab to sketch routes and stops, isolate a line, explore service sites and compare a CS2MapView export. The [transit guide](docs/transit.md) explains why a tram track, a saved waypoint and a scheduled service are separate layers.
+
 1. Use the hand to pan and select. The wheel zooms around the cursor. Click a saved street or track for its prefab, deck height profile and sampled grade. Map views and layer visibility are local to this browser.
 2. Draw freehand or choose a landmark, polygon, road, railway or ruler. Click vertices and press Enter to finish. Shift-drag to pan during a drawing. Backspace removes the last point. Esc cancels. Give the draft a name and a note.
 3. Select a sketch, choose a ground, bridge or tunnel alignment, then **Road** or **Rail**. The deterministic fit preserves the source ink. An agent can also submit a different shape and explain why. Select **Edit** to move knots and handles.
 4. Review the pink source against the proposed line. Use issue buttons to locate crossings and steep sections. Accept archives the source, dismiss keeps it, and undo restores the prior plan. Direct draft approval is available. Ground samples use a 1% railway and 6% road warning threshold. These are planning assumptions. An elevated deck needs separate engineering.
 5. Open **Assets** and search an installed package by name or ID. Narrow by building name or page through members. Preview a local cover on demand or mark a candidate site. Enabled, present in the save registry and placeable are different claims.
 6. **Export** saves a portable plan JSON including archived items. **Import** merges new IDs into the current city. **Overlay** downloads a transparent PNG of accepted work for [manual calibration](docs/overlay-export.md).
+
+Select a planned road or rail line and click **Inspect junctions** to trace the [derived graph](docs/topology.md). The planner splits confirmed junctions in memory and reports open ends, near misses and possible deck conflicts. The save is unchanged. On a drawn area, **Find candidates** checks the [local lot and access requirements](docs/sites.md) for a package. A lot preview is an estimate and must be confirmed in game.
 
 ## Connect an agent
 

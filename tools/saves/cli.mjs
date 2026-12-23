@@ -28,6 +28,9 @@ function formatError(e) {
 function report(status, m, skipped = 0) {
   return status + ' ' + m.id + ' | ' + m.network.roads + ' roads, ' + m.network.rails +
     ' rails, ' + m.waterways.count + ' waterways, ' + m.prefabs.count + ' prefabs' +
+    (m.places ? ', ' + m.places.buildings + ' buildings, ' + m.places.stops + ' stops, ' +
+      m.places.connections + ' outside connections' : '') +
+    (m.lines ? ', ' + m.lines.count + ' lines' : '') +
     (skipped ? ' | skipped ' + skipped + ' unreadable candidate(s)' : '') +
     (status === 'older' ? ' | keeping latest snapshot. Use once --file for explicit rollback.' : '');
 }

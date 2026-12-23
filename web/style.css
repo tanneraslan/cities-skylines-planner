@@ -65,3 +65,15 @@ textarea{resize:vertical;min-height:70px}
 svg.profile{display:block;width:100%;height:64px;background:#ebf1ed;border-radius:6px;margin:6px 0}
 @media(max-width:950px){#side{width:235px}#toolbar button{padding:8px}header{gap:7px}#commands span,.brand{display:none}#inspector{top:120px;max-height:calc(100% - 150px)}}
 @media(max-width:720px){#side{position:absolute;inset:62px auto 0 0;box-shadow:0 4px 20px #203b4130}#sync,#coordinates{display:none}header{padding:0 5px}header button,#toolbar button{padding:7px}#city{font-size:13px}#hint{font-size:12px}#inspector{right:8px}}
+#tabs{gap:0;padding-inline:6px}
+#tabs button{font-size:12px;padding-inline:3px;white-space:nowrap}
+.badge{display:inline-flex;border:2px solid;border-radius:6px;align-items:center;justify-content:center;min-width:31px;padding:1px 6px;margin:0 7px 3px 0;font-size:12px;font-weight:700;background:white}
+.stopList{max-height:194px;overflow:auto;margin:11px 0}
+.stopList label{margin:0 4px;gap:10px}
+.stop{border-left:4px solid;display:block;text-align:left;border-radius:0;width:100%;font-weight:500}
+#inspector input[type=checkbox]{width:auto;accent-color:var(--green)}
+#inspector input[type=color]{padding:2px;width:46px;height:37px}
+#inspector .row:has(#limit){display:grid;grid-template-columns:1fr auto}
+#junctions button{display:flex;margin:6px 0;width:100%}
+@media(max-width:950px){#tabs button{font-size:11px}}
+@media(max-width:420px){#toolbar{gap:0;padding:3px}#toolbar button{padding:6px}}

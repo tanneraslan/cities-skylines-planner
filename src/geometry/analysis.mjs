@@ -100,6 +100,7 @@ export function auditNetwork(routes, { radius = 12, epsilon = 0.05, reportOpen =
         if (t.id === r.id || !compatible(r, t) ||
             p.some((v, k) => v < t.low[k] - radius || v > t.high[k] + radius)) continue;
         const nearest = nearestOnChain(t.cubics, p);
+        if (t.allows && !t.allows(nearest)) continue;
         if (nearest.distance > radius) continue;
         if (nearest.endpoint && nearest.distance <= epsilon) { joined = true; break; }
         if (!hit || nearest.distance < hit.distance) hit = { ...nearest, id: t.id };

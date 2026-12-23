@@ -1,4 +1,6 @@
 import {cubicOf,sample,extents,featureBounds,intersects} from '/spatial.mjs'
+import {drawServices} from './transport.mjs'
+import {lotOutline} from '/transit.mjs'
 export const colors={sketch:'#b73464',rail:'#9f331d',road:'#205dc3',area:'#207958',pin:'#673eab',review:'#d67313'}
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h))
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
@@ -45,7 +47,7 @@ function relief(city,layers){
 }
 export function makeMap(canvas,state){
   const ctx=canvas.getContext('2d'),cam={x:0,y:0,z:1}
-  let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[]
+  let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[],serviceHits=[],lots=[],lotHits=[]
   const world=([x,y])=>[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
   const screen=([x,y])=>[(x-cam.x)*cam.z+w/2,(y-cam.y)*cam.z+h/2]
   function resize(){
@@ -55,6 +57,10 @@ export function makeMap(canvas,state){
   new ResizeObserver(resize).observe(canvas)
   resize()
   function init(){
+    lots=state.city.places.flatMap((p,i)=>{
+      const points=lotOutline(p)
+      return points?[{feature:{kind:'area',points},bounds:extents(points),place:{id:'place-'+i,point:[p.pos[0],-p.pos[2]],name:p.prefab||'Building',service:p.service,source:p}}]:[]
+    })
     edges=state.city.network.concat(state.city.channels).map((e,i)=>{
       const c=cubicOf(e),rail=e.kind==='rails',main=/Large|Medium|Highway|Bridge/i.test(e.prefab),dirt=/Gravel/.test(e.prefab)
       return {...e,id:'base-'+i,cubics:[c],bounds:extents(c),main,rail,dirt}
@@ -102,6 +108,13 @@ export function makeMap(canvas,state){
     ctx.lineJoin='round';ctx.lineCap='round'
     raster??=relief(city,l)
     ctx.drawImage(raster,...screen([b.minX,-b.maxZ]),(b.maxX-b.minX)*z,(b.maxZ-b.minZ)*z)
+    lotHits=[]
+    if(l.lots)for(const lot of lots)if(intersects(box,lot.bounds)){
+      const p=path(lot.feature)
+      ctx.fillStyle=lot.place.service?'#b4bdb7aa':'#b0a99266';ctx.fill(p)
+      if(z>.16)stroke(p,'#767a725e',.8)
+      lotHits.push({path:p,place:lot.place})
+    }
     visible=edges.filter(e=>l[e.kind]&&intersects(e.bounds,box))
     const groups={rail:new Path2D(),main:new Path2D(),local:new Path2D(),dirt:new Path2D(),water:new Path2D()}
     for(const e of visible){
@@ -113,13 +126,14 @@ export function makeMap(canvas,state){
     stroke(groups.dirt,'#ad987d',Math.max(.9,z*8))
     for(const [p,s] of [[groups.local,sw],[groups.main,mw]])stroke(p,'#86877e',s+(z>.11?1.6:.6))
     stroke(groups.local,'#fffef9',sw);stroke(groups.main,'#f7ce7e',mw)
+    if(l.tracks)for(const e of visible)if(e.tram)stroke(e.path,'#5c5293',Math.max(1.8,z*4),[4,2])
     stroke(groups.rail,'#613d36',rw)
     if(z>.14){stroke(groups.rail,'#f5e6d4',rw*.48);ctx.lineCap='butt';stroke(groups.rail,'#70443a',rw+2,[1.4,Math.max(4,z*8)]);ctx.lineCap='round'}
     if(l.names&&city.cityName.toLowerCase().includes('cheboygan')&&z<.65){
       for(const [x,y,t] of [[0,-5260,'LAKE HURON'],[2950,-4200,'DUNCAN BAY'],[-650,5380,'MULLETT LAKE']])label([x,y],t,'#295d70',13,3)
     }
     if(state.base)stroke(path(state.base),'#1981bb',5)
-    const items=plan.features.filter(f=>display(f)&&l[f.status]&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&intersects(box,featureBounds(f)))
+    const items=plan.features.filter(f=>f.kind!=='transit'&&display(f)&&l[f.status]&&(!f.service||l.facilities&&l['svc_'+f.service]!==false)&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&intersects(box,featureBounds(f)))
     hitList=[]
     ctx.globalAlpha=state.opacity
     for(let f of [...items.filter(s=>s.id!==selection),...items.filter(s=>s.id===selection)]){
@@ -142,6 +156,13 @@ export function makeMap(canvas,state){
       if(sel&&!buffer)for(const issue of f.analysis?.issues||[])dot(issue.point,'#cc3615',5)
     }
     ctx.globalAlpha=1
+    serviceHits=drawServices(ctx,state,screen,z,w,h,redraw)
+    if(state.siteOutline){
+      const p=path({kind:'area',points:state.siteOutline})
+      ctx.fillStyle='#efae3255';ctx.fill(p);stroke(p,'#3e3930',2.4,[6,3])
+    }
+    for(const n of state.topo?.junctions||[])dot(n.point,'#1a7368',4)
+    for(const n of state.topo?.issues||[])if(n.point)dot(n.point,'#d45226',5)
     const pts=state.ink
     if(pts.length){
       const p=path({kind:state.tool,points:pts})
@@ -157,9 +178,14 @@ export function makeMap(canvas,state){
   }
   function hit(p){
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.lineWidth=15;ctx.setLineDash([])
+    const hit=serviceHits.slice().reverse().find(i=>i.path?ctx.isPointInStroke(i.path,...p):dist(p,[i.x,i.y])<11)
     const f=hitList.slice().reverse().find(([f,path])=>ctx.isPointInStroke(path,...p)||f.kind==='area'&&ctx.isPointInPath(path,...p))
     const e=visible.slice().reverse().find(e=>ctx.isPointInStroke(e.path,...p))
-    ctx.restore();return f?{feature:f[0]}:{base:e}
+    const lot=lotHits.find(l=>ctx.isPointInPath(l.path,...p))
+    ctx.restore()
+    if(hit?.place?.feature)return {feature:hit.place.feature}
+    if(hit?.route?.status)return {feature:hit.route}
+    return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
   return {init,cam,redraw,fit,zoom,world,screen,hit,handle,relief(){raster=null;redraw()}}

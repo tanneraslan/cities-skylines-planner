@@ -20,7 +20,7 @@ function drawPath(f, pixel) {
 }
 
 function drawFeature(ctx, f, pixel) {
-  const path=drawPath(f,pixel), color=ink[f.kind]
+  const path=drawPath(f,pixel), color=f.transport?.color??ink[f.kind]
   function stroke(style,width,dash=[]) {
     ctx.lineWidth=width
     ctx.strokeStyle=style
@@ -38,6 +38,11 @@ function drawFeature(ctx, f, pixel) {
   if (f.mode==='bridge') stroke('#14213d',11)
   stroke(paper,f.mode==='bridge'?8:7,dash)
   stroke(color,f.kind==='sketch'?2:4,dash)
+  if(f.transport)for(const st of f.transport.stops){
+    const p=new Path2D()
+    p.arc(...pixel(f.points[st.index]),5,0,Math.PI*2)
+    ctx.fillStyle=paper;ctx.fill(p);ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke(p)
+  }
   if (f.kind==='rail') {
     // Keep the centre ticks in phase with tunnel dashes.
     ctx.lineCap='butt'

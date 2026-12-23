@@ -2,16 +2,23 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { fitStroke, snapEndpoints, analyzeRoute, nearestOnChain, auditNetwork } from './geometry/index.mjs'
 import { inside, sample, cubicOf, extents, intersects, lineCubics, legacyToPlan } from './spatial.mjs'
+import {modes,services} from './transit.mjs'
 
 export const point=z.tuple([z.number().finite(),z.number().finite()])
 const points=z.array(point).min(1).max(3000)
 export const cubic=z.tuple([point,point,point,point])
-export const kind=z.enum(['sketch','pin','area','road','rail'])
+export const kind=z.enum(['sketch','pin','area','road','rail','transit'])
+const transport=z.object({
+  type:z.enum(Object.keys(modes)),code:z.string().trim().min(1).max(10),
+  color:z.string().regex(/^#[0-9a-fA-F]{6}$/),cargo:z.boolean().default(false),
+  stops:z.array(z.object({index:z.number().int().nonnegative(),name:z.string().trim().min(1).max(100)})).min(2).max(500)
+})
+const details={transport:transport.optional(),service:z.enum(Object.keys(services)).nullish()}
 export const mode=z.enum(['ground','bridge','tunnel'])
 const id=z.string().min(1).max(128)
-export const common={name:z.string().trim().min(1).max(120),note:z.string().max(6000).default(''),mode:mode.default('ground')}
+export const common={...details,name:z.string().trim().min(1).max(120),note:z.string().max(6000).default(''),mode:mode.default('ground')}
 export const createSchema=z.object({...common,kind,points})
-export const proposalSchema=z.object({sourceId:id.optional(),...common,kind:z.enum(['road','rail','area','pin']),points:points.optional(),
+export const proposalSchema=z.object({sourceId:id.optional(),...common,kind:z.enum(['road','rail','area','pin','transit']),points:points.optional(),
   cubics:z.array(cubic).min(1).max(350).optional(),radius:z.number().min(0).max(50).default(12),tolerance:z.number().min(.3).max(30).default(3),
   reason:z.string().trim().min(1).max(3000)})
 const persisted=createSchema.extend({id,status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
@@ -20,6 +27,12 @@ const when=()=>new Date().toISOString()
 const isLine=k=>k==='road'||k==='rail'
 const minPoints=k=>k==='area'?3:k==='pin'?1:2
 export function validateShape(city,f){
+  if(f.service&&f.kind!=='pin')throw Error('Only site pins have a service category.')
+  if(f.kind==='transit'){
+    if(!f.transport)throw Error('A transit line requires a mode, code, color and at least two stops.')
+    const stops=f.transport.stops
+    if(stops.some((st,i)=>st.index>=f.points.length||i>0&&st.index<=stops[i-1].index))throw Error('Stop indices must follow the route in order.')
+  }else if(f.transport)throw Error('Only transit lines have stops.')
   if(f.points.length<minPoints(f.kind)||f.kind==='pin'&&f.points.length!==1)throw Error('Check the number of points for this tool.')
   if(!f.points.every(q=>inside(city,q)))throw Error('Draw inside the map boundary.')
   if(!isLine(f.kind)&&new Set(f.points.map(q=>q.join(','))).size<minPoints(f.kind))throw Error('Draw distinct points.')
@@ -48,11 +61,13 @@ function targets(city,features,f,radius){
   for(const [i,s] of city.network.entries())if(s.kind===f.kind+'s'){
     const curve=cubicOf(s)
     if(!boxes.some(b=>intersects(b,extents(curve))))continue
-    // A 2D tap cannot establish a junction on a different deck.
-    const levels=curve.map(([x,y],k)=>s.pts[k*3+1]-(sample(city,'terrain',x,y)??s.pts[k*3+1]))
-    const deck=levels.reduce((a,b)=>a+b,0)/4
-    const inferred=deck>4?'bridge':deck< -4?'tunnel':'ground'
-    if(inferred===f.mode)add('base-'+i,[curve])
+    // A ramp can be at grade at one end and a viaduct at the other.
+    out.push({id:'base-'+i,cubics:[curve],allows:({t,point})=>{
+      const g=sample(city,'terrain',...point),u=1-t
+      if(g==null)return false
+      const h=u**3*s.pts[1]+3*u*u*t*s.pts[4]+3*u*t*t*s.pts[7]+t**3*s.pts[10]
+      return (h-g>4?'bridge':h-g< -4?'tunnel':'ground')===f.mode
+    }})
   }
   return out
 }
@@ -82,6 +97,8 @@ export function propose(city,features,input,author){
   const raw=a.points??source?.points??a.cubics?.map(c=>c[0]).concat([a.cubics.at(-1)[3]])
   if(!raw||raw.length<minPoints(a.kind))throw Error('Supply a source drawing or enough points.')
   const f={id:randomUUID(),status:'review',name:a.name,kind:a.kind,mode:a.mode,points:raw,note:a.note,author,reason:a.reason,when:when(),snapshot:city.id,sourceId:a.sourceId}
+  if(a.kind==='transit')f.transport=a.transport??source?.transport
+  if(a.kind==='pin')f.service=a.service??source?.service
   if(line){
     f.cubics=a.cubics??fitStroke(raw,{tolerance:a.tolerance})
     validateShape(city,f)
@@ -157,7 +174,7 @@ export function mutate(city,current,action,author='player'){
     const f=features.find(f=>f.id===action.id)
     if(!f)throw Error('Unknown feature.')
     if(action.op==='edit'){
-      const changes=z.object({name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
+      const changes=z.object({...details,name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
       const changed=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
       Object.assign(f,changes)
       if(changed){
@@ -182,7 +199,8 @@ export function mutate(city,current,action,author='player'){
           const live=targets(city,features,f,.1)
           for(const snap of f.snaps)if(snap){
             const target=live.find(a=>a.id===snap.id)
-            if(!target||nearestOnChain(target.cubics,snap.point).distance>.01)
+            const hit=target&&nearestOnChain(target.cubics,snap.point)
+            if(!hit||hit.distance>.01||target.allows&&!target.allows(hit))
               throw Error('A snap target moved or disappeared. Fit a fresh proposal.')
           }
         }
