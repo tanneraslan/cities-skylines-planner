@@ -51,6 +51,12 @@ button.tile.review:has(img){display:flex;justify-content:flex-start;gap:9px}
 #scale{left:17px;text-align:center}#scale span{display:block;border:solid #183b3f;border-width:0 1px 2px}
 #coordinates{right:18px}
 #inspector{top:85px;right:16px;width:310px;max-width:93%;max-height:calc(100% - 120px);overflow:auto;padding:16px;overflow-wrap:anywhere}
+.proposalSet{background:#f3f6f5;border:1px solid var(--border);border-radius:10px;padding:10px;margin:10px 0}
+.proposalSet strong{display:block;margin:1px 4px 6px}
+.proposalSet .member{display:block;width:100%;text-align:left;white-space:normal;padding:6px 8px;background:transparent}
+.proposalSet .member:is(:hover,.active){background:#d9ece6;color:#165548}
+.proposalSet small{display:block;margin-top:2px}
+.proposalSet .row{margin-top:6px}
 #inspector h3{margin:15px 0 8px}#inspector .row:first-child button{padding:5px}
 #inspector button{font-size:13px}
 label{font-size:12px;display:block;color:var(--sub);font-weight:600;margin-top:12px}

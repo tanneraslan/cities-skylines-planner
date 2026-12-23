@@ -65,6 +65,50 @@ try{
   assert.ok(lane.curveLength>0)
   const geo=await read('transit_lines',{id:lane.id,includeCargo:true,geometry:true,limit:2})
   assert.equal(geo.curves[0].length,4)
+  await page.keyboard.press('Escape')
+  await click('tab-Plans')
+  const {snapshot,revision}=await read('planner_context')
+  // The selected line can be a ferry. Exercise a separate, dry rail-side site.
+  const {loadCity}=await import('../src/base.mjs')
+  const {sample,cubicOf}=await import('../src/spatial.mjs')
+  const city=loadCity()
+  function dry([cx,cy]){
+    for(let i=-200;i<=240;i+=10)for(let j=0;j<=130;j+=10){
+      const water=sample(city,'water',cx+i,cy+j)
+      if(water==null||water>.02)return false
+    }
+    return true
+  }
+  const sites=city.network.filter(s=>s.kind==='rails').map(s=>cubicOf(s)[0])
+  // Use a flat approach when the snapshot has one. This is test geometry.
+  const site=sites.find(([x,y])=>dry([x,y])&&Math.abs(sample(city,'terrain',x-200,y)-sample(city,'terrain',x+240,y))<3)
+    ??sites.find(dry)
+  assert.ok(site,'Expected a dry site near a saved rail for group review.')
+  const [x,y]=site
+  const result=await read('propose_group',{revision,snapshot,title:'Harbor works',items:[
+    {kind:'rail',name:'Port lead',reason:'Reserve access for bulk freight.',points:[[x,y],[x+240,y]],radius:0},
+    {kind:'area',name:'Grain terminal',reason:'Keep the waterfront clear.',points:[[x-200,y+20],[x+180,y+20],[x+180,y+130],[x-200,y+130]]},
+    {kind:'pin',name:'Freight house',reason:'Mark the loading entrance.',points:[[x+190,y+90]]}
+  ]})
+  const corridor=await read('route_corridor',{id:result.group.members[0],halfWidth:5})
+  assert.equal(corridor.summary.waterLength,0)
+  await click('select-'+result.group.members[1])
+  await click('locateGroup')
+  assert.equal(await page.locator('.proposalSet .member').count(),3)
+  await page.locator('#toast').waitFor({state:'hidden'})
+  await page.screenshot({path:'.local/proposal-set.png'})
+  page.once('dialog',d=>d.accept())
+  await click('acceptGroup')
+  await page.waitForSelector('#drawings .accepted')
+  assert.equal((await read('planner_context',{status:'accepted'})).total,3)
+  await click('undo')
+  await page.waitForSelector('#drawings .review')
+  assert.equal((await read('planner_context',{status:'review'})).total,3)
+  await click('select-'+result.group.members[0])
+  page.once('dialog',d=>d.accept())
+  await click('declineGroup')
+  await page.waitForSelector('#drawings .review',{state:'detached'})
+  assert.equal((await read('planner_context')).total,0)
   assert.deepEqual(errors,[])
   console.log('Observed lane paths and MCP map preview verified.',m.lines.pathCount,'complete lines.')
 }finally{

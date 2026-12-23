@@ -67,6 +67,74 @@ const route = { op: 'propose', kind: 'rail', name: 'Lead', reason: 'Reach the gr
 const statuses = state => state.features.map(f => f.status)
 const get = (state, id) => state.features.find(f => f.id === id)
 
+const dock={...pin,name:'Wharf',reason:'Serve barges.'}
+const batch=(...items)=>({op:'proposeGroup',title:'Harbor',items})
+const decision=(s,op='acceptGroup')=>({op,id:s.focus,members:get(s,s.focus).group.members})
+
+test('coordinated review, decision and undo each occupy one revision',t=>{
+  const {apply,reject}=fixture(t)
+  const source=apply(ink)
+  const lead={...route,sourceId:source.focus}
+  reject(batch(lead,lead),/only once/i,'agent')
+  reject(batch(lead,{...dock,points:[[1e9,0]]}),/boundary/i,'agent')
+  reject(batch(...Array(13).fill(dock)),/12/,'agent')
+  const s=apply(batch(lead,dock),'agent')
+  assert.deepEqual(statuses(s),['draft','review','review'])
+  assert.equal(s.revision,source.revision+1)
+  reject(decision(s),/proposals only/i,'agent')
+  reject(decision(s,'declineGroup'),/proposals only/i,'agent')
+  reject({...decision(s),members:[s.focus]},/group changed/i)
+  const a=apply(decision(s))
+  assert.equal(a.revision,s.revision+1)
+  assert.deepEqual(statuses(a),['archived','accepted','accepted'])
+  assert.deepEqual(apply({op:'undo'}).features,s.features)
+  assert.deepEqual(statuses(apply(decision(s,'declineGroup'))),['draft','declined','declined'])
+  assert.deepEqual(apply({op:'undo'}).features,s.features)
+  assert.deepEqual(apply({op:'undo'}).features,source.features)
+})
+
+test('a changed or individually resolved member disables group decisions',t=>{
+  const {apply,reject}=fixture(t)
+  const s=apply(batch(dock,dock),'agent')
+  for(const op of ['edit','delete','accept','decline']){
+    apply({op,id:s.focus,name:'Revision'})
+    reject(decision(s),/group changed/i)
+    reject(decision(s,'declineGroup'),/group changed/i)
+    apply({op:'undo'})
+  }
+})
+
+test('a stale second member rolls back the whole decision until rechecked',t=>{
+  activate('first')
+  const {apply,reject}=fixture(t)
+  const s=apply(batch(dock,dock),'agent')
+  activate('second')
+  apply({op:'recheck',id:s.focus})
+  reject(decision(s),/save changed/i)
+  apply({op:'recheck',id:s.features[1].id})
+  assert.deepEqual(statuses(apply(decision(s))),['accepted','accepted'])
+})
+
+test('complete imported groups remain reviewable and imports cannot expand a decision',t=>{
+  const {apply}=fixture(t),other=fixture(t)
+  const s=apply(batch(dock,dock),'agent')
+  const restore=features=>other.apply({op:'import',document:{format:'city-plan/1',city:s.city,features}})
+  restore(s.features)
+  const more=restore([{...s.features[1],id:'injected'}])
+  assert.equal(more.features[2].group,undefined)
+  assert.deepEqual(statuses(other.apply(decision(s))),['accepted','accepted','review'])
+})
+
+test('a new group route never snaps to a host being replaced by a sibling',t=>{
+  activate('retire')
+  const {apply}=fixture(t)
+  const host=apply({...route,points:[[-50,180],[50,180]],radius:0})
+  apply({op:'accept',id:host.focus})
+  const s=apply(batch({...route,sourceId:host.focus,points:[[-50,220],[50,220]]},
+    {...route,points:[[50,181],[50,290]]}),'agent')
+  assert.deepEqual(s.features.at(-1).snaps,[null,null])
+})
+
 test('SQLite writers reject stale reads and undo branches retain monotonic revisions', t => {
   const { db, apply, reject, connect } = fixture(t)
   const second = connect(), initial = second.state()

@@ -45,7 +45,7 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
     assert.match(response.content[0].text,pattern)
   }
   const {tools}=await client.listTools()
-  assert.deepEqual(tools.filter(tool=>!tool.annotations?.readOnlyHint).map(tool=>tool.name),['propose_feature'])
+  assert.deepEqual(tools.filter(tool=>!tool.annotations?.readOnlyHint).map(tool=>tool.name),['propose_feature','propose_group'])
   assert.ok(!tools.some(tool=>/accept|delete|edit|import|execute|undo|publish/.test(tool.name)))
   const start=await read('planner_context')
   assert.equal(start.city.demo,true)
@@ -182,4 +182,16 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   assert.equal(after.revision,accepted.revision)
   assert.deepEqual(after.features.map(f=>[f.id,f.status]),[[id,'accepted']])
   assert.equal((await read('get_drawing',{id:sourceId})).drawing.status,'archived')
+  const group={title:'Port',revision:after.revision,snapshot:after.snapshot,items:[
+    {kind:'pin',name:'Freight office',points:[[5,5]],reason:'Frontage'},
+    {kind:'area',name:'Stockyard',points:[[0,0],[40,0],[40,40]],reason:'Access'}]}
+  await reject('propose_group',{...group,items:[group.items[0],{...group.items[1],points:[[0,0]]}]},/points/i)
+  assert.equal((await read('planner_context')).revision,after.revision)
+  const batch=await read('propose_group',group)
+  assert.equal(batch.revision,after.revision+1)
+  assert.deepEqual(batch.proposals.map(f=>f.status),['review','review'])
+  const pending=await read('planner_context',{status:'review'})
+  assert.deepEqual(pending.features.map(f=>f.id),batch.group.members)
+  assert.ok(pending.features.every(f=>f.group.id===batch.group.id&&f.author==='agent'))
+  await reject('propose_group',group,/refresh|changed/i)
 })

@@ -16,7 +16,7 @@ export function openWorkspace(dir=dataRoot){
     return {city:m.cityName,snapshot:m.id,revision:row?.revision??0,features:JSON.parse(row?.body??'[]'),undo:!!row?.undo,redo:!!row?.redo}
   }
   function apply({revision,snapshot,action},author='player'){
-    if(author==='agent'&&action?.op!=='propose')throw Error('Proposals only.')
+    if(author==='agent'&&!['propose','proposeGroup'].includes(action?.op))throw Error('Proposals only.')
     db.exec('BEGIN IMMEDIATE')
     try{
       const m=readManifest(),key=cityKey(m),prev=state(m)

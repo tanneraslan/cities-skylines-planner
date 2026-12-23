@@ -27,8 +27,10 @@ export const createSchema=z.object({...common,kind,points})
 export const proposalSchema=z.object({sourceId:id.optional(),...common,mode:mode.optional(),kind:z.enum(['road','rail','area','pin','transit']),points:points.optional(),
   cubics:z.array(cubic).min(1).max(350).optional(),radius:z.number().min(0).max(50).default(12),tolerance:z.number().min(.3).max(30).default(3),
   reason:z.string().trim().min(1).max(3000)})
+export const groupSchema=z.object({title:common.name,items:z.array(proposalSchema).min(2).max(12)})
+const groupTag=z.object({id:z.string().uuid(),title:common.name,members:z.array(id).min(2).max(12)})
 const snap=z.object({id,point,host:hostSchema.optional(),endpoint:z.enum(['start','end']).nullable(),distance:z.number().min(0).max(51)}).nullable()
-const persisted=createSchema.extend({id,snaps:z.tuple([snap,snap]).optional(),status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
+const persisted=createSchema.extend({id,group:groupTag.optional(),snaps:z.tuple([snap,snap]).optional(),status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
   reason:z.string().max(3000).optional(),snapshot:z.string().max(160),author:z.enum(['player','agent','legacy']),when:z.string().max(80),category:z.string().max(100).optional()})
 const when=()=>new Date().toISOString()
 const isLine=k=>k==='road'||k==='rail'
@@ -143,10 +145,45 @@ export function legacy(city,doc){
     return validateShape(city,persisted.parse(f))
   })
 }
+function proposeGroup(city,features,action,author){
+  const {title,items}=groupSchema.parse(action)
+  const sources=items.map(item=>item.sourceId).filter(Boolean)
+  if(new Set(sources).size!==sources.length)throw Error('Each source can be replaced only once per group.')
+  // Never offer to tie one proposal to a route another member will retire.
+  const context=features.map(f=>sources.includes(f.id)&&f.status==='accepted'?{...f,status:'draft'}:f)
+  const proposals=items.map(item=>propose(city,context,item,author))
+  const group={id:randomUUID(),title,members:proposals.map(f=>f.id)}
+  for(const f of proposals){
+    if(f.snaps?.some(s=>s&&sources.includes(s.id)))throw Error('A tie references a route being replaced in this group.')
+    f.group=group
+  }
+  return proposals
+}
+
+function resolveGroup(city,current,action){
+  const group=current.find(f=>f.id===action.id)?.group
+  const members=current.filter(f=>group&&f.group?.id===group.id)
+  const matches=a=>JSON.stringify(a)===JSON.stringify(group.members)
+  if(!group||!matches(action.members)||!matches(members.map(f=>f.id))||
+    members.some(f=>f.status!=='review'||f.group.title!==group.title||!matches(f.group.members)))
+    throw Error('Group changed. Review the remaining items individually.')
+  const accept=action.op==='acceptGroup'
+  const replaced=new Set(members.map(f=>f.sourceId).filter(Boolean))
+  if(accept&&members.some(f=>f.snaps?.some(s=>s&&replaced.has(s.id))))
+    throw Error('A group member would lose its tie. Revise the connection first.')
+  // Reuse all single-item checks. Only the outer apply writes history.
+  let features=current
+  for(const f of members){
+    features=mutate(city,features,{op:accept?'accept':'decline',id:f.id}).features
+  }
+  if(accept)for(const f of features)if(f.group?.id===group.id&&f.cubics)f.analysis=checkRoute(city,features,f)
+  return {features,focus:accept?action.id:null}
+}
+
 export function mutate(city,current,action,author='player'){
   if(!action||typeof action!=='object')throw Error('Missing operation.')
   let features=structuredClone(current),focus
-  if(author==='agent'&&action.op!=='propose')throw Error('The agent may only submit review proposals.')
+  if(author==='agent'&&!['propose','proposeGroup'].includes(action.op))throw Error('The agent may only submit review proposals.')
   if(action.op==='create'){
     const a=createSchema.parse(action)
     const f={...a,id:randomUUID(),status:'draft',author,when:when(),snapshot:city.id}
@@ -156,6 +193,12 @@ export function mutate(city,current,action,author='player'){
       f.analysis=checkRoute(city,features,f)
     }
     features.push(validateShape(city,f));focus=f.id
+  }else if(action.op==='proposeGroup'){
+    const proposals=proposeGroup(city,features,action,author)
+    features.push(...proposals);focus=proposals[0].id
+  }else if(action.op==='acceptGroup'||action.op==='declineGroup'){
+    const result=resolveGroup(city,current,action)
+    features=result.features;focus=result.focus
   }else if(action.op==='propose'){
     const f=propose(city,features,action,author)
     features.push(f);focus=f.id
@@ -170,9 +213,12 @@ export function mutate(city,current,action,author='player'){
     }
     const ids=new Set(features.map(f=>f.id));let added=0
     if(incoming.length>2500)throw Error('Export exceeds 2,500 features.')
+    const existingGroups=new Set(features.map(f=>f.group?.id).filter(Boolean))
     const byId=new Map(incoming.map(f=>[f.id,f]))
     let totalLength=0
     for(const f of incoming)if(!ids.has(f.id)){
+      // Imports cannot add proposals to an existing decision.
+      if(existingGroups.has(f.group?.id))delete f.group
       if(f.cubics?.length){
         totalLength+=f.cubics.reduce((sum,c)=>sum+distance(c[0],c[1])+distance(c[1],c[2])+distance(c[2],c[3]),0)
         if(totalLength>2000000)throw Error('Split large imports into smaller sets of routes.')
@@ -207,6 +253,7 @@ export function mutate(city,current,action,author='player'){
       const changes=z.object({...details,name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
       const geometry=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
       const changed=geometry||Object.hasOwn(changes,'design')
+      if(f.status==='review')delete f.group
       Object.assign(f,changes)
       if(changed){
         if(f.cubics){

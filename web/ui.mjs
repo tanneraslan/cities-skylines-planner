@@ -71,10 +71,10 @@ export function sidebar(s){
   el.scrollTop=top
 }
 export function drawings(s){
-  const items=s.plan.features.filter(f=>display(f)&&(f.name+' '+f.kind+' '+f.note+' '+(f.category||'')).toLowerCase().includes(s.filter.toLowerCase()))
+  const items=s.plan.features.filter(f=>display(f)&&(f.name+' '+f.kind+' '+f.note+' '+(f.category||'')+' '+(f.group?.title||'')).toLowerCase().includes(s.filter.toLowerCase()))
   $('#drawings').innerHTML=['review','draft','accepted'].map(status=>{
     const list=items.filter(f=>f.status===status).reverse()
-    return list.length?'<h3>'+status+' · '+list.length+'</h3>'+list.map(f=>'<button class="tile '+status+(s.selection===f.id?' current':'')+'" data-action="select-'+esc(f.id)+'">'+esc(f.name)+'<small>'+f.kind+' · '+f.author+(f.category?' · '+esc(f.category):'')+'</small></button>').join(''):''
+    return list.length?'<h3>'+status+' · '+list.length+'</h3>'+list.map(f=>'<button class="tile '+status+(s.selection===f.id?' current':'')+'" data-action="select-'+esc(f.id)+'">'+esc(f.name)+'<small>'+f.kind+' · '+f.author+(f.category?' · '+esc(f.category):'')+(f.group?' · '+esc(f.group.title):'')+'</small></button>').join(''):''
   }).join('')||'<p>No matching plans. Draw a sketch, trace a route, or mark a site with the map tools.</p>'
 }
 export function results(s){
@@ -114,9 +114,34 @@ export function editPanel(f,creating=false){
   panel(creating?'New '+f.kind:'Edit '+f.kind,'<label>Name<input id="name" maxlength="120" value="'+esc(f.name)+'"></label><label>Notes<textarea id="note" maxlength="6000" placeholder="What should the plan account for?">'+esc(f.note)+'</textarea></label>'+
     fields(f)+(['road','rail'].includes(f.kind)?modes(f.mode):'')+'<hr><div class="row">'+b('save','check',creating?'Save draft':'Save changes','primary')+b('cancel',null,'Cancel')+'</div>')
 }
+export function related(f,s){
+  return f.group?s.plan.features.filter(v=>v.group?.id===f.group.id&&display(v)):[]
+}
+function groupPanel(f,s){
+  if(!f.group)return ''
+  const group=f.group,items=related(f,s),ids=JSON.stringify(group.members)
+  const complete=items.length===group.members.length&&items.every((v,i)=>v.status==='review'&&
+    v.group.title===group.title&&v.id===group.members[i]&&JSON.stringify(v.group.members)===ids)
+  const stale=items.some(v=>v.snapshot!==s.city.id)
+  const list=items.map(v=>{
+    const issues=v.analysis?.issueCount||0
+    const subtitle=[v.kind,v.status==='review'?null:v.status,v.snapshot!==s.city.id?'older save':null,
+      issues?issues+' warnings':null,v.sourceId&&v.status==='review'?'replaces original':null].filter(Boolean)
+    return '<button class="member'+(v.id===f.id?' active':'')+'" data-action="select-'+esc(v.id)+'">'+esc(v.name)+'<small>'+esc(subtitle.join(' · '))+'</small></button>'
+  }).join('')
+  const controls=complete?
+    (stale?'<p>Recheck older items before accepting the set.</p>':'')+
+    '<div class="row">'+(stale?'':b('acceptGroup',null,'Accept all '+items.length,'primary'))+
+    b('declineGroup',null,'Dismiss all','outline')+'</div>':
+    f.status==='review'?'<small>Set changed. Review each remaining item separately.</small>':''
+  return '<section class="proposalSet"><strong>'+esc(group.title)+'</strong>'+list+
+    b('locateGroup','scan','Show together')+controls+'</section>'
+}
+
 export function inspect(f,s){
   const review=f.status==='review',draft=f.status==='draft',route=!!f.cubics,old=f.snapshot!==s.city.id
   panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
+    groupPanel(f,s)+
     (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
     (f.transport?itinerary(f):'')+
     (old?'<div class="notice">Older save. Recheck against this map without moving your drawing.</div>'+
@@ -125,7 +150,7 @@ export function inspect(f,s){
     (review&&f.sourceId?'<p>Pink dashes show the original. Accepting archives it. Undo restores it.</p>':'')+
     (route?profile(f.analysis,!!f.analysis?.designed)+(f.snaps?'<p>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm the junctions in game.</p>':'')+(f.mode!=='ground'&&!f.design?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+
     (route?'<label>Grade ceiling (%)<div class="row"><input id="limit" type="number" min=".05" max="30" step=".05" value="'+(f.kind==='rail'?'0.95':'6')+'">'+b('grade',null,'Check profile','outline')+'</div></label><div id="estimate"></div>':'')+
-    (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?'Accept':'Approve draft','primary'))+(review?b('decline','x','Dismiss','outline'):'')+'</div>':'')+
+    (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?(f.group?'Accept item':'Accept'):'Approve draft','primary'))+(review?b('decline','x',f.group?'Dismiss item':'Dismiss','outline'):'')+'</div>':'')+
     (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
     (route?'<hr>'+b('vertical','chart-spline','Edit vertical profile','outline')+'<label>Crossing clearance (m)<input id="sep" type="number" min=".1" max="200" step=".1" value="5"></label>'+b('topology','waypoints','Inspect junctions & crossings','outline')+'<div id="junctions"></div>':'')+
     (route?auditForm(f):'')+

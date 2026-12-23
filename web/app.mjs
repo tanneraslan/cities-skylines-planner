@@ -4,7 +4,7 @@ import {regionPanel,findMembers} from './explore.mjs'
 import {showAudit} from './audit.mjs'
 import {placesFor,stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
-import {$,button,tools,toolbar,sidebar,results,drawings,inspect,editPanel,basePanel,gradePanel} from './ui.mjs'
+import {$,button,tools,toolbar,sidebar,results,drawings,inspect,related,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
@@ -38,6 +38,12 @@ function refresh(){
   else if(s.base)basePanel(s.base)
   else $('#inspector').hidden=true
 }
+function reveal(f){
+  s.layers[f.status]=true
+  if(f.author==='legacy')s.layers[f.category==='former'?'former':'legacy']=true
+  if(f.transport){s.layers.lines=true;s.layers['type_'+f.transport.type]=true;if(f.transport.cargo)s.layers.cargo=true;s.isolate=null}
+  if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
+}
 function choose(id,locate=false){
   s.vertical=null
   $('#vertical').hidden=true
@@ -47,10 +53,7 @@ function choose(id,locate=false){
   s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
   const f=selected()
   if(f){
-    s.layers[f.status]=true
-    if(f.author==='legacy')s.layers[f.category==='former'?'former':'legacy']=true
-    if(f.transport){s.layers.lines=true;s.layers['type_'+f.transport.type]=true;if(f.transport.cargo)s.layers.cargo=true;s.isolate=null}
-    if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
+    reveal(f)
     if(locate){
       if(innerWidth<721)document.body.classList.add('fold')
       const source=f.status==='review'&&s.plan.features.find(a=>a.id===f.sourceId)
@@ -282,6 +285,23 @@ async function handle(action){
     return send({op:'create',name:m.name.slice(0,120),kind:'pin',points:[m.center],note:m.packageName+' · '+m.packageId+' · '+m.lotMetres.width+' × '+m.lotMetres.depth+' m · '+m.rotationDegrees+'° · Verify in game. '+m.issues.join(', ')})
   }
   if(action==='review'){s.tab='Plans';s.filter='';choose(s.plan.features.find(v=>v.status==='review')?.id,true);return}
+  if(action==='locateGroup'){
+    const items=related(f,s)
+    items.forEach(reveal)
+    map.fit(extents(items.flatMap(item=>{
+      const [x,y,r,t]=featureBounds(item)
+      return [[x,y],[r,t]]
+    })),1.45,true)
+    refresh();return
+  }
+  if(action==='acceptGroup'||action==='declineGroup'){
+    const items=related(f,s)
+    const accepting=action==='acceptGroup'
+    const replaced=items.filter(v=>v.sourceId).length
+    const extra=accepting&&replaced?' This archives '+replaced+' original(s) and dismisses competing proposals.':''
+    if(!confirm((accepting?'Accept':'Dismiss')+' all '+items.length+' items in “'+f.group.title+'”?'+extra+' Undo restores the whole set.'))return
+    return send({op:action,id:f.id,members:items.map(v=>v.id)})
+  }
   if(action==='focus')return choose(f.id,true)
   if(action==='vertical'){
     const {openProfile}=await import('./vertical.mjs')

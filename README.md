@@ -60,6 +60,8 @@ Select an area and choose **Survey this area** to inspect [terrain, access and u
 
 Try *“Find my newest draft called Harbor lead. Check the approaches against saved rail and water, explain the risks, and propose a smoother alternative for review. Keep the elevated main intact.”* For feedback alone, ask the agent to run a read-only check. The [tool guide](docs/HANDOFF.md) gives the coordinate contract and a worked example.
 
+For a larger design, ask the agent to propose the rail lead, terminal area and freight house as [one review set](docs/proposal-groups.md). Open **Plans**, choose an item and click **Show together**. You can decide item by item or accept the whole set with one undo.
+
 ## Verify and protect data
 
 ```powershell
