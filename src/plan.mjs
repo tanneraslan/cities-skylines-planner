@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { fitStroke, snapEndpoints, analyzeRoute, nearestOnChain, auditNetwork } from './geometry/index.mjs'
 import { inside, sample, cubicOf, extents, intersects, lineCubics, legacyToPlan } from './spatial.mjs'
 import {modes,services} from './transit.mjs'
+import {hostFor,hostSchema,rematch,verifyTies} from './anchors.mjs'
 import {verticalProfile} from './geometry/profile.mjs'
 
 export const point=z.tuple([z.number().finite(),z.number().finite()])
@@ -26,7 +27,7 @@ export const createSchema=z.object({...common,kind,points})
 export const proposalSchema=z.object({sourceId:id.optional(),...common,mode:mode.optional(),kind:z.enum(['road','rail','area','pin','transit']),points:points.optional(),
   cubics:z.array(cubic).min(1).max(350).optional(),radius:z.number().min(0).max(50).default(12),tolerance:z.number().min(.3).max(30).default(3),
   reason:z.string().trim().min(1).max(3000)})
-const snap=z.object({id,point,endpoint:z.enum(['start','end']).nullable(),distance:z.number().min(0).max(51)}).nullable()
+const snap=z.object({id,point,host:hostSchema.optional(),endpoint:z.enum(['start','end']).nullable(),distance:z.number().min(0).max(51)}).nullable()
 const persisted=createSchema.extend({id,snaps:z.tuple([snap,snap]).optional(),status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
   reason:z.string().max(3000).optional(),snapshot:z.string().max(160),author:z.enum(['player','agent','legacy']),when:z.string().max(80),category:z.string().max(100).optional()})
 const when=()=>new Date().toISOString()
@@ -122,7 +123,7 @@ export function propose(city,features,input,author){
     if(!verticalOnly&&a.radius>0){
       const {cubics,snaps}=snapEndpoints(f.cubics,targets(city,features,f,a.radius),{radius:a.radius})
       f.cubics=cubics
-      f.snaps=snaps.map(s=>s?{id:s.id,point:s.point,endpoint:s.endpoint,distance:s.distance}:null)
+      f.snaps=snaps.map(s=>s?{id:s.id,host:hostFor(city,s.id),point:s.point,endpoint:s.endpoint,distance:s.distance}:null)
     }
     f.points=[f.cubics[0][0],...f.cubics.map(c=>c[3])]
     validateShape(city,f)
@@ -190,7 +191,19 @@ export function mutate(city,current,action,author='player'){
   }else{
     const f=features.find(f=>f.id===action.id)
     if(!f)throw Error('Unknown feature.')
-    if(action.op==='edit'){
+    if(action.op==='recheck'){
+      if(!['accepted','draft','review'].includes(f.status)||f.snapshot===city.id)
+        throw Error('Select an earlier active drawing to recheck.')
+      if(action.dropTies===true)delete f.snaps
+      else rematch(city,f)
+      f.snapshot=city.id
+      validateShape(city,f)
+      if(f.cubics){
+        verifyTies(city,features,f)
+        f.analysis=checkRoute(city,features,f)
+      }
+      focus=f.id
+    }else if(action.op==='edit'){
       const changes=z.object({...details,name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
       const geometry=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
       const changed=geometry||Object.hasOwn(changes,'design')
@@ -213,7 +226,9 @@ export function mutate(city,current,action,author='player'){
       if(!['draft','review'].includes(f.status))throw Error('This item has already been resolved.')
       if(f.snapshot!==city.id&&f.status==='review')throw Error('Save changed. Request an updated proposal before accepting.')
       if(f.cubics?.length){
-        if(f.status==='review'&&f.snaps?.some(Boolean)){
+        if(f.snaps?.some(Boolean)){
+          if(f.snapshot!==city.id)throw Error('Recheck this route on the current save first.')
+          verifyTies(city,features,f)
           const live=targets(city,features,f,.1)
           for(const snap of f.snaps)if(snap){
             const target=live.find(a=>a.id===snap.id)

@@ -103,6 +103,14 @@ try{
     assert.equal(after.snapshot,second.id)
     assert.deepEqual(after.features,previous.features)
     assert.equal(await page.locator('#scale span').textContent(),camera)
+    await btn('tab-Plans')
+    const oldLine=after.features.find(f=>f.kind==='rail'&&f.status==='accepted')
+    await btn('select-'+oldLine.id);await btn('recheck')
+    await page.waitForFunction(()=>!document.querySelector('[data-action="recheck"]'))
+    const refreshed=(await plan()).features.find(f=>f.id===oldLine.id)
+    assert.deepEqual(refreshed.cubics,oldLine.cubics)
+    assert.equal(refreshed.snapshot,second.id)
+    await btn('close')
     await btn('tab-Assets');await page.fill('#query','Roundhouse');await page.locator('#search button').click()
     await page.waitForSelector('#results article',{timeout:30000});await btn('cover-0');await page.waitForFunction(()=>document.querySelector('#cover0 img')?.naturalWidth>0)
     await btn('asset-0-0');await page.mouse.click(670,450);assert.ok((await page.inputValue('#note')).includes('16 × 16'))
@@ -116,7 +124,7 @@ try{
     await btn('close')
     if(existsSync('.local/legacy.plan.json')){
       await page.setInputFiles('#file','.local/legacy.plan.json')
-      await page.waitForFunction(()=>document.querySelector('#revision').textContent.includes('Revision 10'))
+      await page.waitForFunction(()=>document.querySelector('#revision').textContent.includes('Revision 11'))
       await btn('tab-Plans');await shot('legacy')
     }
   }

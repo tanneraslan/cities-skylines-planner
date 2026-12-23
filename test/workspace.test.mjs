@@ -1,6 +1,6 @@
 import test, { after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -232,6 +232,58 @@ test('a review cannot silently retain a removed snap target', t => {
   const branch=apply({...route,points:[[0,253],[0,425]],radius:5},'agent')
   apply({op:'delete',id:trunk.focus})
   reject({op:'accept',id:branch.focus},/target/)
+})
+
+function revise(id,alter){
+  activate(id)
+  const file=join(home,'city','edges.json')
+  const edges=JSON.parse(readFileSync(file))
+  writeFileSync(file,JSON.stringify(alter(edges)))
+}
+
+test('recheck preserves design and rematches a reordered and reversed host without approving', t=>{
+  activate('old-layout')
+  const {apply,reject}=fixture(t)
+  const design={limit:1,clearance:0,points:[0,1].map(fraction=>({fraction,height:100,transition:0}))}
+  const original=apply({...route,points:[[-150,1],[-200,115]],radius:5,design},'agent')
+  const id=original.focus,f=get(original,id)
+  assert.equal(f.snaps[0].endpoint,'start')
+  revise('reordered',([first,...other])=>[...other,{...first,pts:[9,6,3,0].flatMap(i=>first.pts.slice(i,i+3))}])
+  reject({op:'recheck',id},/only/i,'agent')
+  reject({op:'accept',id},/updated/)
+  const checked=get(apply({op:'recheck',id}),id)
+  assert.equal(checked.status,'review')
+  assert.equal(checked.snapshot,'reordered')
+  assert.equal(checked.snaps[0].id,'base-2')
+  assert.equal(checked.snaps[0].endpoint,'end')
+  assert.deepEqual(checked.cubics,f.cubics)
+  assert.deepEqual(checked.design,design)
+  assert.deepEqual(get(apply({op:'undo'}),id),f)
+  apply({op:'redo'})
+  assert.equal(get(apply({op:'accept',id}),id).status,'accepted')
+})
+
+test('ambiguous or displaced saved decks cannot inherit a junction via their array position', t=>{
+  activate('old-host')
+  const {apply,reject}=fixture(t)
+  const original=apply({...route,points:ink.points,radius:15},'agent')
+  const id=original.focus
+  revise('ambiguous',([a,b])=>[a,b,a])
+  reject({op:'recheck',id},/multiple/i)
+  revise('displaced',([a,b])=>[{...a,pts:a.pts.map((n,i)=>i%3===1?n+1:n)},b])
+  reject({op:'recheck',id},/moved/)
+  const detached=get(apply({op:'recheck',id,dropTies:true}),id)
+  assert.equal(detached.snaps,undefined)
+  assert.equal(detached.status,'review')
+  assert.deepEqual(detached.cubics,get(original,id).cubics)
+})
+
+test('accept rejects a design that misses a tied deck vertically',t=>{
+  activate('invalid-tie')
+  const {apply,reject}=fixture(t)
+  const design={limit:1,clearance:0,points:[0,1].map(fraction=>({fraction,height:105,transition:0}))}
+  const proposal=apply({...route,points:ink.points,radius:15,design},'agent')
+  reject({op:'accept',id:proposal.focus},/height/)
 })
 
 test('an updated save preserves city history and rejects both stale writes and outstanding reviews', t => {

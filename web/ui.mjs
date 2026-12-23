@@ -109,7 +109,8 @@ export function inspect(f,s){
   panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
     (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
     (f.transport?itinerary(f):'')+
-    (old?'<div class="notice">Older save. Check against the current map.</div>':'')+
+    (old?'<div class="notice">Older save. Recheck against this map without moving your drawing.</div>'+
+      b('recheck','refresh-cw','Recheck on this save','outline')+(f.snaps?.some(Boolean)?b('untie',null,'Drop ties & recheck','outline'):''):'')+
     (f.reason?'<h3>Design rationale</h3><p>'+esc(f.reason)+'</p>':'')+
     (review&&f.sourceId?'<p>Pink dashes show the original. Accepting archives it. Undo restores it.</p>':'')+
     (route?profile(f.analysis,!!f.analysis?.designed)+(f.snaps?'<p>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm the junctions in game.</p>':'')+(f.mode!=='ground'&&!f.design?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+

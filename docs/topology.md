@@ -60,6 +60,12 @@ For example, a siding explicitly snapped to a saved curve at one end with a free
 - Compatible endpoints within 1 cm can join. A larger search radius only offers suggestions. Interior contacts require an explicit `snaps[0]` or `snaps[1]` target record. Re-evaluation checks the actual endpoint against the current host and the stored snap location. Plan JSON carries snap references. An older export without them requires confirmation at interior contacts. An older snapshot reference is stale even when the new edge has the same index.
 - Two lines passing across each other never gain a node solely through intersection. Multiple spurs explicitly sharing one cut become one junction. Repeated cuts on an edge are sorted before de Casteljau subdivision. Both plan controls and saved height controls use the same parameter at each cut.
 
+## Rechecking after an autosave
+
+Choose **Recheck on this save** to resample a drawing without moving a control or changing its review status. The player can undo this operation. A saved snap records the host prefab and its four original XYZ controls. The match requires the same kind and prefab plus a difference under 1 mm per coordinate, in either direction. Reversing a host flips its endpoint label. Node numbers and edge array positions alone cannot identify a host across saves.
+
+A moved or split host, multiple matches, an earlier export that lacks the original curve, and incompatible deck heights require inspection. **Drop ties & recheck** removes the explicit ties after confirmation. Exact endpoint contacts may still appear as automatic joins in the graph. Inspect the new endpoints or fit a replacement route before accepting. A recheck updates only the selected drawing. Linked source sketches remain intact. The agent still cannot accept, recheck or detach anything through MCP.
+
 ## Full graph and limits
 
 `buildTopology` adds complete `nodes` and `edges` arrays for local graph analysis. Each edge has `id`, `sourceId`, `kind`, `from`, `to`, and horizontal `cubics`. Saved edges also include `heights`, one four-number height row per cubic. A node's `height` and `point` represent the first occurrence of that shared node. Use the incident edge controls for exact geometry at offset junctions. Explicit vertical profiles supply designed heights at planned endpoints and splits. Check intermediate [crossings](crossings.md) separately.

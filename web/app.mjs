@@ -261,6 +261,10 @@ async function handle(action){
     const [x,y]=(f||s.base).analysis.issues[key].point
     map.fit([x-100,y-100,x+100,y+100],1.5,true);return
   }
+  if(action==='recheck'||action==='untie'){
+    if(action==='untie'&&!confirm('Remove all explicit endpoint ties and recheck this drawing? The route shape stays fixed. Inspect both ends before accepting.'))return
+    return send({op:'recheck',id:f.id,dropTies:action==='untie'})
+  }
   if(action==='edit'){s.buffer=structuredClone(f);refresh();return}
   if(action==='undo'||action==='redo')return send({op:action})
   if(['accept','delete','decline'].includes(action))return send({op:action,id:f.id})
