@@ -1,6 +1,6 @@
 import {display,units,colors} from './map.mjs'
 import {analyzeDesign} from '/geometry/index.mjs'
-import {fields,serviceTab,itinerary,siteForm} from './services.mjs'
+import {fields,serviceTab,itinerary,siteForm,evidenceLine} from './services.mjs'
 export const $=s=>document.querySelector(s)
 export const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 export const icon=n=>'<img src="/icons/'+n+'.svg" alt="">'
@@ -8,7 +8,7 @@ export const button=(id,n,label,cls='',title=label)=>'<button type="button" data
 const b=button
 export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],transit:['bus','Transit line','Click stops and bends in travel order'],measure:['ruler','Measure','Click points to measure']}
 export const layers=[
-  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['lots','Building lots','#b5ae99'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
+  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['districts','District boundaries','#677749'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
 export function toolbar(s){
@@ -29,7 +29,7 @@ export function sidebar(s){
   const el=$('#contents'),top=el.scrollTop
   if(s.tab==='Layers'){
     el.innerHTML=(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
-    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k!=='waterways'||s.city.waterways).map(([key,label,col])=>
+    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
       '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
       (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
       '<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
@@ -56,20 +56,20 @@ export function results(s){
   const el=$('#results');if(!el)return
   if(s.searching){el.textContent='Reading local package headers…';return}
   if(!s.inventory){el.textContent=s.error||'';return}
-  const {total,packages,offset}=s.inventory
-  el.innerHTML='<small>'+total+' matching packages. Up to 40 packages and 40 assets each.</small><div class="row">'+
+  const {total,packages,offset,warnings}=s.inventory
+  el.innerHTML=((warnings||[]).includes('origin-census-partial')?'<p>Some package headers could not be checked. Source matches may be incomplete.</p>':'')+'<small>'+total+' matching packages. Up to 40 packages and 40 assets each.</small><div class="row">'+
     (offset?b('page-'+(offset-40),null,'Previous'):'')+(packages.some(p=>p.assetCount>offset+40)?b('page-'+(offset+40),null,'Next 40 assets'):'')+'</div>'+
     packages.map((p,i)=>'<article class="tile"><b>'+esc(p.name)+'</b><small>'+esc(p.status)+' · '+esc(p.id)+'</small>'+
     (p.issues?.length?'<small>'+esc(p.issues.join(', '))+'</small>':'')+
     (p.coverReview?'<p>Cover · '+esc(p.coverReview.visible.join(', '))+'</p>':'')+
     (p.hasThumbnail?b('cover-'+i,'image','Show package cover','outline')+'<div id="cover'+i+'"></div>':'')+
-    '<h3>Asset records · '+(p.assetCount||0)+'</h3>'+(p.assets||[]).map((a,j)=>'<p><strong>'+esc(a.name)+'</strong><br>'+esc(a.type)+(a.lotCells?' · '+esc(a.lotCells.width)+' × '+esc(a.lotCells.depth)+' cells':'')+(a.referencedBySave?' · In save registry':'')+(a.visualReview?'<br>'+esc(a.visualReview.visible.join(', ')):'')+'</p>'+b('asset-'+i+'-'+j,'map-pin','Mark candidate','outline')).join('')+'</article>').join('')
+    '<h3>Asset records · '+(p.assetCount||0)+'</h3>'+(p.assets||[]).map((a,j)=>'<p><strong>'+esc(a.name)+'</strong><br>'+esc(a.type)+(a.lotCells?' · '+esc(a.lotCells.width)+' × '+esc(a.lotCells.depth)+' cells':'')+evidenceLine(a)+(a.visualReview?'<br>'+esc(a.visualReview.visible.join(', ')):'')+'</p>'+b('asset-'+i+'-'+j,'map-pin','Mark candidate','outline')).join('')+'</article>').join('')
 }
 export function profile(a,base=false){
   if(!a)return ''
   const heights=a.profile.map(p=>base?p.height:p.elevation),min=Math.min(...heights),max=Math.max(...heights)
   const coords=a.profile.map((p,i)=>[Math.round(280*p.distance/(a.length||1)),Math.round(59-52*(heights[i]-min)/(max-min||1))].join(',')).join(' ')
-  return '<h3>'+(base?'Saved alignment':'Ground profile')+'</h3><div class="row"><b>'+units(a.length)+'</b><div class="spacer"></div><span>'+(a.maxGrade==null?'Grade unknown':a.maxGrade.toFixed(2)+'% peak')+'</span></div>'+
+  return '<h3>'+(a.designed?'Designed profile':base?'Saved alignment':'Ground profile')+'</h3><div class="row"><b>'+units(a.length)+'</b><div class="spacer"></div><span>'+(a.maxGrade==null?'Grade unknown':a.maxGrade.toFixed(2)+'% peak')+'</span></div>'+
     '<svg class="profile" viewBox="0 0 280 64" preserveAspectRatio="none"><polygon fill="#b9d9ca" points="0,64 '+coords+' 280,64"/><polyline fill="none" stroke="#146050" stroke-width="2" points="'+coords+'"/></svg><small>'+min.toFixed(1)+'–'+max.toFixed(1)+' m elevation'+(base?(a.minRadius!=null?' · '+units(a.minRadius)+' min radius':''):' · '+units(a.waterLength)+' over water')+'</small>'+
     a.issues.map((issue,i)=>b('issue-'+i,null,issue.message,'notice')).join('')
 }
@@ -82,7 +82,7 @@ export function panel(title,body){
 export function basePanel(e){
   const a=analyzeDesign([e.cubics[0].map(([x,y],i)=>[x,y,e.pts[i*3+1]])],{maxGrade:e.rail?1:6})
   e.analysis=a
-  panel(e.prefab||'Saved segment','<div class="mark">'+e.kind+' · saved</div>'+profile(a,true)+'<p>Elevation follows the saved curve. Grades and radii are sampled estimates.</p><small>'+esc(e.id)+' · nodes '+esc(e.nodes?.join(' → '))+'</small>')
+  panel(e.prefab||'Saved segment','<div class="mark">'+esc(e.kind)+(e.pedestrian?' · pedestrian':'')+(e.cycle?' · cycling':'')+' · saved</div>'+profile(a,true)+'<p>Elevation follows the saved curve. Grades and radii are sampled estimates.</p><small>'+esc(e.id)+' · nodes '+esc(e.nodes?.join(' → '))+'</small>')
 }
 const modes=mode=>'<label>Alignment<select id="mode">'+['ground','bridge','tunnel'].map(m=>'<option '+(m===mode?'selected':'')+'>'+m+'</option>').join('')+'</select></label>'
 export function editPanel(f,creating=false){
@@ -97,11 +97,11 @@ export function inspect(f,s){
     (old?'<div class="notice">Older save. Check against the current map.</div>':'')+
     (f.reason?'<h3>Design rationale</h3><p>'+esc(f.reason)+'</p>':'')+
     (review&&f.sourceId?'<p>Pink dashes show the original. Accepting archives it. Undo restores it.</p>':'')+
-    (route?profile(f.analysis)+(f.snaps?'<p>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm the junctions in game.</p>':'')+(f.mode!=='ground'?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+
+    (route?profile(f.analysis,!!f.analysis?.designed)+(f.snaps?'<p>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm the junctions in game.</p>':'')+(f.mode!=='ground'&&!f.design?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+
     (route?'<label>Grade ceiling (%)<div class="row"><input id="limit" type="number" min=".05" max="30" step=".05" value="'+(f.kind==='rail'?'0.95':'6')+'">'+b('grade',null,'Check profile','outline')+'</div></label><div id="estimate"></div>':'')+
     (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?'Accept':'Approve draft','primary'))+(review?b('decline','x','Dismiss','outline'):'')+'</div>':'')+
     (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
-    (route?'<hr>'+b('topology','waypoints','Inspect junctions','outline')+'<div id="junctions"></div>':'')+
+    (route?'<hr>'+b('vertical','chart-spline','Edit vertical profile','outline')+'<label>Crossing clearance (m)<input id="sep" type="number" min=".1" max="200" step=".1" value="5"></label>'+b('topology','waypoints','Inspect junctions & crossings','outline')+'<div id="junctions"></div>':'')+
     (f.kind==='area'&&!s.city.demo?siteForm():'')+
     '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
 }

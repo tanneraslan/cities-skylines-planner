@@ -7,6 +7,7 @@ import { gradeCheck } from './grade.mjs'
 import {fromWaypoints} from './transit.mjs'
 import {inspectTopology} from './geometry/topology.mjs'
 import {siteCandidates} from './sites.mjs'
+import {inspectCrossings} from './crossings.mjs'
 import { openWorkspace } from './workspace.mjs'
 import { inventory } from './catalog.mjs'
 
@@ -14,8 +15,8 @@ const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.sv
 function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
-  if(/^\/(app|map|overlay|ui|style|services|transport)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
-  if(/^\/(spatial|transit|geometry\/(index|analysis|curves|snapping))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(/^\/(app|map|overlay|ui|style|services|transport|vertical)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(spatial|transit|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
 export function makeServer(workspace=openWorkspace(),watch=null){
@@ -55,6 +56,11 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         if(!f)throw Error('Choose a plan feature.')
         const details=path==='/api/topology'?inspectTopology(loadCity(m),p.features,{focusId:id,kind:f.kind}):
           await siteCandidates(loadCity(m),f,{query:q.get('q'),access:q.get('access')||'road',asset:(q.get('asset')||'').slice(0,100)})
+        if(path==='/api/topology'){
+          const clearance=Number(q.get('clearance')??5)
+          if(!(clearance>0&&clearance<=200))throw Error('Set crossing clearance above zero and at most 200 m.')
+          details.intersections=inspectCrossings(loadCity(m),p.features,{focusId:id,clearance,limit:100})
+        }
         return ok({revision:p.revision,snapshot:m.id,...details})
       }
       if(path==='/api/grade'){
@@ -79,9 +85,9 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         if(url.searchParams.get('id')!==m.id)return send(409,{error:'Snapshot changed.'})
         return ok(fromWaypoints(JSON.parse(file(m,'lines')),m.places?JSON.parse(file(m,'places')):[]))
       }
-      if(['network','terrain','water','waterways','places','transit'].includes(k)&&m[k]){
+      if(['network','terrain','water','waterways','places','transit','districts','paths'].includes(k)&&m[k]){
         if(url.searchParams.get('id')!==m.id)return send(409,{error:'Save changed. Reload the map.'})
-        return ok(file(m,k),['network','waterways','places','transit'].includes(k)?'application/json':'application/octet-stream')
+        return ok(file(m,k),['network','waterways','places','transit','districts','paths'].includes(k)?'application/json':'application/octet-stream')
       }
       send(404,{error:'Unknown route.'})
     }catch(e){

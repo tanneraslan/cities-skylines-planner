@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { buildingAssets } from './prefabs.mjs';
 import { rasterPreview } from './preview.mjs';
+import { cachedHeaders, evidenceIndex } from './evidence.mjs';
 
 const numeric = v => typeof v === 'string' && /^\d{1,16}$/.test(v);
 const text = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0,180) : '';
@@ -101,7 +102,7 @@ async function payload(dir) {
   return {installed:files.length>0,archives,thumbnail,truncated};
 }
 
-export async function scanInventory({gameRoot=defaultGameRoot(),query='',includeAssets=false,prefabs}={}) {
+export async function scanInventory({gameRoot=defaultGameRoot(),query='',includeAssets=false,prefabs,places,originEvidence=false}={}) {
   const root=path.resolve(gameRoot), cache=path.join(root,'.cache','Mods'), folders=path.join(cache,'pdx_mods');
   const warnings=[];
   if (!await directory(path.join(root,'.cache')) || !await directory(cache))
@@ -176,25 +177,47 @@ export async function scanInventory({gameRoot=defaultGameRoot(),query='',include
   }
 
   const packages=[];
+  const census=originEvidence && includeAssets ? evidenceIndex(prefabs,places) : null;
+  let archiveBudget=2048,headerBudget=250000;
   for (const pkg of records) {
-    if (needle && ![pkg.name,pkg.id,...pkg.tags].some(s=>s.toLowerCase().includes(needle))) continue;
+    const selected=!needle || [pkg.name,pkg.id,...pkg.tags].some(s=>s.toLowerCase().includes(needle));
+    if (!selected && !census) continue;
     if(pkg.requires.some(id=>evidence.get(id)?.record.status!=='enabled')) pkg.issues.push('required-mod-unconfirmed');
     if(includeAssets && pkg.status==='enabled') {
       const {dir,archives}=evidence.get(pkg.id);
       pkg.assetScan=archives.length?'headers':'no-archives';
       for(const file of archives.slice(0,256)) {
+        if(census && (archiveBudget--<=0 || headerBudget<=0)) {
+          warnings.push('origin-census-budget-reached');
+          pkg.assetScan='partial';
+          break;
+        }
         try {
-          const index=await buildingAssets(file,pkg.id,path.relative(dir,file).split(path.sep).join('/'));
+          const name=path.relative(dir,file).split(path.sep).join('/');
+          const index=census ? await cachedHeaders(file,pkg.id,name) : await buildingAssets(file,pkg.id,name);
           if(index.limited) pkg.assetScan='partial';
-          for(const asset of index.assets) pkg.assets.push({...asset,referencedBySave:registry?registry.has(asset.name):null});
+          if(census) {
+            headerBudget-=index.assets.length+(index.identities?.length??0);
+            census.collect(pkg.id,index.assets);
+            census.collect(pkg.id,index.identities);
+          }
+          if(selected) for(const asset of index.assets)
+            pkg.assets.push({...asset,lotCells:asset.lotCells && {...asset.lotCells},referencedBySave:registry?registry.has(asset.name):null});
         } catch {pkg.assetScan='partial';}
       }
       if(archives.length>256) pkg.assetScan='partial';
-      if(pkg.assetScan==='partial') pkg.issues.push('asset-scan-incomplete');
+      if(pkg.assetScan==='partial') {
+        pkg.issues.push('asset-scan-incomplete');
+        if(census) warnings.push('origin-census-partial');
+      }
       pkg.assets.sort((a,b)=>a.id.localeCompare(b.id));
     }
     pkg.readyForReview=pkg.status==='enabled' && pkg.issues.length===0;
-    packages.push(pkg);
+    if(selected) packages.push(pkg);
+  }
+  if(census) {
+    census.finish();
+    for(const pkg of packages) for(const a of pkg.assets) a.saveEvidence=census.assess(pkg.id,a);
   }
   const summary={packages:packages.length,buildingPrefabs:packages.reduce((sum,p)=>sum+p.assets.length,0),
     readyForReview:packages.filter(p=>p.readyForReview).length,byStatus:{}};

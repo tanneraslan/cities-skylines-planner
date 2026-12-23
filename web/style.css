@@ -77,3 +77,14 @@ svg.profile{display:block;width:100%;height:64px;background:#ebf1ed;border-radiu
 #junctions button{display:flex;margin:6px 0;width:100%}
 @media(max-width:950px){#tabs button{font-size:11px}}
 @media(max-width:420px){#toolbar{gap:0;padding:3px}#toolbar button{padding:6px}}
+#vertical{bottom:40px;right:17px;width:min(650px,96%);padding:15px;max-height:calc(100% - 125px);overflow:auto}
+#vertical h2{flex-shrink:0}
+#vertical small{overflow-wrap:anywhere}
+#vertical label{flex:1;min-width:98px}
+#vertical button{font-size:13px}
+#chart{width:100%;height:150px;margin:6px 0;background:#f0f6f2;cursor:crosshair;border-radius:7px}
+#stations{max-height:155px;overflow:auto;margin:10px 0}
+.vrow{display:grid;grid-template-columns:1fr 1fr 1fr 34px;gap:5px}
+.vrow input{margin:2px 0;font-size:13px}
+#report{margin:8px 0 12px;font-size:13px}
+#report .notice{display:block;width:100%;text-align:left}

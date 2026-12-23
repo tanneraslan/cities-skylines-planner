@@ -18,7 +18,7 @@ const ar = (base, count, tags, parts = {}) => ({
   base, count, types: new Set([...tags.map(t => 'Game.' + t), ...Object.keys(parts)]), parts,
 });
 const lookup = new Map([
-  [3, { type: 'BuildingPrefab', name: 'MedicalClinic01' }],
+  [3, { type: 'BuildingPrefab', name: 'MedicalClinic01', originGroup: 82 }],
   [4, { type: 'TransportStopPrefab', name: 'Bus Stop' }],
   [5, { type: 'TransportLinePrefab', name: 'Cargo Ship Route' }],
   [6, { type: 'TransportLinePrefab', name: 'Subway Line' }],
@@ -47,9 +47,10 @@ test('maps lot, service and stop transforms and isolates external connections', 
   assert.deepEqual(places.map(p => p.kind), ['building', 'stop', 'connection']);
   assert.deepEqual(places[0], {
     kind: 'building', pos: [10, 45, -2], rotation: [0, 0, 0, 1], lot: [2, 3], service: 'health',
-    flags: ['Hospital'], prefab: 'MedicalClinic01', prefabType: 'BuildingPrefab',
+    flags: ['Hospital'], prefab: 'MedicalClinic01', prefabType: 'BuildingPrefab', originGroup: 82,
   });
   assert.equal(places[2].service, 'transit');
+  assert.equal(places[2].originGroup, null);
   assert.deepEqual(places[2].flags, ['BusStop', 'OutsideConnection']);
   assert.deepEqual([...stopIndex], [[11, 1], [12, 2]]);
   building.parts['Game.Objects.Transform'].writeFloatLE(NaN);
@@ -81,6 +82,17 @@ test('waypoints sort by index within their actual line and only link colocated s
   assert.equal(metro.waypoints[0].place, null);
   data[1].parts['Game.Routes.Waypoint'].writeUInt32LE(2, 0);
   assert.throws(() => linesOf(data, columns, lookup, places), /Non-contiguous/);
+});
+
+test('building assignments only reference districts present in this snapshot', () => {
+  const buildings = ar(70, 3, ['Buildings.Building'], {
+    'Game.Objects.Transform': Buffer.concat([transform(1, 2, 3), transform(4, 5, 6), transform(-1, -2, -3)]),
+    'Game.Prefabs.PrefabRef': ints(3, 3, 3),
+    'Game.Areas.CurrentDistrict': ints(45, 0xffffffff, 999),
+  });
+  const { places } = placesOf([buildings], columns, lookup, new Set(['district-45']));
+  assert.equal(places[0].district, 'district-45');
+  assert.ok(!('district' in places[1]) && !('district' in places[2]));
 });
 
 test('road coverage preserves nine raw score pairs and distinguishes missing from zero', () => {

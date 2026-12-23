@@ -4,7 +4,7 @@ import {placesFor,stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,inspect,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
-const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
+const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,districts:false,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
 Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
 let busy=false,timer,drag=null,preset=null,loading=false
@@ -37,6 +37,10 @@ function refresh(){
   else $('#inspector').hidden=true
 }
 function choose(id,locate=false){
+  s.vertical=null
+  $('#vertical').hidden=true
+  $('#vertical').replaceChildren()
+  $('#vertical').oninput=$('#vertical').onclick=null
   s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=null
   s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
   const f=selected()
@@ -53,10 +57,11 @@ async function openCity(){
   loading=true
   try{
     const city=await api('city'),url=k=>k+'?id='+encodeURIComponent(city.id)
-    const [network,channels,heights,water,plan,places,transit]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[]])
+    const [network,channels,heights,water,plan,places,transit,districts,paths]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[],
+      city.districtCount?api(url('districts')):[],city.pathCount?api(url('paths')):[]])
     if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
     remember()
-    s.city={...city,network,channels,places,transit,markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
+    s.city={...city,network,channels,places,transit,paths,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
     s.isolate=null;s.city.observedTransit=transit
     s.plan=plan;s.inventory=null;s.query='';s.filter=''
     const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
@@ -79,10 +84,10 @@ async function poll(){
     s.watch=watch
     if(loading||busy||drag)return
     if(snapshot!==s.city.id||revision!==s.plan.revision){
-      if(s.ink.length||s.buffer){sync('Update waiting');return}
+      if(s.ink.length||s.buffer||s.vertical){sync('Update waiting');return}
       if(snapshot!==s.city.id){await openCity();toast('Loaded the new save.');return}
       const prev=s.plan,newPlan=await api('plan')
-      if(prev!==s.plan||busy||s.buffer||s.ink.length||newPlan.snapshot!==s.city.id)return
+      if(prev!==s.plan||busy||s.buffer||s.ink.length||s.vertical||newPlan.snapshot!==s.city.id)return
       s.plan=newPlan
       const newReview=s.plan.features.some(f=>f.status==='review'&&!prev.features.some(a=>a.id===f.id))
       if(newReview)toast('New proposal. Open Plans to review it.')
@@ -151,7 +156,13 @@ async function handle(action){
     if(s.buffer||s.ink.length)doc.unfinished={...(s.buffer||{kind:s.tool,points:s.ink}),name:$('#name')?.value,note:$('#note')?.value}
     download(doc);return
   }
-  if(action==='cancel'||action==='close'){choose(s.buffer?.id);return}
+  if(action==='cancel'||action==='close'){choose(s.vertical?.feature.id||s.buffer?.id);return}
+  if(action==='keepProfile'&&s.vertical?.valid){
+    const {design,mode}=s.vertical
+    if(f.status==='accepted')return send({op:'propose',sourceId:f.id,name:f.name,note:f.note,kind:f.kind,mode,design,reason:'Vertical profile revision using the existing horizontal alignment.'})
+    return send({op:'edit',id:f.id,name:f.name,note:f.note,mode,design})
+  }
+  if(s.vertical)return toast('Save or cancel the vertical profile first.')
   if(action==='save')return save()
   if(action==='plus'||action==='minus'){map.zoom(action==='plus'?1.5:1/1.5);remember();return}
   if(type==='view'||action==='full'){map.fit(s.views[Number(key||0)][1]);remember();return}
@@ -191,14 +202,23 @@ async function handle(action){
     s.layers.lines=true;sidebar(s);map.redraw();return
   }
   if(action==='topology'){
-    const a=await api('topology?id='+encodeURIComponent(f.id))
+    const a=await api('topology?id='+encodeURIComponent(f.id)+'&clearance='+encodeURIComponent($('#sep').value))
     if(s.selection!==f.id||s.buffer||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return toast('Plan changed. Inspect again.')
     s.topo=a
     const el=$('#junctions')
     el.innerHTML='<p>'+a.summary.components+' components in combined network · '+a.summary.tees+' split junctions</p>'+
       a.connections.map((c,i)=>button('junction-'+i,'scan',c.endpoint+' · '+c.status+' · '+c.degree+' edges','outline')).join('')+
       a.issues.map(q=>button('junction-'+a.connections.findIndex(c=>c.endpoint===q.endpoint),null,q.message,'notice')).join('')
-    map.redraw();el.scrollIntoView({block:'nearest'});return
+    const {total,crossings}=a.intersections
+    el.innerHTML+='<h3>Interior crossings · '+total+'</h3>'+
+      (total?'<small>Approximate centerline separation. Check structure depth and vehicle clearance.</small>':'')+
+      crossings.map((c,i)=>button('crossing-'+i,'scan',Math.round(c.distance)+' m · '+c.status+' · '+(c.separation==null?'unknown':c.separation.toFixed(2)+' m'),c.status==='separated'?'outline':'notice',c.message)).join('')+
+      (total>crossings.length?'<small>First '+crossings.length+' shown.</small>':'')
+    map.redraw();el.scrollIntoView({block:'start'});return
+  }
+  if(type==='crossing'){
+    const c=s.topo.intersections.crossings[Number(key)],[x,y]=c.point
+    map.fit([x-130,y-130,x+130,y+130],1.4,true);toast(c.message);return
   }
   if(type==='junction'){
     const [x,y]=s.topo.connections[Number(key)].point
@@ -211,6 +231,11 @@ async function handle(action){
   }
   if(action==='review'){s.tab='Plans';s.filter='';choose(s.plan.features.find(v=>v.status==='review')?.id,true);return}
   if(action==='focus')return choose(f.id,true)
+  if(action==='vertical'){
+    const {openProfile}=await import('./vertical.mjs')
+    if(f&&selected()===f)openProfile(s,f,map)
+    return
+  }
   if(action==='grade'){
     const a=await api('grade?id='+encodeURIComponent(f.id)+'&limit='+encodeURIComponent($('#limit').value))
     if(s.selection!==f.id||s.buffer||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return toast('Map changed. Try the check again.')
@@ -331,7 +356,7 @@ canvas.onpointerup=e=>{
   const d=drag;drag=null;remember()
   const p=pos(e),q=map.world(p)
   if(d.draw){if(s.ink.length>1)finish();else s.ink=[];return}
-  if(s.buffer||d.pan||Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>5)return
+  if(s.buffer||s.vertical||d.pan||Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>5)return
   if(s.tool==='pan'){
     const hit=map.hit(p)
     choose(hit.feature?.id)

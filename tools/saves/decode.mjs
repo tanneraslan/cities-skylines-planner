@@ -1,6 +1,7 @@
 import { zstdDecompressSync } from 'node:zlib';
 import { check } from './archive.mjs';
 import { placesOf, linesOf, serviceCoverage } from './locations.mjs';
+import { laneModes, pathKind, roadModes } from './paths.mjs';
 
 // CS II's serialization is an observed binary layout, not a supported public API.
 // Keep bounds strict. A rejected revision must leave the last good snapshot intact.
@@ -99,6 +100,48 @@ export function unpack(raw, stride) {
   return out;
 }
 
+// Packed dynamic buffers use a table of row lengths, then one contiguous
+// sequence of nodes. Both are byte-plane encoded. The node's fourth float is
+// metadata (often a sentinel) and must never be interpreted as elevation.
+export function districtPolygons(archetypes, blocks) {
+  const districts = [];
+  let total = 0;
+  for (const ar of archetypes) {
+    if (!ar.count || !ar.types.has('Game.Areas.District')) continue;
+    const column = ar.columns.get('Game.Areas.Node');
+    check(ar.types.has('Game.Areas.Area') && column?.flags === 36 &&
+      ar.count + districts.length <= 25000, 'Unsupported district node layout');
+    const raw = fields(blocks[ar.row]())[column.index];
+    const header = ar.count * 4;
+    check(raw?.length >= header && (raw.length - header) % 16 === 0, 'Invalid district node buffer');
+    const size = (raw.length - header) / 16;
+    total += size;
+    check(total <= 1000000, 'Too many district vertices');
+    const lengths = unpack(raw.subarray(0, header), 4);
+    const nodes = unpack(raw.subarray(header), 16);
+    let cursor = 0;
+    for (let j = 0; j < ar.count; j++) {
+      const count = word(lengths, j * 4);
+      check(count >= 3 && cursor + count <= size, 'Invalid district vertex count');
+      const points = Array.from({ length: count }, () => {
+        const offset = 16 * cursor++;
+        const point = [0, 4, 8].map(delta => nodes.readFloatLE(offset + delta));
+        check(point.every((v, k) => Number.isFinite(v) && Math.abs(v) <= (k === 1 ? 8192 : 7169)),
+          'Invalid district coordinate');
+        return point;
+      });
+      const area2 = points.reduce((sum, p, i) => {
+        const q = points[(i + 1) % points.length];
+        return sum + p[0] * q[2] - q[0] * p[2];
+      }, 0);
+      check(Math.abs(area2) > 0, 'Degenerate district polygon');
+      districts.push({ id: 'district-' + (ar.base + j), points });
+    }
+    check(cursor === size, 'Unexpected district node data');
+  }
+  return districts;
+}
+
 function columns(ar, blocks, parts = fields(blocks[ar.row]())) {
   return (type, width, stride = 0) => {
     const column = ar.columns.get(type);
@@ -130,9 +173,21 @@ export function registry(p) {
     return new TextDecoder('utf-8', { fatal: true }).decode(p.subarray(start, offset));
   }
   const result = [];
+  // Opaque origin tokens are used transiently only for equality within this
+  // registry. Ordinals reveal no persistent token and reset with each save.
+  const groups = new Map();
   for (let i = 0; i < count; i++) {
-    result.push({ type: readName(), name: readName() });
-    offset += 16; // omit the opaque identifier
+    const type = readName(), name = readName();
+    check(offset + 16 <= p.length, 'Truncated prefab metadata');
+    const token = p.subarray(offset, offset + 16);
+    let originGroup = null;
+    if (token.some(b => b !== 0)) {
+      const key = token.toString('hex');
+      if (!groups.has(key)) groups.set(key, groups.size + 1);
+      originGroup = groups.get(key);
+    }
+    result.push({ type, name, originGroup });
+    offset += 16;
   }
   check(offset === p.length, 'Unknown prefab registry layout');
   return result;
@@ -149,38 +204,58 @@ function networkData(blocks, archetypes, system) {
       if (prefab) lookup.set(ar.base + j, prefab);
     }
   }
-  const network = [], waterways = [];
+  const read = ar => columns(ar, blocks);
+  const modes = laneModes(archetypes, read, lookup);
+  const network = [], waterways = [], paths = [];
   let unresolved = 0;
   for (const ar of archetypes) {
     const has = type => ar.types.has('Game.Net.' + type);
     if (!ar.count || !has('Edge') || !has('Curve')) continue;
     const kind = has('TrainTrack') ? 'rails' : has('Road') ? 'roads' : has('Waterway') ? 'waterways' : null;
-    if (!kind) continue;
+    // Freestanding paths have no equivalent to the Road or TrainTrack tag.
+    if (!kind && (has('Marker') || ar.types.has('Game.Common.Owner') ||
+      !ar.types.has('Game.Prefabs.PrefabRef') || !modes.size)) continue;
     const parts = fields(blocks[ar.row]());
     const get = columns(ar, blocks, parts);
+    const refs = get('Game.Prefabs.PrefabRef', 4, 4);
+    if (!kind) {
+      let candidate = false;
+      for (let j = 0; j < ar.count && !candidate; j++) {
+        candidate = Boolean(pathKind(lookup.get(word(refs, j * 4)), modes.get(ar.base + j)));
+      }
+      if (!candidate) continue;
+    }
     const nodes = get('Game.Net.Edge', 8);
     const curves = get('Game.Net.Curve', 48, 12);
-    const refs = get('Game.Prefabs.PrefabRef', 4, 4);
-    check(ar.count + network.length + waterways.length <= 500000, 'Too many edges');
+    check(ar.count + network.length + waterways.length + paths.length <= 500000, 'Too many edges');
     const scores = kind === 'roads' && serviceCoverage(ar, parts);
     for (let j = 0; j < ar.count; j++) {
+      const prefab = lookup.get(word(refs, 4 * j));
+      const lanes = modes.get(ar.base + j);
+      const resolvedKind = kind ?? pathKind(prefab, lanes);
+      if (!resolvedKind) continue;
       const pts = Array.from({ length: 12 }, (_, k) => curves.readFloatLE(j * 48 + k * 4));
       check(pts.every((v, k) => Number.isFinite(v) && Math.abs(v) <= (k % 3 === 1 ? 8192 : 65536)),
         'Invalid network control point');
-      const prefab = lookup.get(word(refs, 4 * j));
       if (!prefab) unresolved++;
       const record = {
-        kind, pts, nodes: [word(nodes, j * 8), word(nodes, j * 8 + 4)],
-        prefab: prefab?.name ?? null, prefabType: prefab?.type ?? null, tram: has('TramTrack'),
+        kind: resolvedKind, pts, nodes: [word(nodes, j * 8), word(nodes, j * 8 + 4)],
+        prefab: prefab?.name ?? null, prefabType: prefab?.type ?? null,
       };
+      if (!kind) {
+        paths.push(record);
+        continue;
+      }
+      record.tram = has('TramTrack');
+      if (kind === 'roads') Object.assign(record, roadModes(prefab, lanes));
       if (scores) record.coverage = scores[j];
       (kind === 'waterways' ? waterways : network).push(record);
     }
   }
-  const read = ar => columns(ar, blocks);
-  const locations = placesOf(archetypes, read, lookup);
+  const districts = districtPolygons(archetypes, blocks);
+  const locations = placesOf(archetypes, read, lookup, new Set(districts.map(d => d.id)));
   const lines = linesOf(archetypes, read, lookup, locations);
-  return { network, waterways, prefabs, unresolved, places: locations.places, lines };
+  return { network, waterways, prefabs, unresolved, places: locations.places, lines, districts, paths };
 }
 
 function terrainData(raw) {

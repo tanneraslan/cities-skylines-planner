@@ -57,7 +57,7 @@ function classification(ar) {
   return { kind, flags, service };
 }
 
-export function placesOf(archetypes, columns, lookup) {
+export function placesOf(archetypes, columns, lookup, districtIds = new Set()) {
   const sizes = lots(archetypes, columns);
   const places = [], stopIndex = new Map();
   for (const ar of archetypes) {
@@ -68,15 +68,20 @@ export function placesOf(archetypes, columns, lookup) {
     const get = columns(ar);
     const transforms = get('Game.Objects.Transform', 28);
     const refs = get('Game.Prefabs.PrefabRef', 4, 4);
+    const assignments = metadata.kind === 'building' && districtIds.size &&
+      ar.types.has('Game.Areas.CurrentDistrict') && get('Game.Areas.CurrentDistrict', 4);
     for (let i = 0; i < ar.count; i++) {
       const pos = vector(transforms, i * 28, 3);
       const rotation = vector(transforms, i * 28 + 12, 4);
       check(valid(pos) && Math.abs(Math.hypot(...rotation) - 1) <= 0.01, 'Invalid mapped transform');
       const ref = getRef(refs, i), prefab = lookup.get(ref);
+      const district = assignments && 'district-' + getRef(assignments, i);
       if (metadata.kind !== 'building') stopIndex.set(ar.base + i, places.length);
       places.push({
         ...metadata, pos, rotation, prefab: prefab?.name ?? null, prefabType: prefab?.type ?? null,
+        originGroup: prefab?.originGroup ?? null,
         lot: metadata.kind === 'building' ? sizes.get(ref) ?? null : null,
+        ...(district && districtIds.has(district) ? { district } : {}),
       });
     }
   }

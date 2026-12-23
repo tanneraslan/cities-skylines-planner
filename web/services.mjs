@@ -70,12 +70,21 @@ export function showService(s){
   else if(s.place){
     const p=s.place
     panel(p.name,'<div class="mark">'+esc(services[p.service]?.[0]||'Building lot')+'</div><p>'+esc(p.source.flags?.join(' · '))+'</p><p>Game X '+Math.round(p.point[0])+' · Z '+Math.round(-p.point[1])+'</p>'+
-      (p.source.lot?'<p>Declared lot '+esc(p.source.lot.join(' × '))+' cells</p>':'')+'<p>Saved location. Current activity and capacity have not been checked.</p>')
+      (p.source.district?'<p>Saved boundary · '+esc(p.source.district)+'</p>':'')+(p.source.lot?'<p>Declared lot '+esc(p.source.lot.join(' × '))+' cells</p>':'')+'<p>Saved location. Current activity and capacity have not been checked.</p>')
   }
 }
 export function siteForm(){
   return '<hr><h3>Find a building for this site</h3><form id="siteForm"><label>Package or ID<input id="siteQuery" required maxlength="100" minlength="3" placeholder="e.g. Roundhouse"></label>'+
    '<label>Building (optional)<input id="member" maxlength="100"></label><label>Access<select id="access"><option value="road">Road</option><option value="road+rail">Road and rail</option></select></label><button class="outline">Find candidates</button></form><div id="siteResults"></div>'
+}
+export function evidenceLine(asset){
+  const e=asset.saveEvidence
+  if(!e)return asset.referencedBySave?' · In save registry':''
+  const labels={'group-supported':'Consistent package group','name-only':'Name match only',ambiguous:'Several possible sources',
+    'not-referenced':'Absent from registry',unavailable:'Registry unavailable',conflicting:'Conflicting package evidence'}
+  return '<small>'+esc(labels[e.status]||'Source unknown')+
+    (e.placedCount==null?'':' · '+esc(e.placedCount)+' matching buildings')+
+    (e.lotMatch==='different'?' · Lot dimensions differ':'')+'</small>'
 }
 export function renderMatches(r){
   const counts=r.counts
@@ -83,7 +92,7 @@ export function renderMatches(r){
   return '<p>'+counts.matched+' matching lots · '+counts.unknownLot+' unknown · '+counts.noFit+' did not fit the tested positions</p>'+
     (r.warnings||[]).map(v=>'<p>'+esc(v)+'</p>').join('')+
     r.matches.map((m,i)=>'<div class="tile"><b>'+esc(m.name)+'</b><small>'+esc(m.packageName)+' · '+m.lotMetres.width+' × '+m.lotMetres.depth+' m</small>'+
-      '<small>Road '+dist(m.roadDistanceM)+' · Rail '+dist(m.railDistanceM)+'</small><p>'+esc(m.issues.join(', ')||'Verify in game')+'</p>'+
+      evidenceLine(m)+'<small>Road '+dist(m.roadDistanceM)+' · Rail '+dist(m.railDistanceM)+'</small><p>'+esc(m.issues.join(', ')||'Verify in game')+'</p>'+
       b('preview-'+i,'scan','Preview','outline')+b('reserve-'+i,'map-pin','Pin site','outline')+'</div>').join('')+
     '<p>Estimates use the lot and nearby terrain. Entitlement, entrance geometry, in-game unlocks and placement still need verification.</p>'
 }

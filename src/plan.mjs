@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { fitStroke, snapEndpoints, analyzeRoute, nearestOnChain, auditNetwork } from './geometry/index.mjs'
 import { inside, sample, cubicOf, extents, intersects, lineCubics, legacyToPlan } from './spatial.mjs'
 import {modes,services} from './transit.mjs'
+import {verticalProfile} from './geometry/profile.mjs'
 
 export const point=z.tuple([z.number().finite(),z.number().finite()])
 const points=z.array(point).min(1).max(3000)
@@ -13,20 +14,26 @@ const transport=z.object({
   color:z.string().regex(/^#[0-9a-fA-F]{6}$/),cargo:z.boolean().default(false),
   stops:z.array(z.object({index:z.number().int().nonnegative(),name:z.string().trim().min(1).max(100)})).min(2).max(500)
 })
-const details={transport:transport.optional(),service:z.enum(Object.keys(services)).nullish()}
+export const design=z.object({
+  limit:z.number().min(.05).max(30),clearance:z.number().min(0).max(200),
+  points:z.array(z.object({fraction:z.number().min(0).max(1),height:z.number().min(-2000).max(10000),transition:z.number().min(0).max(10000)})).min(2).max(100)
+})
+const details={transport:transport.optional(),service:z.enum(Object.keys(services)).nullish(),design:design.nullish()}
 export const mode=z.enum(['ground','bridge','tunnel'])
 const id=z.string().min(1).max(128)
 export const common={...details,name:z.string().trim().min(1).max(120),note:z.string().max(6000).default(''),mode:mode.default('ground')}
 export const createSchema=z.object({...common,kind,points})
-export const proposalSchema=z.object({sourceId:id.optional(),...common,kind:z.enum(['road','rail','area','pin','transit']),points:points.optional(),
+export const proposalSchema=z.object({sourceId:id.optional(),...common,mode:mode.optional(),kind:z.enum(['road','rail','area','pin','transit']),points:points.optional(),
   cubics:z.array(cubic).min(1).max(350).optional(),radius:z.number().min(0).max(50).default(12),tolerance:z.number().min(.3).max(30).default(3),
   reason:z.string().trim().min(1).max(3000)})
-const persisted=createSchema.extend({id,status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
+const snap=z.object({id,point,endpoint:z.enum(['start','end']).nullable(),distance:z.number().min(0).max(51)}).nullable()
+const persisted=createSchema.extend({id,snaps:z.tuple([snap,snap]).optional(),status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
   reason:z.string().max(3000).optional(),snapshot:z.string().max(160),author:z.enum(['player','agent','legacy']),when:z.string().max(80),category:z.string().max(100).optional()})
 const when=()=>new Date().toISOString()
 const isLine=k=>k==='road'||k==='rail'
 const minPoints=k=>k==='area'?3:k==='pin'?1:2
 export function validateShape(city,f){
+  if(f.design&&!isLine(f.kind))throw Error('Vertical controls require a road or railway.')
   if(f.service&&f.kind!=='pin')throw Error('Only site pins have a service category.')
   if(f.kind==='transit'){
     if(!f.transport)throw Error('A transit line requires a mode, code, color and at least two stops.')
@@ -38,6 +45,10 @@ export function validateShape(city,f){
   if(!isLine(f.kind)&&new Set(f.points.map(q=>q.join(','))).size<minPoints(f.kind))throw Error('Draw distinct points.')
   if(isLine(f.kind)){
     if(!f.cubics?.length||f.cubics.length>350)throw Error('Route needs 1–350 cubic segments.')
+    for(const [i,hit] of (f.snaps??[]).entries()){
+      if(hit&&distance(hit.point,i?f.cubics.at(-1)[3]:f.cubics[0][0])>.01)
+        throw Error('The stored snap is detached from the route endpoint.')
+    }
     let length=0
     for(let i=0;i<f.cubics.length;i++){
       const c=f.cubics[i]
@@ -71,14 +82,16 @@ function targets(city,features,f,radius){
   }
   return out
 }
-export function analyze(city,cubics,kind,mode='ground'){
-  const report=analyzeRoute(cubics,{elevation:(x,y)=>sample(city,'terrain',x,y),water:(x,y)=>sample(city,'water',x,y),maxGrade:kind==='rail'?1:6,mode,step:5})
+export function analyze(city,cubics,kind,mode='ground',design=null){
+  const options={elevation:(x,y)=>sample(city,'terrain',x,y),water:(x,y)=>sample(city,'water',x,y),maxGrade:kind==='rail'?1:6,mode,step:5}
+  const report=design?verticalProfile(cubics,design,options):analyzeRoute(cubics,options)
   const {length,maxGrade,waterLength,issues,profile}=report
   const stride=Math.max(1,Math.ceil(profile.length/128))
-  return {length,maxGrade,waterLength,issues:issues.slice(0,30),issueCount:issues.length,profile:profile.filter((_,i)=>i%stride===0||i===profile.length-1)}
+  const vertical=design?{designed:true,cut:report.cut,fill:report.fill,minCover:report.minCover,minClearance:report.minClearance,controls:report.controls}:null
+  return {length,maxGrade,waterLength,...vertical,issues:issues.slice(0,30),issueCount:issues.length,profile:profile.filter((_,i)=>i%stride===0||i===profile.length-1)}
 }
 function checkRoute(city,features,f){
-  const result=analyze(city,f.cubics,f.kind,f.mode)
+  const result=analyze(city,f.cubics,f.kind,f.mode,f.design)
   const candidates=targets(city,features,f,12)
   const warnings=auditNetwork([{id:f.id,cubics:f.cubics},...candidates],{radius:12,reportOpen:true})
     .filter(issue=>issue.id===f.id)
@@ -93,16 +106,20 @@ export function propose(city,features,input,author){
   const a=proposalSchema.parse(input),source=a.sourceId?features.find(f=>f.id===a.sourceId):null
   if(a.sourceId&&(!source||!['accepted','draft'].includes(source.status)))throw Error('Select a current draft or accepted feature.')
   const line=isLine(a.kind)
+  if(!line&&a.design)throw Error('Vertical controls require a road or railway.')
   if(!line&&a.cubics)throw Error('Only a road or railway accepts cubic controls.')
   const raw=a.points??source?.points??a.cubics?.map(c=>c[0]).concat([a.cubics.at(-1)[3]])
   if(!raw||raw.length<minPoints(a.kind))throw Error('Supply a source drawing or enough points.')
-  const f={id:randomUUID(),status:'review',name:a.name,kind:a.kind,mode:a.mode,points:raw,note:a.note,author,reason:a.reason,when:when(),snapshot:city.id,sourceId:a.sourceId}
+  const f={id:randomUUID(),status:'review',name:a.name,kind:a.kind,mode:a.mode??(a.kind===source?.kind?source.mode:'ground'),points:raw,note:a.note,author,reason:a.reason,when:when(),snapshot:city.id,sourceId:a.sourceId}
   if(a.kind==='transit')f.transport=a.transport??source?.transport
   if(a.kind==='pin')f.service=a.service??source?.service
   if(line){
-    f.cubics=a.cubics??fitStroke(raw,{tolerance:a.tolerance})
+    if(a.design)f.design=a.design
+    const verticalOnly=a.design&&source?.cubics&&source.kind===a.kind&&!a.cubics&&!a.points
+    f.cubics=a.cubics??(verticalOnly?structuredClone(source.cubics):fitStroke(raw,{tolerance:a.tolerance}))
     validateShape(city,f)
-    if(a.radius>0){
+    if(verticalOnly&&source.snapshot===city.id&&source.mode===f.mode&&source.snaps)f.snaps=structuredClone(source.snaps)
+    if(!verticalOnly&&a.radius>0){
       const {cubics,snaps}=snapEndpoints(f.cubics,targets(city,features,f,a.radius),{radius:a.radius})
       f.cubics=cubics
       f.snaps=snaps.map(s=>s?{id:s.id,point:s.point,endpoint:s.endpoint,distance:s.distance}:null)
@@ -158,7 +175,7 @@ export function mutate(city,current,action,author='player'){
       if(f.cubics?.length){
         totalLength+=f.cubics.reduce((sum,c)=>sum+distance(c[0],c[1])+distance(c[1],c[2])+distance(c[2],c[3]),0)
         if(totalLength>2000000)throw Error('Split large imports into smaller sets of routes.')
-        f.analysis=analyze(city,f.cubics,f.kind,f.mode)
+        f.analysis=analyze(city,f.cubics,f.kind,f.mode,f.design)
       }
       features.push(f);ids.add(f.id);added++
     }
@@ -175,13 +192,14 @@ export function mutate(city,current,action,author='player'){
     if(!f)throw Error('Unknown feature.')
     if(action.op==='edit'){
       const changes=z.object({...details,name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
-      const changed=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
+      const geometry=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
+      const changed=geometry||Object.hasOwn(changes,'design')
       Object.assign(f,changes)
       if(changed){
         if(f.cubics){
           if(changes.points&&!changes.cubics)throw Error('Use cubic handles to edit a route.')
           f.points=[f.cubics[0][0],...f.cubics.map(c=>c[3])]
-          delete f.snaps
+          if(geometry||f.snapshot!==city.id)delete f.snaps
           validateShape(city,f)
           f.analysis=checkRoute(city,features,f)
         }
@@ -200,7 +218,7 @@ export function mutate(city,current,action,author='player'){
           for(const snap of f.snaps)if(snap){
             const target=live.find(a=>a.id===snap.id)
             const hit=target&&nearestOnChain(target.cubics,snap.point)
-            if(!hit||hit.distance>.01||target.allows&&!target.allows(hit))
+            if(!hit||hit.distance>.01||snap.endpoint!==hit.endpoint||target.allows&&!target.allows(hit))
               throw Error('A snap target moved or disappeared. Fit a fresh proposal.')
           }
         }

@@ -145,6 +145,27 @@ test('distinguishes a pack from an individual item, links exact save names and s
   assert.notEqual(a.id,single.assets[0].id);
   assert.equal((await scan({includeAssets:true})).packages[1].assets[0].referencedBySave,null);
 });
+test('origin evidence scans across filters, detects external duplicates and refreshes changed files',async t=>{
+  const {put,scan}=await setup(t,[member('1'),member('2')],[item('1'),item('2')]);
+  const track=textAsset.replace('BuildingPrefab','TrackPrefab').replace('Foundry','Lead track');
+  await put('1_1','d.cok',zip([['a.Prefab',textAsset],['b.Prefab',track]]));
+  await put('2_1','e.cok',zip([['a.Prefab',textAsset]]));
+  const prefabs=[{type:'BuildingPrefab',name:'Foundry',originGroup:1},{type:'TrackPrefab',name:'Lead track',originGroup:1}];
+  const options={query:'Example 1',includeAssets:true,originEvidence:true,prefabs,places:[]};
+  const first=await scan(options);
+  assert.equal(first.packages.length,1);
+  assert.equal(first.packages[0].assets[0].saveEvidence.status,'ambiguous');
+  await put('2_1','e.cok',zip([['a.Prefab',textAsset.replace('Foundry','Another asset')]]));
+  const second=await scan(options);
+  assert.deepEqual(second.packages[0].assets[0].saveEvidence,{
+    status:'group-supported',supportingNames:1,placedCount:0,lotMatch:'unknown'
+  });
+  second.packages[0].assets[0].lotCells.width=999;
+  const latest=await scan({...options,places:undefined,prefabs:[]});
+  assert.equal(latest.packages[0].assets[0].saveEvidence.status,'not-referenced');
+  assert.equal(latest.packages[0].assets[0].lotCells.width,6);
+});
+
 test('gives partial results on malformed, corrupt or compressed over-budget archives',async t=>{
   const {put,scan}=await setup(t,[member('1')],[item('1')]);
   const bad=zip([['a.Prefab',textAsset]]);

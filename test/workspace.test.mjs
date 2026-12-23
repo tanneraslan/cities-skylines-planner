@@ -260,6 +260,29 @@ function restore(city, features) {
   return { op: 'import', document: { format: 'city-plan/1', city, features } }
 }
 
+test('vertical revisions keep horizontal geometry and validated snap intent through export', t => {
+  activate('vertical-roundtrip')
+  const {apply,reject}=fixture(t)
+  const input=apply({...route,mode:'bridge',points:ink.points,radius:15},'agent')
+  const original=get(apply({op:'accept',id:input.focus}),input.focus)
+  const design={limit:1,clearance:5,points:[0,1].map(fraction=>({height:110,transition:0,fraction}))}
+  const revision=apply({...route,sourceId:original.id,design},'agent')
+  const edited=get(revision,revision.focus)
+  assert.equal(edited.mode,'bridge')
+  assert.deepEqual(edited.cubics,original.cubics)
+  assert.deepEqual(edited.snaps,original.snaps)
+  assert.equal(edited.analysis.maxGrade,0)
+  apply({op:'delete',id:original.id})
+  const bad=structuredClone(revision.features)
+  bad[0].snaps[0].point=[0,80]
+  reject(restore(revision.city,bad),/detached/)
+  const imported=apply(restore(revision.city,revision.features))
+  assert.deepEqual(get(imported,edited.id).snaps,edited.snaps)
+  assert.deepEqual(get(imported,edited.id).design,design)
+  assert.deepEqual(statuses(apply({op:'accept',id:edited.id})),['archived','accepted'])
+  reject({...route,kind:'pin',points:[[0,0]],design},/Vertical/)
+})
+
 test('native imports merge by ID without overwrites, fail atomically and undo as one change', t => {
   const { apply, reject } = fixture(t)
   const { city, features: [depot] } = apply(pin)

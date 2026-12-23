@@ -1,12 +1,14 @@
 // A derived graph for review. All structure and new split controls live here.
 // Saved node IDs outrank spatial proximity, including at offset intersections.
 import { cubicOf, extents, sample } from '../spatial.mjs'
-import { checkChain, copyCurve, distance, subdivide } from './curves.mjs'
+import { checkChain, copyCurve, distance, subdivide, measureChain } from './curves.mjs'
+import { compileProfile } from './profile.mjs'
 import { nearestOnChain } from './snapping.mjs'
 
 const WELD = 0.01
 const labels = ['start', 'end']
 const messages = {
+  height: 'Elevation mismatch. Check the designed rail or road height at the junction.',
   open: 'No nearby connection. Check whether this is a deliberate stub.',
   gap: 'Nearby compatible alignment. Review the gap before connecting.',
   unconfirmed: 'Endpoint touches a curve. Confirm a tee with an explicit snap.',
@@ -29,6 +31,23 @@ function levelAt(city, route, hit) {
   const ground = city.terrain && city.heights && city.bounds ? sample(city, 'terrain', ...hit.point) : null
   if (!Number.isFinite(ground)) return null
   return height > ground + 4 ? 'bridge' : height < ground - 4 ? 'tunnel' : 'ground'
+}
+function localHeight(city,route,hit) {
+  if (route.heights) return splitHeight(route.heights,hit.t)[0][3]
+  if (route.profile) {
+    const station = route.starts[hit.index] + measureChain([subdivide(route.cubics[hit.index],hit.t)[0]])
+    return route.profile.at(Math.min(station,route.length)).height
+  }
+  return route.feature.mode==='ground'&&city.heights ? sample(city,'terrain',...hit.point) : null
+}
+function mismatch(city, job, host, hit) {
+  if (job.route.profile||host.profile) {
+    const h=job.node.height??(job.route.feature.mode==='ground'&&city.heights?sample(city,'terrain',...job.point):null)
+    const target=localHeight(city,host,hit)
+    if (h!=null&&target!=null) return Math.abs(h-target)>.25?'height':null
+    return 'level'
+  }
+  return (job.route.feature.mode??'ground')===levelAt(city,host,hit)?null:'level'
 }
 
 function node(id, kind, point, status, height = null, savedId) {
@@ -80,7 +99,19 @@ function routesFor(city, features, kind, focusId) {
     if (!f.cubics.length) throw new Error('A plan alignment needs at least one cubic.')
     const ends = [f.cubics[0][0], f.cubics.at(-1)[3]].map((p, j) =>
       node('plan:' + f.id + ':' + j, f.kind, p, 'planned'))
-    routes.set(f.id, { id: f.id, kind: f.kind, cubics: f.cubics, feature: f, ends, cuts: [], box: extents(f.cubics.flat()) })
+    const route={ id: f.id, kind: f.kind, cubics: f.cubics, feature: f, ends, cuts: [], box: extents(f.cubics.flat()) }
+    if (f.design) {
+      route.starts=[]
+      route.length=0
+      for (const c of f.cubics) {
+        route.starts.push(route.length)
+        route.length+=measureChain([c])
+      }
+      route.profile=compileProfile(route.length,f.design)
+      ends[0].height=route.profile.at(0).height
+      ends[1].height=route.profile.at(route.length).height
+    }
+    routes.set(f.id,route)
   }
   return routes
 }
@@ -95,12 +126,13 @@ function applySnap(city, routes, job) {
   const hit = nearestOnChain(host.cubics, point)
   job.distance = hit.distance
   if (hit.distance > WELD || ('endpoint' in snap && snap.endpoint !== hit.endpoint)) return 'stale'
-  if ((route.feature.mode ?? 'ground') !== levelAt(city, host, hit)) return 'level'
+  const failure=mismatch(city,job,host,hit)
+  if(failure)return failure
   if (hit.endpoint) return join(job.node, host.ends[labels.indexOf(hit.endpoint)]) ? 'joined' : 'ambiguous'
 
   // Several spurs can use the same split. A knot belongs to the next curve at t=0.
   let cut = host.cuts.find(c => c.index === hit.index && Math.abs(c.t - hit.t) < 1e-9)
-  const height = host.heights ? splitHeight(host.heights, hit.t)[0][3] : null
+  const height = host.heights||host.profile ? localHeight(city,host,hit) : null
   const n = cut?.node ?? node('tee:' + host.id + ':' + host.cuts.length, host.kind, hit.point, 'tee', height)
   if (!join(job.node, n)) return 'ambiguous'
   if (!cut) host.cuts.push({ index: hit.index, t: hit.t, node: n })
@@ -116,7 +148,7 @@ function findContacts(city, routes, jobs, radius) {
   const active = new Set()
   let i = 0
   for (const job of queue) {
-    const [x, y] = job.point, mode = job.route.feature.mode ?? 'ground'
+    const [x, y] = job.point
     while (i < sorted.length && sorted[i].box[0] <= x + radius) active.add(sorted[i++])
     const contacts = new Set()
     let nearby = null, wrongLevel = null
@@ -127,8 +159,9 @@ function findContacts(city, routes, jobs, radius) {
       const hit = nearestOnChain(host.cubics, job.point)
       if (hit.distance > radius) continue
       const candidate = { targetId: host.id, distance: hit.distance }
-      if (mode !== levelAt(city, host, hit)) {
-        if (hit.distance <= WELD) wrongLevel = { ...candidate, status: 'level' }
+      const failure=mismatch(city,job,host,hit)
+      if (failure) {
+        if (hit.distance <= WELD) wrongLevel = { ...candidate, status: failure }
         continue
       }
       if (hit.endpoint && hit.distance <= WELD) {
@@ -197,7 +230,7 @@ export function buildTopology(city, features, options = {}) {
       jobs.push(job)
     }
     const [a, b] = route.ends
-    if (distance(a.point, b.point) <= WELD) join(a, b)
+    if (distance(a.point, b.point) <= WELD && (!route.profile||Math.abs(a.height-b.height)<=.25)) join(a, b)
   }
   findContacts(city, routes, jobs, Math.max(radius, WELD))
 

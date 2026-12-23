@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateRawSync, zstdCompressSync } from 'node:zlib';
 import { readSave } from './archive.mjs';
-import { decode, registry, splitBlocks, unpack } from './decode.mjs';
+import { decode, districtPolygons, registry, splitBlocks, unpack } from './decode.mjs';
 import { current, publish, prune, verify } from './publish.mjs';
 import { sync } from './sync.mjs';
 
@@ -80,6 +80,14 @@ test('rejects malformed frame lengths and decodes across plane boundaries', () =
   assert.throws(() => registry(field(cat(int(1), int(0), one, one))), /Unknown prefab registry/);
 });
 
+test('opaque origin tokens only yield local equality groups', () => {
+  const row = i => cat(str('BuildingPrefab'), str('Name'), Buffer.alloc(16, i));
+  const records = registry(field(cat(int(3), int(1), row(0), row(5), row(7), row(5))));
+  assert.deepEqual(records.map(p => p.originGroup), [null, 1, 2, 1]);
+  assert.deepEqual(Object.keys(records[1]), ['type', 'name', 'originGroup']);
+  assert.equal(registry(field(cat(int(1), int(0), row(7))))[0].originGroup, 1);
+});
+
 function frame(bytes) {
   const compressed = zstdCompressSync(bytes);
   return cat(int(bytes.length), field(compressed));
@@ -95,6 +103,34 @@ function planes(buf, stride) {
   }
   return Buffer.from(result);
 }
+
+test('district buffers split packed node rows and ignore non-coordinate sentinels', () => {
+  const ar = {
+    count: 2, base: 87, row: 0, types: new Set(['Game.Areas.Area', 'Game.Areas.District']),
+    columns: new Map([['Game.Areas.Node', { index: 1, flags: 36 }]]),
+  };
+  const a = [[0, 4, 0], [10, 4.5, 0], [0, 3, 10]];
+  const b = [[-5, 0, -10], [-5, 1, 0], [10, 2, 0], [10, 1.5, -10]];
+  const raw = Buffer.alloc(16 * 7);
+  [...a, ...b].forEach((p, i) => {
+    p.forEach((v, j) => raw.writeFloatLE(v, 16 * i + j * 4));
+    raw.writeUInt32LE(0xff7fffff, 16 * i + 12);
+  });
+  const unpackRows = (n = 4, data = raw) => districtPolygons([ar], [
+    () => cat(field(int(0)), field(cat(planes(cat(int(3), int(n)), 4), planes(data, 16)))),
+  ]);
+  assert.deepEqual(unpackRows(), [
+    { id: 'district-87', points: a }, { id: 'district-88', points: b },
+  ]);
+  assert.throws(() => unpackRows(2), /vertex count/);
+  assert.throws(() => unpackRows(5), /vertex count/);
+  assert.throws(() => unpackRows(3), /Unexpected district/);
+  assert.throws(() => unpackRows(4, Buffer.alloc(112)), /Degenerate/);
+  raw.writeFloatLE(Infinity);
+  assert.throws(() => unpackRows(), /district coordinate/);
+  ar.columns.get('Game.Areas.Node').flags = 4;
+  assert.throws(() => unpackRows(), /Unsupported district/);
+});
 
 test('synthetic game with real raster sizes, tagged edges and UTF-16 string counts', () => {
   const type = (flags, text) => cat(Buffer.from([flags]), str(text));
@@ -127,6 +163,8 @@ test('synthetic game with real raster sizes, tagged edges and UTF-16 string coun
   assert.equal(r.terrain.length, n * 2);
   assert.deepEqual(r.places, []);
   assert.deepEqual(r.lines, []);
+  assert.deepEqual(r.districts, []);
+  assert.deepEqual(r.paths, []);
 });
 
 const decodeFn = data => ({
@@ -198,6 +236,18 @@ test('v1 manifests with or without place and line files remain readable', async 
     { decodeFn, modifiedMs: 1 });
   assert.equal(manifest.places.count, 0);
   assert.equal(manifest.lines.count, 0);
+  assert.equal(manifest.districts.count, 0);
+  assert.equal(manifest.paths.count, 0);
+  await writeFile(join(out, manifest.paths.path), 'changed');
+  await assert.rejects(verify(out), /Corrupt snapshot file for paths/);
+  delete manifest.paths;
+  await writeFile(join(out, 'snapshot.json'), JSON.stringify(manifest));
+  assert.deepEqual(await verify(out), manifest);
+  await writeFile(join(out, manifest.districts.path), 'changed');
+  await assert.rejects(verify(out), /Corrupt snapshot file for districts/);
+  delete manifest.districts;
+  await writeFile(join(out, 'snapshot.json'), JSON.stringify(manifest));
+  assert.deepEqual(await verify(out), manifest);
   await writeFile(join(out, manifest.lines.path), 'changed');
   await assert.rejects(verify(out), /Corrupt snapshot file for lines/);
   delete manifest.places;

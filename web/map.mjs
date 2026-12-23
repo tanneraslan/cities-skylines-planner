@@ -61,7 +61,7 @@ export function makeMap(canvas,state){
       const points=lotOutline(p)
       return points?[{feature:{kind:'area',points},bounds:extents(points),place:{id:'place-'+i,point:[p.pos[0],-p.pos[2]],name:p.prefab||'Building',service:p.service,source:p}}]:[]
     })
-    edges=state.city.network.concat(state.city.channels).map((e,i)=>{
+    edges=state.city.network.concat(state.city.channels,state.city.paths).map((e,i)=>{
       const c=cubicOf(e),rail=e.kind==='rails',main=/Large|Medium|Highway|Bridge/i.test(e.prefab),dirt=/Gravel/.test(e.prefab)
       return {...e,id:'base-'+i,cubics:[c],bounds:extents(c),main,rail,dirt}
     })
@@ -108,6 +108,11 @@ export function makeMap(canvas,state){
     ctx.lineJoin='round';ctx.lineCap='round'
     raster??=relief(city,l)
     ctx.drawImage(raster,...screen([b.minX,-b.maxZ]),(b.maxX-b.minX)*z,(b.maxZ-b.minZ)*z)
+    if(l.districts)for(const district of city.districts){
+      const ring=path(district)
+      ctx.fillStyle='#a3bc5224';ctx.fill(ring)
+      stroke(ring,'#596834',1.7,[8,4])
+    }
     lotHits=[]
     if(l.lots)for(const lot of lots)if(intersects(box,lot.bounds)){
       const p=path(lot.feature)
@@ -115,10 +120,13 @@ export function makeMap(canvas,state){
       if(z>.16)stroke(p,'#767a725e',.8)
       lotHits.push({path:p,place:lot.place})
     }
-    visible=edges.filter(e=>l[e.kind]&&intersects(e.bounds,box))
+    const walking=e=>l.walk&&(e.pedestrian||e.kind==='walk'||e.kind==='shared')
+    const cycling=e=>l.cycle&&(e.cycle||e.kind==='cycle'||e.kind==='shared')
+    visible=edges.filter(e=>(l[e.kind]||walking(e)||cycling(e))&&intersects(e.bounds,box))
     const groups={rail:new Path2D(),main:new Path2D(),local:new Path2D(),dirt:new Path2D(),water:new Path2D()}
     for(const e of visible){
       e.path=path(e)
+      if(!['rails','waterways','roads'].includes(e.kind)||!l[e.kind])continue
       groups[e.rail?'rail':e.kind==='waterways'?'water':e.main?'main':e.dirt?'dirt':'local'].addPath(e.path)
     }
     const sw=Math.max(1.1,z*13),mw=Math.max(2.5,z*22),rw=Math.max(1.7,z*8)
@@ -126,6 +134,10 @@ export function makeMap(canvas,state){
     stroke(groups.dirt,'#ad987d',Math.max(.9,z*8))
     for(const [p,s] of [[groups.local,sw],[groups.main,mw]])stroke(p,'#86877e',s+(z>.11?1.6:.6))
     stroke(groups.local,'#fffef9',sw);stroke(groups.main,'#f7ce7e',mw)
+    if(l.walk||l.cycle)for(const e of visible){
+      if(cycling(e))stroke(e.path,'#087960',Math.max(2.2,z*4))
+      if(walking(e))stroke(e.path,cycling(e)?'#f5f9db':'#98591f',Math.max(1.6,z*2.5),[2,4])
+    }
     if(l.tracks)for(const e of visible)if(e.tram)stroke(e.path,'#5c5293',Math.max(1.8,z*4),[4,2])
     stroke(groups.rail,'#613d36',rw)
     if(z>.14){stroke(groups.rail,'#f5e6d4',rw*.48);ctx.lineCap='butt';stroke(groups.rail,'#70443a',rw+2,[1.4,Math.max(4,z*8)]);ctx.lineCap='round'}
@@ -163,6 +175,7 @@ export function makeMap(canvas,state){
     }
     for(const n of state.topo?.junctions||[])dot(n.point,'#1a7368',4)
     for(const n of state.topo?.issues||[])if(n.point)dot(n.point,'#d45226',5)
+    for(const c of state.topo?.intersections?.crossings||[])dot(c.point,c.status==='separated'?'#1a7368':'#ac3643',4)
     const pts=state.ink
     if(pts.length){
       const p=path({kind:state.tool,points:pts})

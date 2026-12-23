@@ -217,7 +217,7 @@ export function matchSite(city,feature,packages,{access='road',asset='',limit=8}
         review.assetId===building.id && ['in-game','asset-preview'].includes(review.scope) ? review : null
       matches.push({...fit,name:building.name,assetId:building.id,packageId:pkg.id,packageName:pkg.name,
         version:pkg.version,lotCells:lot,lotMetres:{width,depth},referencedBySave:building.referencedBySave??null,
-        visualReview,placementVerified:false})
+        saveEvidence:building.saveEvidence,visualReview,placementVerified:false})
     }
   }
   if (counts.skipped) warnings.push('lot-size-budget-reached')
@@ -225,6 +225,7 @@ export function matchSite(city,feature,packages,{access='road',asset='',limit=8}
   if (counts.packages!==counts.eligiblePackages) warnings.push('packages-without-activation-or-dependency-evidence-excluded')
   counts.matched=matches.length
   matches.sort((a,b)=>a.score-b.score||Number(!!b.visualReview)-Number(!!a.visualReview)||
+    Number(b.saveEvidence?.status==='group-supported')-Number(a.saveEvidence?.status==='group-supported')||
     Number(b.referencedBySave===true)-Number(a.referencedBySave===true)||compare(a.name,b.name)||compare(a.assetId,b.assetId))
   return {siteId:feature.id,areaM2:round(site.area),access,cellMetres,counts,warnings,placementVerified:false,
     matches:matches.slice(0,limit).map(({score,...rest})=>rest)}
@@ -237,7 +238,8 @@ export async function siteCandidates(city,feature,{query,asset='',access='road',
   if (typeof query!=='string' || query.trim().length<3 || query.length>100) throw Error('Choose a specific package query of 3–100 characters.')
   sitePolygon(city,feature)
   const prefabs=manifest.prefabs?JSON.parse(file(manifest,'prefabs')):undefined
-  const result=await scanInventory({query,includeAssets:true,prefabs})
+  const places=manifest.places?JSON.parse(file(manifest,'places')):undefined
+  const result=await scanInventory({query,includeAssets:true,prefabs,places,originEvidence:true})
   if (readManifest().id!==manifest.id) throw Error('Map changed. Refresh the site.')
   const reviews=readReviews()
   const report=matchSite(city,feature,result.packages.map(p=>attachEvidence(p,reviews)),{asset,access,limit})

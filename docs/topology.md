@@ -48,6 +48,7 @@ For example, a siding explicitly snapped to a saved curve at one end with a free
 | `gap` | A compatible alignment is nearby. Inspect `targetId` and the remaining distance in metres. |
 | `unconfirmed` | The endpoint touches an interior without a confirmed snap. Fit a proposal with snapping enabled or leave it disconnected. |
 | `stale` | Reconfirm a saved reference after a map change or an edited, removed or mismatched target. |
+| `height` | Designed and host centerlines differ by more than 0.25 m at the tie-in. Adjust the endpoint height. |
 | `level` | Inspect the local elevation, mode and terrain coverage. |
 | `ambiguous` | Several distinct nodes coincide or a proposed join would merge protected nodes. Choose the intended endpoint. |
 | `incompatible` | Check the selected road or rail target. |
@@ -55,13 +56,13 @@ For example, a siding explicitly snapped to a saved curve at one end with a free
 ## How connections are derived
 
 - Saved connectivity follows the node identity within each network kind, including cases where controls stop short of an intersection. Distinct saved node IDs stay distinct at coincident coordinates. In fixtures without IDs, only identical XYZ endpoints of one kind share a node.
-- For saved edges, the local deck height comes from the vertical cubic at the nearest horizontal parameter. Terrain is sampled at that position. The planner classifies a deck more than 4 m above terrain as bridge and more than 4 m below as tunnel. Other known heights count as ground. Missing terrain blocks a claimed plan-to-save join. Plan-to-plan checks compare the selected crossing modes.
-- Compatible endpoints within 1 cm can join. A larger search radius only offers suggestions. Interior contacts require an explicit `snaps[0]` or `snaps[1]` target record. Re-evaluation checks the actual endpoint against the current host and the stored snap location. If snap metadata was lost on import, the contact needs confirmation again.
+- For saved edges, the local deck height comes from the vertical cubic at the nearest horizontal parameter. Terrain is sampled at that position. The planner classifies a deck more than 4 m above terrain as bridge and more than 4 m below as tunnel. Other known heights count as ground. Missing terrain blocks a claimed plan-to-save join. Without profile data, plan-to-plan checks compare the selected crossing modes. With a [design](vertical.md) on either side, compare actual profile heights, saved deck elevations or sampled ground for undesigned ground routes. Unknown elevations block the join. A 25 cm tolerance is used for screening.
+- Compatible endpoints within 1 cm can join. A larger search radius only offers suggestions. Interior contacts require an explicit `snaps[0]` or `snaps[1]` target record. Re-evaluation checks the actual endpoint against the current host and the stored snap location. Plan JSON carries snap references. An older export without them requires confirmation at interior contacts. An older snapshot reference is stale even when the new edge has the same index.
 - Two lines passing across each other never gain a node solely through intersection. Multiple spurs explicitly sharing one cut become one junction. Repeated cuts on an edge are sorted before de Casteljau subdivision. Both plan controls and saved height controls use the same parameter at each cut.
 
 ## Full graph and limits
 
-`buildTopology` adds complete `nodes` and `edges` arrays for local graph analysis. Each edge has `id`, `sourceId`, `kind`, `from`, `to`, and horizontal `cubics`. Saved edges also include `heights`, one four-number height row per cubic. A node's `height` and `point` represent the first occurrence of that shared node. Use the incident edge controls for exact geometry at offset junctions. Planned heights are unknown unless attached to a saved node or split.
+`buildTopology` adds complete `nodes` and `edges` arrays for local graph analysis. Each edge has `id`, `sourceId`, `kind`, `from`, `to`, and horizontal `cubics`. Saved edges also include `heights`, one four-number height row per cubic. A node's `height` and `point` represent the first occurrence of that shared node. Use the incident edge controls for exact geometry at offset junctions. Explicit vertical profiles supply designed heights at planned endpoints and splits. Check intermediate [crossings](crossings.md) separately.
 
 Components are undirected. Connectivity alone cannot establish usable turnouts, legal movements, lane access, train direction, clearance or buildable gradients. A plan's mode does not specify a physical design elevation. Two elevated proposals can still be at different heights. Verify vertical profiles separately. The result size is bounded for inspection, while the in-memory graph still scales with the selected network.
 

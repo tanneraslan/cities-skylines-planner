@@ -24,6 +24,12 @@ export function makeDemo(){
   edge(-1850,-1650,-810,-720,'rails','Main line')
   edge(-810,-720,-810,2020,'rails','Main line')
   edge(-810,1440,2050,1540,'rails','Main line')
+  const paths=[
+    {kind:'walk',pts:[250,106,790,300,106,840,400,106,840,450,106,790],nodes:[1,2],prefab:'Garden path'},
+    {kind:'shared',pts:[450,106,790,500,106,890,600,106,900,650,106,855],nodes:[2,3],prefab:'Lakefront trail'},
+    {kind:'cycle',pts:[650,106,855,730,106,860,1180,106,810,1250,106,790],nodes:[3,4],prefab:'Cycleway'}
+  ]
+  const districts=[{id:'district-1',points:[[-1500,106,470],[-400,106,470],[-400,106,-820],[-1500,106,-820]]}]
   const transit=[
     makeLine('tram','T1','Harbor tram',[[-1350,-790],[-810,-790],[-550,-790],[-550,-330],[450,-330],[850,-330],[1150,-330]],
       [[0,'West Pier'],[1,'Union Station'],[3,'Market'],[4,'City Hall'],[5,'Arts District'],[6,'Harbor East']]),
@@ -34,10 +40,11 @@ export function makeDemo(){
     makeLine('bus','5','Museum loop',[[450,-790],[850,-790],[850,-330],[850,360],[850,935],[450,935],[450,360],[450,-330],[450,-790]],
       [[0,'North Pier'],[2,'Arts District'],[3,'Museum'],[4,'Stadium'],[6,'Riverside'],[7,'City Hall'],[8,'North Pier']],'#b6366d')
   ]
-  const places=[['education','West College',-640,475],['health','Riverport Hospital',-950,285],['fire','Station 1',550,475],['park','Lakefront Park',650,-855],['police','South Precinct',650,1050],['administration','City Hall',350,-215]].map(([service,prefab,x,y])=>({kind:'building',service,prefab,pos:[x,106,-y],flags:[]}))
+  const places=[['education','West College',-640,475],['health','Riverport Hospital',-950,285],['fire','Station 1',550,475],['park','Lakefront Park',650,-855],['police','South Precinct',650,1050],['administration','City Hall',350,-215]].map(([service,prefab,x,y])=>({kind:'building',district:x<0?'district-1':undefined,service,prefab,pos:[x,106,-y],flags:[]}))
   const spec={width:n,height:n}
   return {manifest:{version:1,id:'demo-v1',demo:true,cityName:'Riverport',bounds:{minX:-half,maxX:half,minZ:-half,maxZ:half},
-    seaLevel:100,createdAt:null,places:{count:places.length},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
+    seaLevel:100,createdAt:null,paths:{count:paths.length},districts:{count:districts.length},places:{count:places.length},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
+    districts:Buffer.from(JSON.stringify(districts)),paths:Buffer.from(JSON.stringify(paths)),
     transit:Buffer.from(JSON.stringify(transit)),places:Buffer.from(JSON.stringify(places)),
     network:Buffer.from(JSON.stringify(streets)),terrain:Buffer.from(z.buffer),water:Buffer.from(w.buffer)}
 }

@@ -14,7 +14,7 @@ const binaryTag = s => Buffer.from(s, 'utf16le');
 
 // A prefab file may contain Game's text notation (which permits non-JSON
 // scalar literals) or tagged binary strings. Only inspect root fields.
-export function readBuildingHeader(head, tail) {
+function readHeader(head, tail) {
   let name, type, width, depth, encoding;
   if (head[0] === 2 && head[6] === 1 && head.length >= 11) {
     const chars = head.readUInt32LE(7);
@@ -48,10 +48,17 @@ export function readBuildingHeader(head, tail) {
     depth = Number(/"m_LotDepth"\s*:\s*(\d+)\s*[,}]/.exec(fields)?.[1]);
     encoding = 'text';
   }
-  if (type !== 'Game.Prefabs.BuildingPrefab' || !clean(name)) return null;
+  if (!/^Game\.Prefabs\.[A-Za-z0-9_]+Prefab$/.test(type) || !clean(name)) return null;
+  if(clean(name)!==name) return null;
+  if(type!=='Game.Prefabs.BuildingPrefab')
+    return {type:type.slice('Game.Prefabs.'.length),name};
   const lotCells = [width, depth].every(n => Number.isInteger(n) && n > 0 && n < 1024)
     ? {width, depth} : null;
   return {type: 'BuildingPrefab', name: clean(name), lotCells, encoding};
+}
+export function readBuildingHeader(head,tail) {
+  const asset=readHeader(head,tail);
+  return asset?.type==='BuildingPrefab'?asset:null;
 }
 
 async function read(file, offset, length) {
@@ -67,7 +74,7 @@ async function read(file, offset, length) {
 
 // Use central-directory offsets to read only a small prefix and suffix of a
 // stored prefab. A single region pack can include gigabytes of textures.
-export async function buildingAssets(filename, id, archiveName) {
+export async function buildingAssets(filename, id, archiveName, collectIdentities=false) {
   const f = await open(filename, 'r');
   try {
     const before=await f.stat();
@@ -90,7 +97,7 @@ export async function buildingAssets(filename, id, archiveName) {
     }
     if (count > MAX_ENTRIES || offset + dirSize > size) throw Error('Directory limit');
     const dir = await read(f,offset,dirSize);
-    const assets = [], entries = [];
+    const assets = [], entries = [], identities=[];
     let consumed = 0, limited = false;
     for (let i = 0, pos = 0; i < count; i++) {
       if (dir.readUInt32LE(pos) !== 0x02014b50) throw Error('Invalid directory');
@@ -142,14 +149,14 @@ export async function buildingAssets(filename, id, archiveName) {
         if (b.length!==plain || crc32(b)!==crc) throw Error('Size or CRC mismatch');
         head=b.subarray(0,SAMPLE);tail=b.subarray(-SAMPLE);
       }
-      const asset=readBuildingHeader(head,tail);
-      if (asset) {
+      const asset=readHeader(head,tail);
+      if (asset?.type==='BuildingPrefab') {
         const key=createHash('sha256').update(JSON.stringify([id,archiveName,name])).digest('hex').slice(0,24);
         assets.push({id:id+':'+key,...asset,placementVerified:false});
-      }
+      } else if (collectIdentities && asset) identities.push(asset);
     }
     const after=await f.stat();
     if(before.size!==after.size || before.mtimeMs!==after.mtimeMs) throw Error('Archive changed during read');
-    return {assets,limited};
+    return {assets,limited,...(collectIdentities?{identities}:{})};
   } finally { await f.close(); }
 }

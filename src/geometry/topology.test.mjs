@@ -21,6 +21,17 @@ const spur = (id, x, extra = {}) => plan(id, [[x, 0], [x, 80]], {
 const part = (graph, id) => graph.edges.filter(e => e.sourceId === id)
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, a + ' differs from ' + b)
 
+test('a designed junction must agree with the actual deck within 0.25 metres',()=>{
+  const design=(a,b)=>({points:[{fraction:0,height:a,transition:0},{fraction:1,height:b,transition:0}]})
+  const trunk=plan('main',[[0,0],[100,0]],{mode:'bridge',design:design(110,112)})
+  const branch=h=>spur('branch',50,{snaps:[hit('main',[50,0]),null],mode:'bridge',design:design(h,110)})
+  const inspect=(features)=>inspectTopology(city(base()),features,{focusId:'branch'}).connections[0]
+  assert.equal(inspect([trunk,branch(110)]).status,'height')
+  assert.equal(inspect([trunk,branch(111.1)]).status,'tee')
+  assert.equal(inspect([spur('branch',50,{design:design(101,100)})]).status,'height')
+  assert.equal(inspect([spur('branch',50,{design:design(100,100)})]).status,'tee')
+})
+
 test('saved node IDs survive offset controls, while identical coordinates and crossing kinds stay distinct', () => {
   const c = city(
     base([11, 12]), base([12, 13], 108, 200),
