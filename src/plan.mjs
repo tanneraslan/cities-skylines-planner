@@ -1,0 +1,202 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { fitStroke, snapEndpoints, analyzeRoute, nearestOnChain, auditNetwork } from './geometry/index.mjs'
+import { inside, sample, cubicOf, extents, intersects, lineCubics, legacyToPlan } from './spatial.mjs'
+
+export const point=z.tuple([z.number().finite(),z.number().finite()])
+const points=z.array(point).min(1).max(3000)
+export const cubic=z.tuple([point,point,point,point])
+export const kind=z.enum(['sketch','pin','area','road','rail'])
+export const mode=z.enum(['ground','bridge','tunnel'])
+const id=z.string().min(1).max(128)
+export const common={name:z.string().trim().min(1).max(120),note:z.string().max(6000).default(''),mode:mode.default('ground')}
+export const createSchema=z.object({...common,kind,points})
+export const proposalSchema=z.object({sourceId:id.optional(),...common,kind:z.enum(['road','rail','area','pin']),points:points.optional(),
+  cubics:z.array(cubic).min(1).max(350).optional(),radius:z.number().min(0).max(50).default(12),tolerance:z.number().min(.3).max(30).default(3),
+  reason:z.string().trim().min(1).max(3000)})
+const persisted=createSchema.extend({id,status:z.enum(['draft','review','accepted','archived','declined']),cubics:z.array(cubic).max(350).optional(),sourceId:id.optional(),
+  reason:z.string().max(3000).optional(),snapshot:z.string().max(160),author:z.enum(['player','agent','legacy']),when:z.string().max(80),category:z.string().max(100).optional()})
+const when=()=>new Date().toISOString()
+const isLine=k=>k==='road'||k==='rail'
+const minPoints=k=>k==='area'?3:k==='pin'?1:2
+export function validateShape(city,f){
+  if(f.points.length<minPoints(f.kind)||f.kind==='pin'&&f.points.length!==1)throw Error('Check the number of points for this tool.')
+  if(!f.points.every(q=>inside(city,q)))throw Error('Draw inside the map boundary.')
+  if(!isLine(f.kind)&&new Set(f.points.map(q=>q.join(','))).size<minPoints(f.kind))throw Error('Draw distinct points.')
+  if(isLine(f.kind)){
+    if(!f.cubics?.length||f.cubics.length>350)throw Error('Route needs 1–350 cubic segments.')
+    let length=0
+    for(let i=0;i<f.cubics.length;i++){
+      const c=f.cubics[i]
+      if(!c.every(q=>inside(city,q)))throw Error('A curve handle leaves the map.')
+      if(i&&distance(c[0],f.cubics[i-1][3])>.001)throw Error('Route contains a gap between segments.')
+      for(let j=1;j<4;j++)length+=distance(c[j],c[j-1])
+    }
+    if(length<.1||length>100000)throw Error('Route too short or long.')
+  } else if(f.cubics?.length)throw Error('Only roads and rails use curves.')
+  return f
+}
+function distance(a,b){return Math.hypot(a[0]-b[0],a[1]-b[1])}
+function targets(city,features,f,radius){
+  const ends=[f.cubics[0][0],f.cubics.at(-1)[3]]
+  const boxes=ends.map(([x,y])=>[x-radius,y-radius,x+radius,y+radius])
+  const out=[]
+  function add(id,cubics){
+    if(boxes.some(b=>intersects(b,extents(cubics.flat()))))out.push({id,cubics})
+  }
+  for(const a of features)if(a.status==='accepted'&&a.kind===f.kind&&a.mode===f.mode&&a.id!==f.sourceId&&a.id!==f.id)add(a.id,a.cubics)
+  for(const [i,s] of city.network.entries())if(s.kind===f.kind+'s'){
+    const curve=cubicOf(s)
+    if(!boxes.some(b=>intersects(b,extents(curve))))continue
+    // A 2D tap cannot establish a junction on a different deck.
+    const levels=curve.map(([x,y],k)=>s.pts[k*3+1]-(sample(city,'terrain',x,y)??s.pts[k*3+1]))
+    const deck=levels.reduce((a,b)=>a+b,0)/4
+    const inferred=deck>4?'bridge':deck< -4?'tunnel':'ground'
+    if(inferred===f.mode)add('base-'+i,[curve])
+  }
+  return out
+}
+export function analyze(city,cubics,kind,mode='ground'){
+  const report=analyzeRoute(cubics,{elevation:(x,y)=>sample(city,'terrain',x,y),water:(x,y)=>sample(city,'water',x,y),maxGrade:kind==='rail'?1:6,mode,step:5})
+  const {length,maxGrade,waterLength,issues,profile}=report
+  const stride=Math.max(1,Math.ceil(profile.length/128))
+  return {length,maxGrade,waterLength,issues:issues.slice(0,30),issueCount:issues.length,profile:profile.filter((_,i)=>i%stride===0||i===profile.length-1)}
+}
+function checkRoute(city,features,f){
+  const result=analyze(city,f.cubics,f.kind,f.mode)
+  const candidates=targets(city,features,f,12)
+  const warnings=auditNetwork([{id:f.id,cubics:f.cubics},...candidates],{radius:12,reportOpen:true})
+    .filter(issue=>issue.id===f.id)
+  for(const {code,point,endpoint,message} of warnings){
+    const note=code==='open'?'No compatible alignment within 12 m. Check whether a stub is intended.':message
+    result.issues.push({code,point,message:(endpoint==='start'?'Start':'End')+' · '+note})
+    result.issueCount++
+  }
+  return result
+}
+export function propose(city,features,input,author){
+  const a=proposalSchema.parse(input),source=a.sourceId?features.find(f=>f.id===a.sourceId):null
+  if(a.sourceId&&(!source||!['accepted','draft'].includes(source.status)))throw Error('Select a current draft or accepted feature.')
+  const line=isLine(a.kind)
+  if(!line&&a.cubics)throw Error('Only a road or railway accepts cubic controls.')
+  const raw=a.points??source?.points??a.cubics?.map(c=>c[0]).concat([a.cubics.at(-1)[3]])
+  if(!raw||raw.length<minPoints(a.kind))throw Error('Supply a source drawing or enough points.')
+  const f={id:randomUUID(),status:'review',name:a.name,kind:a.kind,mode:a.mode,points:raw,note:a.note,author,reason:a.reason,when:when(),snapshot:city.id,sourceId:a.sourceId}
+  if(line){
+    f.cubics=a.cubics??fitStroke(raw,{tolerance:a.tolerance})
+    validateShape(city,f)
+    if(a.radius>0){
+      const {cubics,snaps}=snapEndpoints(f.cubics,targets(city,features,f,a.radius),{radius:a.radius})
+      f.cubics=cubics
+      f.snaps=snaps.map(s=>s?{id:s.id,point:s.point,endpoint:s.endpoint,distance:s.distance}:null)
+    }
+    f.points=[f.cubics[0][0],...f.cubics.map(c=>c[3])]
+    validateShape(city,f)
+    f.analysis=checkRoute(city,features,f)
+  }
+  return validateShape(city,f)
+}
+export function legacy(city,doc){
+  if(city.demo||!city.cityName.toLowerCase().includes('cheboygan'))throw Error('Open the Cheboygan save before importing the legacy atlas.')
+  if(doc?.type!=='cheboygan-plan'||doc.version!==1||!Array.isArray(doc.features))throw Error('Choose an exported version 1 atlas JSON.')
+  return doc.features.filter(f=>f.status!=='Built'||f.kind==='point'||Object.hasOwn(doc.changes||{},f.id)).map(a=>{
+    const kind=a.kind==='point'?'pin':a.kind==='area'?'area':['rail','sidings','former'].includes(a.layer)?'rail':['roads','highways','streets','rural'].includes(a.layer)?'road':'sketch'
+    const points=a.pts.map(q=>legacyToPlan(point.parse(q),city.bounds))
+    const f={name:a.name,note:a.note||'',category:a.layer,mode:'ground',kind,points,author:'legacy',snapshot:city.id,id:'legacy-'+a.id,when:when(),status:a.status==='Built'?'accepted':'draft'}
+    f.note='Legacy '+a.status+' · approximate registration. '+f.note
+    if(isLine(kind))f.cubics=lineCubics(points)
+    return validateShape(city,persisted.parse(f))
+  })
+}
+export function mutate(city,current,action,author='player'){
+  if(!action||typeof action!=='object')throw Error('Missing operation.')
+  let features=structuredClone(current),focus
+  if(author==='agent'&&action.op!=='propose')throw Error('The agent may only submit review proposals.')
+  if(action.op==='create'){
+    const a=createSchema.parse(action)
+    const f={...a,id:randomUUID(),status:'draft',author,when:when(),snapshot:city.id}
+    if(isLine(f.kind)){
+      f.cubics=fitStroke(f.points,{tolerance:2})
+      validateShape(city,f)
+      f.analysis=checkRoute(city,features,f)
+    }
+    features.push(validateShape(city,f));focus=f.id
+  }else if(action.op==='propose'){
+    const f=propose(city,features,action,author)
+    features.push(f);focus=f.id
+  }else if(action.op==='import'){
+    const d=action.document
+    let incoming
+    if(d?.type==='cheboygan-plan')incoming=legacy(city,d)
+    else{
+      if(d?.format!=='city-plan/1'||d.city!==city.cityName||!Array.isArray(d.features))throw Error('Export does not match the active city.')
+      if(d.bounds&&Object.keys(city.bounds).some(k=>d.bounds[k]!==city.bounds[k]))throw Error('Map bounds differ from the active city.')
+      incoming=d.features.map(v=>validateShape(city,persisted.parse(v)))
+    }
+    const ids=new Set(features.map(f=>f.id));let added=0
+    if(incoming.length>2500)throw Error('Export exceeds 2,500 features.')
+    const byId=new Map(incoming.map(f=>[f.id,f]))
+    let totalLength=0
+    for(const f of incoming)if(!ids.has(f.id)){
+      if(f.cubics?.length){
+        totalLength+=f.cubics.reduce((sum,c)=>sum+distance(c[0],c[1])+distance(c[1],c[2])+distance(c[2],c[3]),0)
+        if(totalLength>2000000)throw Error('Split large imports into smaller sets of routes.')
+        f.analysis=analyze(city,f.cubics,f.kind,f.mode)
+      }
+      features.push(f);ids.add(f.id);added++
+    }
+    for(const f of features.slice(current.length))if(f.status==='review'&&f.sourceId){
+      const source=features.find(a=>a.id===f.sourceId),expected=byId.get(f.sourceId)
+      if(!source||!expected||!['accepted','draft'].includes(source.status)||
+        JSON.stringify(persisted.parse(source))!==JSON.stringify(persisted.parse(expected)))
+        throw Error('The review source is missing or has changed. Rebuild the proposal first.')
+    }
+    for(const f of features.slice(current.length))if(f.cubics?.length&&f.status==='review')f.analysis=checkRoute(city,features,f)
+    if(!added)throw Error('No new features to import. Existing IDs were left intact.')
+  }else{
+    const f=features.find(f=>f.id===action.id)
+    if(!f)throw Error('Unknown feature.')
+    if(action.op==='edit'){
+      const changes=z.object({name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
+      const changed=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
+      Object.assign(f,changes)
+      if(changed){
+        if(f.cubics){
+          if(changes.points&&!changes.cubics)throw Error('Use cubic handles to edit a route.')
+          f.points=[f.cubics[0][0],...f.cubics.map(c=>c[3])]
+          delete f.snaps
+          validateShape(city,f)
+          f.analysis=checkRoute(city,features,f)
+        }
+        f.snapshot=city.id
+      }
+      f.when=when();validateShape(city,f);focus=f.id
+      for(const pending of features)if(pending.sourceId===f.id&&pending.status==='review')pending.status='declined'
+    }else if(action.op==='delete'){
+      features=features.filter(v=>v.id!==f.id&&!(v.sourceId===f.id&&v.status==='review'))
+    }else if(action.op==='accept'){
+      if(!['draft','review'].includes(f.status))throw Error('This item has already been resolved.')
+      if(f.snapshot!==city.id&&f.status==='review')throw Error('Save changed. Request an updated proposal before accepting.')
+      if(f.cubics?.length){
+        if(f.status==='review'&&f.snaps?.some(Boolean)){
+          const live=targets(city,features,f,.1)
+          for(const snap of f.snaps)if(snap){
+            const target=live.find(a=>a.id===snap.id)
+            if(!target||nearestOnChain(target.cubics,snap.point).distance>.01)
+              throw Error('A snap target moved or disappeared. Fit a fresh proposal.')
+          }
+        }
+        f.analysis=checkRoute(city,features,f)
+      }
+      const source=f.status==='review'&&features.find(v=>v.id===f.sourceId)
+      if(source){
+        source.status='archived'
+        for(const v of features)if(v.sourceId===source.id&&v.status==='review')v.status='declined'
+      }
+      f.status='accepted';f.snapshot=city.id;focus=f.id
+    }else if(action.op==='decline'&&f.status==='review'){f.status='declined';focus=f.sourceId}
+    else throw Error('Unknown operation or status.')
+  }
+  if(features.length>2500||JSON.stringify(features).length>12000000)throw Error('Project limit reached. Export and archive older drafts first.')
+  return {features,focus}
+}

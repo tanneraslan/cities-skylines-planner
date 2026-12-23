@@ -1,0 +1,84 @@
+import { createServer } from 'node:http'
+import { readFileSync, existsSync } from 'node:fs'
+import { join, extname,resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { readManifest,publicInfo,file,root,loadCity } from './base.mjs'
+import { gradeCheck } from './grade.mjs'
+import { openWorkspace } from './workspace.mjs'
+import { inventory } from './catalog.mjs'
+
+const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml'}
+function staticFile(path){
+  if(path==='/')return join(root,'web','index.html')
+  if(/^\/(app|map|overlay|ui|style)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(spatial|geometry\/(index|analysis|curves|snapping))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
+}
+export function makeServer(workspace=openWorkspace(),watch=null){
+  const server=createServer(async(req,res)=>{
+    const port=server.address().port
+    const allowed=['127.0.0.1:'+port,'localhost:'+port]
+    function send(status,data,type='application/json'){
+      const payload=type==='application/json'&&!Buffer.isBuffer(data)?JSON.stringify(data):data
+      res.writeHead(status,{'Content-Type':type,'Content-Length':Buffer.byteLength(payload),'X-Content-Type-Options':'nosniff',
+        'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        'Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin'})
+      res.end(payload)
+    }
+    const ok=(data,type)=>send(200,data,type)
+    try{
+      if(!allowed.includes(req.headers.host)||req.headers.origin&&req.headers.origin!=='http://'+req.headers.host||
+        req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Local access only.'})
+      const url=new URL(req.url,'http://127.0.0.1'),path=url.pathname
+      if(req.method==='GET'){
+        const p=staticFile(path)
+        if(p&&existsSync(p))return ok(readFileSync(p),types[extname(p)])
+      }
+      if(!path.startsWith('/api/'))return send(404,{error:'Unknown route.'})
+      if(req.headers['x-planner']!=='1')return send(403,{error:'Use the planner client.'})
+      if(req.method==='POST'&&path==='/api/edit'){
+        if(req.headers['content-type']!=='application/json')return send(415,{error:'Expected JSON.'})
+        const chunks=[];let n=0
+        for await(const c of req){n+=c.length;if(n>16000000)return send(413,{error:'Plan is too large.'});chunks.push(c)}
+        return ok(workspace.apply(JSON.parse(Buffer.concat(chunks).toString())))
+      }
+      if(req.method!=='GET')return send(405,{error:'Unsupported request.'})
+      const m=readManifest()
+      if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch})
+      if(path==='/api/plan')return ok(workspace.state(m))
+      if(path==='/api/grade'){
+        const limit=Number(url.searchParams.get('limit'))
+        if(!(limit>=.05&&limit<=30))throw Error('Choose a grade between 0.05% and 30%.')
+        const p=workspace.state(m)
+        return ok({revision:p.revision,snapshot:m.id,...gradeCheck(loadCity(m),p.features.find(f=>f.id===url.searchParams.get('id')),{limit})})
+      }
+      if(path==='/api/city')return ok(publicInfo(m))
+      if(path==='/api/cover'){
+        if(m.demo)return send(404,{error:'Demo mode has no local inventory.'})
+        const {readThumbnail}=await import('../tools/inventory/index.mjs')
+        const thumb=await readThumbnail({id:url.searchParams.get('id')})
+        if(!thumb)return send(404,{error:'No verified local cover.'})
+        return ok(thumb.bytes,thumb.mimeType)
+      }
+      if(path==='/api/inventory')return ok(await inventory((url.searchParams.get('q')||'').slice(0,120),url.searchParams.has('detail'),{
+        asset:(url.searchParams.get('asset')||'').slice(0,120),offset:Math.max(0,Number.parseInt(url.searchParams.get('offset'),10)||0)
+      }))
+      const k=path.slice(5)
+      if(['network','terrain','water','waterways'].includes(k)&&m[k]){
+        if(url.searchParams.get('id')!==m.id)return send(409,{error:'Save changed. Reload the map.'})
+        return ok(file(m,k),['network','waterways'].includes(k)?'application/json':'application/octet-stream')
+      }
+      send(404,{error:'Unknown route.'})
+    }catch(e){
+      if(e.code?.startsWith('E'))return send(500,{error:'Could not read local data. Check the companion console.'})
+      send(e.message?.includes('Map changed')?409:400,{error:(e.issues?.[0]?.message??e.message??'Operation failed').slice(0,260)})
+    }
+  })
+  server.once('close',workspace.close)
+  return server
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  const port=Number(process.env.PORT||4173)
+  const server=makeServer()
+  server.listen(port,'127.0.0.1',()=>console.log('Planner ready at http://127.0.0.1:'+server.address().port))
+}

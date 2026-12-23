@@ -1,0 +1,111 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+
+const cwd=fileURLToPath(new URL('../',import.meta.url))
+
+test('MCP roundtrip keeps player ink and decisions separate from review proposals',{timeout:25000},async t=>{
+  const home=await mkdtemp(join(tmpdir(),'planner-mcp-'))
+  const env={PLANNER_HOME:home,PLANNER_DEMO:'1'}
+  const client=new Client({name:'planner-test',version:'1.0.0'})
+  const transport=new StdioClientTransport({command:process.execPath,args:['src/mcp.mjs'],cwd,env,stderr:'pipe'})
+  t.after(async()=>{
+    await client.close()
+    await rm(home,{recursive:true,force:true,maxRetries:4,retryDelay:100})
+  })
+  // The player writes via the companion's normal storage boundary, in another
+  // process so no caller env overrides or cached modules can affect the test.
+  function player(action) {
+    const script=[
+      "import { openWorkspace } from './src/workspace.mjs'",
+      "const store=openWorkspace()",
+      "const {snapshot,revision}=store.state()",
+      "const result=store.apply({snapshot,revision,action:JSON.parse(process.argv[1])})",
+      "store.close()",
+      "console.log(JSON.stringify(result))"
+    ].join('\n')
+    return JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script,JSON.stringify(action)],
+      {cwd,env:{...process.env,...env},encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true}))
+  }
+  await client.connect(transport)
+  async function read(name,args={}) {
+    const response=await client.callTool({name,arguments:args})
+    assert.ok(!response.isError,response.content[0]?.text)
+    return JSON.parse(response.content[0].text)
+  }
+  async function reject(name,args,pattern) {
+    const response=await client.callTool({name,arguments:args})
+    assert.equal(response.isError,true)
+    assert.match(response.content[0].text,pattern)
+  }
+  const {tools}=await client.listTools()
+  assert.deepEqual(tools.filter(tool=>!tool.annotations?.readOnlyHint).map(tool=>tool.name),['propose_feature'])
+  assert.ok(!tools.some(tool=>/accept|delete|edit|import|execute|undo|publish/.test(tool.name)))
+  const start=await read('planner_context')
+  assert.equal(start.city.demo,true)
+  assert.equal(start.total,0)
+  assert.equal(start.revision,0)
+  const window=await read('map_window',{bbox:[-2000,-2000,2000,2000],layer:'rails',limit:1})
+  assert.equal(window.snapshot,start.snapshot)
+  assert.ok(window.total>1)
+  assert.equal(window.segments.length,1)
+  assert.equal(window.segments[0].kind,'rails')
+  assert.equal(window.segments[0].controls[0].length,3)
+  const terrain=await read('sample_terrain',{points:[[-100,0],[9000,9000]]})
+  assert.ok(terrain.samples[0].depth>0 && Number.isFinite(terrain.samples[0].ground))
+  assert.equal(terrain.samples[1].ground,null)
+  await reject('map_window',{bbox:[100,0,0,0]},/left/i)
+  await reject('search_packages',{query:'x'},/invalid|small|character/i)
+
+  const ink={op:'create',kind:'sketch',name:'Old siding',points:[[-680,60],[-580,40],[-475,60]]}
+  const draft=player(ink)
+  const ctx=await read('planner_context',{status:'draft'})
+  assert.equal(ctx.features[0].id,draft.focus)
+  const sourceId=draft.focus
+  const check=await read('check_alignment',{kind:'rail',sourceId,radius:0})
+  assert.equal(check.revision,draft.revision)
+  assert.ok(check.analysis.length>100 && check.cubics.length)
+  const input={
+    revision:ctx.revision,snapshot:ctx.snapshot,sourceId,kind:'rail',name:'Freight connection',
+    reason:'Serve the warehouse frontage.',radius:0,cubics:check.cubics
+  }
+  await reject('propose_feature',{...input,snapshot:'old-city'},/refresh|changed/i)
+  await reject('propose_feature',{...input,sourceId:'unknown'},/draft|source/i)
+  const result=await read('propose_feature',input)
+  assert.equal(result.revision,draft.revision+1)
+  const id=result.proposal.id
+  const profile=await read('grade_profile',{id,limit:1,start:106,end:106})
+  assert.ok(profile.feasible&&profile.samples>5)
+  const {drawing}=await read('get_drawing',{id})
+  assert.equal(drawing.status,'review')
+  assert.equal(drawing.author,'agent')
+  assert.equal(drawing.sourceId,sourceId)
+  assert.equal(drawing.reason,input.reason)
+  assert.deepEqual(drawing.cubics,check.cubics)
+  await reject('propose_feature',input,/refresh|changed/i)
+  assert.equal((await read('planner_context')).revision,result.revision)
+  assert.equal((await read('get_drawing',{id:sourceId})).drawing.status,'draft')
+  // Unrecognized player-only fields may be stripped or rejected by the SDK.
+  const spoof=await client.callTool({name:'propose_feature',arguments:{
+    ...input,revision:result.revision,author:'player',status:'accepted',op:'accept',id:sourceId
+  }})
+  if (!spoof.isError) {
+    const proposal=JSON.parse(spoof.content[0].text).proposal
+    assert.equal(proposal.author,'agent')
+    assert.equal(proposal.status,'review')
+    assert.notEqual(proposal.id,sourceId)
+  }
+  assert.equal((await read('planner_context',{status:'accepted'})).total,0)
+  assert.deepEqual((await read('get_drawing',{id:sourceId})).drawing.points,ink.points)
+  const accepted=player({op:'accept',id})
+  const after=await read('planner_context')
+  assert.equal(after.revision,accepted.revision)
+  assert.deepEqual(after.features.map(f=>[f.id,f.status]),[[id,'accepted']])
+  assert.equal((await read('get_drawing',{id:sourceId})).drawing.status,'archived')
+})

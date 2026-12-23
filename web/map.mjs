@@ -1,0 +1,166 @@
+import {cubicOf,sample,extents,featureBounds,intersects} from '/spatial.mjs'
+export const colors={sketch:'#b73464',rail:'#9f331d',road:'#205dc3',area:'#207958',pin:'#673eab',review:'#d67313'}
+const clamp=(v,l,h)=>Math.max(l,Math.min(v,h))
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
+export const units=n=>n>=1000?(n/1000).toFixed(2)+' km':Math.round(n)+' m'
+export const display=f=>!['declined','archived'].includes(f.status)
+export function controls(f){
+  if(!f.cubics)return f.points.map((p,i)=>({p,i,j:null}))
+  return f.cubics.flatMap((c,i)=>c.map((p,j)=>({p,i,j})).slice(i?1:0))
+}
+export function moveHandle(f,{i,j,p},q){
+  if(j===null){f.points[i]=q;return}
+  const c=f.cubics,delta=q.map((x,k)=>x-p[k])
+  const shift=(a,b)=>{c[a][b]=c[a][b].map((x,k)=>x+delta[k])}
+  if(j===0)shift(i,1)
+  if(j===3){shift(i,2);if(c[i+1]){c[i+1][0]=q;shift(i+1,1)}}
+  c[i][j]=q
+  f.points=[c[0][0],...c.map(s=>s[3])]
+}
+// Generate one shaded raster per layer combination. Heights and water remain full resolution for analysis.
+function relief(city,layers){
+  const a=document.createElement('canvas'),n=Math.min(2048,city.terrain.width)
+  a.width=a.height=n
+  const ctx=a.getContext('2d'),im=ctx.createImageData(n,n),data=im.data
+  const {minX,maxX,minZ,maxZ}=city.bounds,dx=(maxX-minX)/n,dy=(maxZ-minZ)/n
+  let prev=new Float32Array(n)
+  for(let j=0;j<n;j++){
+    let left=0
+    for(let i=0;i<n;i++){
+      const x=minX+dx*(i+.5),y=-maxZ+dy*(j+.5),k=(j*n+i)*4
+      const h=sample(city,'terrain',x,y),depth=layers.water?sample(city,'water',x,y):0
+      if(depth>.10){
+        const d=Math.min(1,Math.sqrt(depth/12))
+        data[k]=175-77*d;data[k+1]=211-44*d;data[k+2]=210-30*d
+      }else{
+        const high=layers.relief?clamp((h-city.seaLevel-2)/39,0,1):0
+        const shade=layers.relief&&i&&j?clamp((h*2-left-prev[i])*5,-25,20):0
+        const c=layers.contours&&i&&j&&(Math.floor(h/5)!==Math.floor(prev[i]/5)||Math.floor(h/5)!==Math.floor(left/5))?32:0
+        data[k]=239-high*51+shade-c;data[k+1]=236-high*24+shade-c;data[k+2]=218-high*41+shade-c
+      }
+      data[k+3]=255;left=prev[i]=h
+    }
+  }
+  ctx.putImageData(im,0,0);return a
+}
+export function makeMap(canvas,state){
+  const ctx=canvas.getContext('2d'),cam={x:0,y:0,z:1}
+  let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[]
+  const world=([x,y])=>[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
+  const screen=([x,y])=>[(x-cam.x)*cam.z+w/2,(y-cam.y)*cam.z+h/2]
+  function resize(){
+    w=canvas.clientWidth;h=canvas.clientHeight;dpr=Math.min(devicePixelRatio,2)
+    canvas.width=w*dpr;canvas.height=h*dpr;redraw()
+  }
+  new ResizeObserver(resize).observe(canvas)
+  resize()
+  function init(){
+    edges=state.city.network.concat(state.city.channels).map((e,i)=>{
+      const c=cubicOf(e),rail=e.kind==='rails',main=/Large|Medium|Highway|Bridge/i.test(e.prefab),dirt=/Gravel/.test(e.prefab)
+      return {...e,id:'base-'+i,cubics:[c],bounds:extents(c),main,rail,dirt}
+    })
+    raster=null;redraw()
+  }
+  function fit(box,pad=1.17,shift=false){
+    const [x0,y0,x1,y1]=box,offset=shift&&w>650?315:0
+    cam.z=clamp(Math.min((w-offset)/Math.max(x1-x0,300),h/Math.max(y1-y0,300))/pad,.018,5)
+    cam.x=(x0+x1)/2+offset/2/cam.z;cam.y=(y0+y1)/2
+    redraw()
+  }
+  function zoom(k,p=[w/2,h/2]){
+    const a=world(p);cam.z=clamp(cam.z*k,.018,7)
+    const b=world(p);cam.x+=a[0]-b[0];cam.y+=a[1]-b[1];redraw()
+  }
+  function redraw(){if(!pending){pending=true;requestAnimationFrame(draw)}}
+  function path(f){
+    const p=new Path2D()
+    if(f.cubics?.length){
+      p.moveTo(...screen(f.cubics[0][0]))
+      for(const c of f.cubics)p.bezierCurveTo(...c.slice(1).flatMap(screen))
+    }else if(f.kind==='pin'){p.arc(...screen(f.points[0]),6,0,Math.PI*2)}
+    else{f.points.forEach((q,i)=>p[i?'lineTo':'moveTo'](...screen(q)));if(f.kind==='area')p.closePath()}
+    return p
+  }
+  function stroke(p,color,width,dash=[]){
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke(p)
+  }
+  function line(a,b,color,width,dash){const p=new Path2D();p.moveTo(...screen(a));p.lineTo(...screen(b));stroke(p,color,width,dash)}
+  function dot(q,color,size,outline='white'){
+    const p=new Path2D();p.arc(...screen(q),size,0,2*Math.PI);ctx.fillStyle=color;ctx.fill(p);stroke(p,outline,1.6)
+  }
+  function label(q,s,color,size=12,space=0){
+    const [x,y]=screen(q)
+    ctx.font='600 '+size+'px "Segoe UI", sans-serif';ctx.textAlign='center';ctx.letterSpacing=space+'px'
+    ctx.lineWidth=3.5;ctx.strokeStyle='#fafbf1dc';ctx.strokeText(s,x,y);ctx.fillStyle=color;ctx.fillText(s,x,y)
+  }
+  function draw(){
+    pending=false
+    if(!state.city||!w||!h)return
+    const {city,layers:l,plan,selection,buffer}=state,b=city.bounds,z=cam.z
+    const box=[...world([-30,-30]),...world([w+30,h+30])]
+    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h)
+    ctx.lineJoin='round';ctx.lineCap='round'
+    raster??=relief(city,l)
+    ctx.drawImage(raster,...screen([b.minX,-b.maxZ]),(b.maxX-b.minX)*z,(b.maxZ-b.minZ)*z)
+    visible=edges.filter(e=>l[e.kind]&&intersects(e.bounds,box))
+    const groups={rail:new Path2D(),main:new Path2D(),local:new Path2D(),dirt:new Path2D(),water:new Path2D()}
+    for(const e of visible){
+      e.path=path(e)
+      groups[e.rail?'rail':e.kind==='waterways'?'water':e.main?'main':e.dirt?'dirt':'local'].addPath(e.path)
+    }
+    const sw=Math.max(1.1,z*13),mw=Math.max(2.5,z*22),rw=Math.max(1.7,z*8)
+    stroke(groups.water,'#266882a8',1.6,[7,6])
+    stroke(groups.dirt,'#ad987d',Math.max(.9,z*8))
+    for(const [p,s] of [[groups.local,sw],[groups.main,mw]])stroke(p,'#86877e',s+(z>.11?1.6:.6))
+    stroke(groups.local,'#fffef9',sw);stroke(groups.main,'#f7ce7e',mw)
+    stroke(groups.rail,'#613d36',rw)
+    if(z>.14){stroke(groups.rail,'#f5e6d4',rw*.48);ctx.lineCap='butt';stroke(groups.rail,'#70443a',rw+2,[1.4,Math.max(4,z*8)]);ctx.lineCap='round'}
+    if(l.names&&city.cityName.toLowerCase().includes('cheboygan')&&z<.65){
+      for(const [x,y,t] of [[0,-5260,'LAKE HURON'],[2950,-4200,'DUNCAN BAY'],[-650,5380,'MULLETT LAKE']])label([x,y],t,'#295d70',13,3)
+    }
+    if(state.base)stroke(path(state.base),'#1981bb',5)
+    const items=plan.features.filter(f=>display(f)&&l[f.status]&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&intersects(box,featureBounds(f)))
+    hitList=[]
+    ctx.globalAlpha=state.opacity
+    for(let f of [...items.filter(s=>s.id!==selection),...items.filter(s=>s.id===selection)]){
+      const sel=f.id===selection
+      if(buffer&&sel)f=buffer
+      const p=path(f),col=f.category==='former'?'#79655a':colors[f.status==='review'?'review':f.kind]
+      if(f.kind==='area'||f.kind==='pin'){ctx.fillStyle=col+(f.kind==='pin'?'':'33');ctx.fill(p)}
+      if(sel)stroke(p,'#ffffffdd',8)
+      if(f.kind==='pin')dot(f.points[0],col,sel?8:6)
+      else stroke(p,col,sel?4:3,f.status==='draft'&&f.kind!=='sketch'?[8,4]:f.mode==='tunnel'?[3,5]:[])
+      if(sel&&f.status==='review'&&f.sourceId){
+        const original=plan.features.find(a=>a.id===f.sourceId)
+        if(original)stroke(path(original),'#ae346b',2,[4,6])
+      }
+      hitList.push([f,p])
+      if(sel||l.names&&(f.kind==='pin'||f.kind==='area'&&z>.25)){
+        const [x,y,r,s]=featureBounds(f)
+        label([(x+r)/2,f.kind==='area'?(y+s)/2:y-13/z],f.name.slice(0,52),col)
+      }
+      if(sel&&!buffer)for(const issue of f.analysis?.issues||[])dot(issue.point,'#cc3615',5)
+    }
+    ctx.globalAlpha=1
+    const pts=state.ink
+    if(pts.length){
+      const p=path({kind:state.tool,points:pts})
+      stroke(p,'#ffffffe0',6);stroke(p,colors[state.tool]||'#294543',3)
+      if(state.tool!=='sketch')for(const q of pts)dot(q,'#204b51',4)
+    }
+    if(buffer){
+      for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
+      for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
+    }
+    const metres=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000].find(m=>m*z>65)||10000
+    const scale=document.querySelector('#scale span');scale.style.width=metres*z+'px';scale.textContent=units(metres)
+  }
+  function hit(p){
+    ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.lineWidth=15;ctx.setLineDash([])
+    const f=hitList.slice().reverse().find(([f,path])=>ctx.isPointInStroke(path,...p)||f.kind==='area'&&ctx.isPointInPath(path,...p))
+    const e=visible.slice().reverse().find(e=>ctx.isPointInStroke(e.path,...p))
+    ctx.restore();return f?{feature:f[0]}:{base:e}
+  }
+  function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
+  return {init,cam,redraw,fit,zoom,world,screen,hit,handle,relief(){raster=null;redraw()}}
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City Planner</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icons/map.svg"></head>
+<body>
+<header><button id="toggle" title="Toggle sidebar" aria-label="Toggle sidebar"><img src="/icons/panel-left.svg" alt=""></button>
+<div class="brand"><img src="/icons/map.svg" alt="">City Planner</div><b id="city">Opening map…</b>
+<span id="sync">Connecting</span><div class="spacer"></div>
+<nav id="commands"></nav><input id="file" type="file" accept=".json" hidden></header>
+<main>
+<aside id="side"><nav id="tabs"></nav><div id="contents"></div><footer id="revision"></footer></aside>
+<section id="viewport">
+<canvas tabindex="0" id="map" aria-label="Planning map. Drag to pan, scroll to zoom. Select a drawing tool above."></canvas>
+<nav id="toolbar" class="float"></nav>
+<div class="float" id="hint" hidden></div>
+<div id="zoom" class="float"></div>
+<div id="scale"><span></span></div>
+<div id="coordinates"></div>
+<div id="inspector" class="float" hidden></div>
+<div id="toast" role="status" hidden></div>
+</section></main>
+<script type="module" src="/app.mjs"></script></body></html>

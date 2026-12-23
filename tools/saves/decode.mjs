@@ -1,0 +1,218 @@
+import { zstdDecompressSync } from 'node:zlib';
+import { check } from './archive.mjs';
+
+// CS II's serialization is an observed binary layout, not a supported public API.
+// Keep bounds strict. A rejected revision must leave the last good snapshot intact.
+const word = (buf, offset) => buf.readUInt32LE(offset);
+const MiB = 1024 ** 2;
+
+export function splitBlocks(save) {
+  const blocks = [];
+  let offset = word(save, 0) + 4;
+  check(offset < save.length, 'Malformed save preamble');
+  let total = 0;
+  while (offset < save.length) {
+    const size = word(save, offset);
+    const packed = word(save, offset + 4);
+    offset += 8;
+    total += size;
+    check(size <= 256 * MiB && total <= 2 ** 32 && offset + packed <= save.length &&
+      blocks.length < 100000, 'Invalid or oversized block directory');
+    check(size === 0 ? packed === 0 : packed >= 4 && word(save, offset) === 0xfd2fb528,
+      'Unexpected compression or incomplete save block');
+    const slice = save.subarray(offset, offset + packed);
+    blocks.push(() => {
+      if (!size) return Buffer.alloc(0);
+      const bytes = zstdDecompressSync(slice, { maxOutputLength: size });
+      check(bytes.length === size, 'Unexpected decompressed size');
+      return bytes;
+    });
+    offset += packed;
+  }
+  check(blocks.length >= 3, 'Missing component tables');
+  return blocks;
+}
+
+function fields(bytes, counted = false) {
+  const out = [];
+  let i = counted ? 4 : 0;
+  while (i < bytes.length) {
+    const length = word(bytes, i);
+    i += 4;
+    check(i + length <= bytes.length && out.length < 100000, 'Invalid serialized field');
+    out.push(bytes.subarray(i, i + length));
+    i += length;
+  }
+  check(!counted || out.length === word(bytes, 0), 'Table length mismatch');
+  return out;
+}
+
+function name(entry, offset) {
+  check(word(entry, offset) + offset + 4 === entry.length, 'Unknown component schema');
+  return entry.toString('utf8', offset + 4).split(',', 1)[0];
+}
+
+function tables(blocks) {
+  const components = fields(blocks[0](), true).map(e => ({ name: name(e, 1), flags: e[0] }));
+  const systems = fields(blocks[1](), true).map(e => name(e, 0));
+  let entityBase = 0;
+  const archetypes = fields(blocks[2](), true).map((row, i) => {
+    const count = word(row, 0);
+    const length = word(row, 4);
+    check(length * 4 + 8 === row.length && count <= 10000000, 'Invalid archetype layout');
+    const types = new Set();
+    const columns = new Map();
+    for (let j = 0; j < length; j++) {
+      const type = components[word(row, 8 + j * 4)];
+      check(type != null, 'Unknown component index');
+      types.add(type.name);
+      // Tag-only components have no frame. Fixed and buffer components use bits 1 and 2.
+      if (type.flags & 6) columns.set(type.name, { index: columns.size, flags: type.flags });
+    }
+    const base = entityBase;
+    entityBase += count;
+    check(entityBase <= 30000000, 'Too many entities');
+    return { count, base, types, columns, row: 3 + i };
+  });
+  check(blocks.length === 3 + archetypes.length + systems.length, 'Unknown system layout');
+  function system(type) {
+    const index = systems.indexOf(type);
+    check(index >= 0, 'Missing system ' + type);
+    return blocks[3 + archetypes.length + index]();
+  }
+  return { archetypes, system };
+}
+
+// Serialized deltas run across byte-plane boundaries. Deinterleave after integration.
+export function unpack(raw, stride) {
+  check(stride > 0 && raw.length % stride === 0, 'Misaligned byte planes');
+  const out = Buffer.allocUnsafe(raw.length);
+  const n = raw.length / stride;
+  let last = 0;
+  for (let j = 0; j < stride; j++) {
+    for (let i = 0; i < n; i++) {
+      last = (last + raw[j * n + i]) & 255;
+      out[i * stride + j] = last;
+    }
+  }
+  return out;
+}
+
+function columns(ar, blocks) {
+  const parts = fields(blocks[ar.row]());
+  return (type, width, stride = 0) => {
+    const column = ar.columns.get(type);
+    check(column != null, 'Missing ' + type + ' field');
+    const part = parts[column.index];
+    check(part?.length === width * ar.count && Boolean(column.flags & 32) === (stride > 0),
+      'Unsupported ' + type + ' representation');
+    return stride ? unpack(part, stride) : part;
+  };
+}
+
+export function registry(p) {
+  check(word(p, 0) === p.length - 4 && word(p, 4) <= 500000, 'Invalid prefab table');
+  // UTF-8 payload, but strings are prefixed with their .NET UTF-16 unit count.
+  let offset = 12;
+  function readName() {
+    let units = word(p, offset);
+    check(units <= 16384, 'Oversized prefab name');
+    offset += 4;
+    const start = offset;
+    while (units > 0) {
+      check(offset < p.length, 'Truncated prefab name');
+      const b = p[offset];
+      units -= b < 240 ? 1 : 2;
+      offset += b < 128 ? 1 : b < 224 ? 2 : b < 240 ? 3 : 4;
+    }
+    check(units === 0 && offset <= p.length, 'Malformed prefab name');
+    return new TextDecoder('utf-8', { fatal: true }).decode(p.subarray(start, offset));
+  }
+  const result = [];
+  for (let i = 0; i < word(p, 4); i++) {
+    result.push({ type: readName(), name: readName() });
+    offset += 16; // omit the opaque identifier
+  }
+  check(offset === p.length, 'Unknown prefab registry layout');
+  return result;
+}
+
+function networkData(blocks, archetypes, system) {
+  const prefabs = registry(system('Game.Prefabs.PrefabSystem'));
+  const lookup = new Map();
+  for (const ar of archetypes) {
+    if (!ar.count || !ar.types.has('Game.Prefabs.PrefabData')) continue;
+    const indices = columns(ar, blocks)('Game.Prefabs.PrefabData', 4);
+    for (let j = 0; j < ar.count; j++) {
+      const prefab = prefabs[word(indices, j * 4)];
+      if (prefab) lookup.set(ar.base + j, prefab);
+    }
+  }
+  const network = [], waterways = [];
+  let unresolved = 0;
+  for (const ar of archetypes) {
+    const has = type => ar.types.has('Game.Net.' + type);
+    if (!ar.count || !has('Edge') || !has('Curve')) continue;
+    const kind = has('TrainTrack') ? 'rails' : has('Road') ? 'roads' : has('Waterway') ? 'waterways' : null;
+    if (!kind) continue;
+    const get = columns(ar, blocks);
+    const nodes = get('Game.Net.Edge', 8);
+    const curves = get('Game.Net.Curve', 48, 12);
+    const refs = get('Game.Prefabs.PrefabRef', 4, 4);
+    check(ar.count + network.length + waterways.length <= 500000, 'Too many edges');
+    for (let j = 0; j < ar.count; j++) {
+      const pts = Array.from({ length: 12 }, (_, k) => curves.readFloatLE(j * 48 + k * 4));
+      check(pts.every((v, k) => Number.isFinite(v) && Math.abs(v) <= (k % 3 === 1 ? 8192 : 65536)),
+        'Invalid network control point');
+      const prefab = lookup.get(word(refs, 4 * j));
+      if (!prefab) unresolved++;
+      const record = {
+        kind, pts, nodes: [word(nodes, j * 8), word(nodes, j * 8 + 4)],
+        prefab: prefab?.name ?? null, prefabType: prefab?.type ?? null, tram: has('TramTrack'),
+      };
+      (kind === 'waterways' ? waterways : network).push(record);
+    }
+  }
+  return { network, waterways, prefabs, unresolved };
+}
+
+function terrainData(raw) {
+  const n = word(raw, 4);
+  check(n === 4096 && word(raw, 8) === n && raw.length === n * n * 4 + 68 &&
+    word(raw, 0) === raw.length - 4, 'Unsupported terrain format');
+  const offset = 12 + 2 * n * n;
+  check(word(raw, offset) === n && word(raw, offset + 4) === n, 'Unknown playable terrain dimensions');
+  const [minX, minZ, width, height] = Array.from({ length: 4 },
+    (_, i) => raw.readFloatLE(raw.length - 40 + i * 4));
+  check(minX === -7168 && minZ === -7168 && width === 14336 && height === 14336,
+    'Unsupported playable bounds. Extended map sizes require a new decoder.');
+  return {
+    bounds: { minX, minZ, maxX: minX + width, maxZ: minZ + height },
+    terrain: unpack(raw.subarray(offset + 8, offset + 8 + 2 * n * n), 2),
+  };
+}
+
+function waterData(raw) {
+  const n = word(raw, 20);
+  check(n === 2048 && word(raw, 24) === n && raw.length === n * n * 20 + 46 &&
+    word(raw, 0) === raw.length - 4, 'Unsupported water format');
+  const seaLevel = raw.readFloatLE(28 + n * n * 16);
+  check(Number.isFinite(seaLevel) && Math.abs(seaLevel) <= 8192, 'Invalid sea level');
+  const water = unpack(raw.subarray(28, 28 + n * n * 4), 4);
+  for (let i = 0; i < water.length; i += 4) {
+    const depth = water.readFloatLE(i);
+    if (!Number.isFinite(depth) || depth > 8192) throw new Error('Invalid water depth');
+    if (depth < 0) water.writeFloatLE(0, i);
+  }
+  return { water, seaLevel };
+}
+
+export function decode(save) {
+  const blocks = splitBlocks(save);
+  const { archetypes, system } = tables(blocks);
+  return {
+    ...networkData(blocks, archetypes, system),
+    ...terrainData(system('Game.Simulation.TerrainSystem')),
+    ...waterData(system('Game.Simulation.WaterSystem')),
+  };
+}

@@ -1,0 +1,181 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { deflateRawSync, crc32 } from 'node:zlib';
+import { readThumbnail, scanInventory } from './index.mjs';
+
+const member=(sourceId,opts={})=>({sourceId,source:'pdx_mods',isEnabled:true,...opts});
+const item=(id,opts={})=>({id,source:'pdx_mods',version:'1',displayName:'Example '+id,...opts});
+async function setup(t,mods,items,overrides={}) {
+  const gameRoot=await mkdtemp(path.join(tmpdir(),'planner-inventory-'));
+  t.after(()=>rm(gameRoot,{recursive:true,force:true}));
+  const cache=path.join(gameRoot,'.cache','Mods');
+  const folders=path.join(cache,'pdx_mods');
+  await mkdir(folders,{recursive:true});
+  await writeFile(path.join(cache,'playset_config.json'),JSON.stringify({
+    configVersion:1,activePlaysetId:'A',playsets:[{id:'A',mods}],...overrides
+  }));
+  await writeFile(path.join(cache,'pdx_mods_cache.json'),JSON.stringify({configVersion:1,items}));
+  return {
+    async put(folder,filename='game.dll',content='dummy') {
+      const p=path.join(folders,folder,filename);
+      await mkdir(path.dirname(p),{recursive:true});
+      await writeFile(p,content);
+    },
+    scan:opts=>scanInventory({gameRoot,...opts}),
+    preview:id=>readThumbnail({gameRoot,id})
+  };
+}
+
+// Minimal synthetic ZIP fixtures. Never depend on a game installation.
+function zip(members,zip64=false) {
+  const local=[],central=[];
+  let offset=0;
+  for(const [name,content,method=0] of members) {
+    const data=Buffer.from(content), key=Buffer.from(name);
+    const packed=method===8?deflateRawSync(data):data;
+    const h=Buffer.alloc(30),c=Buffer.alloc(46);
+    h.writeUInt32LE(0x04034b50);
+    h.writeUInt16LE(20,4);
+    h.writeUInt16LE(method,8);
+    h.writeUInt32LE(crc32(data),14);
+    h.writeUInt32LE(packed.length,18);
+    h.writeUInt32LE(data.length,22);
+    h.writeUInt16LE(key.length,26);
+    c.writeUInt32LE(0x02014b50);
+    h.copy(c,6,4,30);
+    c.writeUInt32LE(offset,42);
+    local.push(h,key,packed);
+    central.push(c,key);
+    offset+=h.length+key.length+packed.length;
+  }
+  const end=Buffer.alloc(22), dir=Buffer.concat(central);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(members.length,8);
+  end.writeUInt16LE(members.length,10);
+  end.writeUInt32LE(dir.length,12);
+  end.writeUInt32LE(zip64?0xffffffff:offset,16);
+  if (zip64) {
+    const ext=Buffer.alloc(76);
+    ext.writeUInt32LE(0x06064b50);
+    ext.writeBigUInt64LE(44n,4);
+    ext.writeBigUInt64LE(BigInt(members.length),24);
+    ext.writeBigUInt64LE(BigInt(members.length),32);
+    ext.writeBigUInt64LE(BigInt(dir.length),40);
+    ext.writeBigUInt64LE(BigInt(offset),48);
+    ext.writeUInt32LE(0x07064b50,56);
+    ext.writeBigUInt64LE(BigInt(offset+dir.length),64);
+    ext.writeUInt32LE(1,72);
+    return Buffer.concat([...local,dir,ext,end]);
+  }
+  return Buffer.concat([...local,dir,end]);
+}
+const textAsset=JSON.stringify({$type:'0|Game.Prefabs.BuildingPrefab, Game',name:'Foundry',components:[{name:'Ignore'}],m_LotWidth:6,m_LotDepth:8});
+function binaryAsset() {
+  const int=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
+  const string=s=>Buffer.concat([Buffer.from([1]),int(s.length),Buffer.from(s,'utf16le')]);
+  return Buffer.concat([Buffer.from([2,47,0,0,0,0]),string('Game.Prefabs.BuildingPrefab, Game'),
+    Buffer.from([0,0,0,0,39]),string('name'),string('Warehouse'),Buffer.alloc(8000),
+    Buffer.from([23]),string('m_LotWidth'),int(12),Buffer.from([23]),string('m_LotDepth'),int(9)]);
+}
+
+test('uses playset and disk evidence independently, excludes catalog-only items',async t=>{
+  const {put,scan}=await setup(t,[
+    member('1'),member('2',{isEnabled:false}),member('3'),member('4'),member('5',{sourceVersion:'2'}),
+    member('6',{sourceVersion:'9'}),member('7')
+  ],['1','2','3','4','5','6','7','8','9'].map(id=>item(id)).concat(item('5',{version:'2'})));
+  for(const folder of ['1_1','2_1','4_1','4_2','5_1','5_2','6_1','8_1']) await put(folder);
+  await put('7_1','.metadata/thumbnail.png');
+  const result=await scan();
+  assert.deepEqual(result.packages.map(p=>p.status),['enabled','disabled','missing','unresolved','enabled','missing','missing','inactive']);
+  assert.equal(result.packages[4].version,'2');
+  assert.equal(result.packages[5].installed,false);
+  assert.equal(result.packages[6].hasThumbnail,true);
+  assert.equal(result.packages[7].enabled,null);
+  assert.equal(result.summary.readyForReview,2);
+  assert.ok(result.packages.every(p=>!p.placementVerified && p.assetScan==='not-requested'));
+  assert.ok(!JSON.stringify(result).includes('planner-inventory-'));
+});
+test('does not infer activation from unsupported or off-disk playsets',async t=>{
+  for(const opts of [{configVersion:99},{playsets:[{id:'A',isOffdisk:true,mods:[member('1')]}]}]) {
+    const {put,scan}=await setup(t,[member('1')],[item('1')],opts);
+    await put('1_1');
+    const {warnings,packages:[p]}=await scan();
+    assert.equal(p.status,'unknown');
+    assert.equal(p.enabled,null);
+    assert.ok(p.installed && !p.readyForReview && warnings.length>0);
+  }
+});
+test('resolves direct dependencies outside filters and flags missing evidence',async t=>{
+  const {put,scan}=await setup(t,[member('1'),member('2'),member('3')],[
+    item('1',{dependencies:[{type:'MOD',id:'2'}],tags:[{displayName:'Rail'}]}),item('2'),
+    item('3',{dependencies:[{type:'DLC',displayName:'Pack'},{type:'MOD',id:'9'}]})
+  ]);
+  for(const folder of ['1_1','2_1','3_1']) await put(folder);
+  assert.equal((await scan({query:'RAIL'})).summary.readyForReview,1);
+  const {packages:[p]}=await scan({query:'pdx_mods:3'});
+  assert.deepEqual(p.issues,['dlc-entitlement-unknown','required-mod-unconfirmed']);
+  assert.equal(p.readyForReview,false);
+});
+test('distinguishes a pack from an individual item, links exact save names and skips maps and disabled packages',async t=>{
+  const {put,scan}=await setup(t,[member('1'),member('2'),member('3',{isEnabled:false})],[item('1'),item('2'),item('3')]);
+  await put('1_1','Pack.cok',zip([
+    ['a.Prefab',binaryAsset()],['b.Prefab',textAsset,8],['c.Prefab',textAsset.replace('BuildingPrefab','ObjectPrefab')],
+    ['d.Prefab',textAsset.replace('BuildingPrefab','NetPrefab')]
+  ],true));
+  await put('1_1','Map.cok',zip([['a.Prefab',textAsset],['b.MapMetadata','{}']]));
+  await put('2_1','Asset.cok',zip([['b.Prefab',textAsset]]));
+  await put('3_1','Disabled.cok',zip([['b.Prefab',textAsset]]));
+  const prefabs=[{type:'BuildingPrefab',name:'Warehouse'},{type:'NetPrefab',name:'Foundry'}];
+  const result=await scan({includeAssets:true,prefabs});
+  const [pack,single,disabled]=result.packages;
+  assert.equal(result.summary.buildingPrefabs,3);
+  assert.equal(pack.assets.length,2);
+  assert.equal(single.assets.length,1);
+  assert.equal(disabled.assets.length,0);
+  const b=pack.assets.find(a=>a.encoding==='binary');
+  assert.deepEqual(b.lotCells,{width:12,depth:9});
+  assert.equal(b.name,'Warehouse');
+  assert.ok(b.referencedBySave && !b.placementVerified);
+  const a=pack.assets.find(a=>a.encoding==='text');
+  assert.equal(a.referencedBySave,false);
+  assert.deepEqual(a.lotCells,{width:6,depth:8});
+  assert.notEqual(a.id,single.assets[0].id);
+  assert.equal((await scan({includeAssets:true})).packages[1].assets[0].referencedBySave,null);
+});
+test('gives partial results on malformed, corrupt or compressed over-budget archives',async t=>{
+  const {put,scan}=await setup(t,[member('1')],[item('1')]);
+  const bad=zip([['a.Prefab',textAsset]]);
+  bad[45]^=1;
+  for (const bytes of ['broken',bad,zip([['a.Prefab',textAsset+' '.repeat(2*1024**2),8]])]) {
+    await put('1_1','a.cok',bytes);
+    const {packages:[p]}=await scan({includeAssets:true});
+    assert.equal(p.assetScan,'partial');
+    assert.equal(p.readyForReview,false);
+    assert.deepEqual(p.assets,[]);
+  }
+});
+
+test('previews only a selected local raster, detects MIME and strips metadata',async t=>{
+  const {put,preview}=await setup(t,[member('1'),member('2')],[item('1'),item('2')]);
+  const name='.metadata/thumbnail.png';
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  await put('1_1',name,png);
+  await put('2_1',name,png);
+  await put('2_2',name,png);
+  for(const id of ['','1','pdx_mods:1/../2','pdx_mods:2','pdx_mods:99']) assert.equal(await preview(id),null);
+  assert.deepEqual(await preview('pdx_mods:1'),{mimeType:'image/png',bytes:png});
+  const jpg=Buffer.from('ffd8ffe1000641424344ffc0000b080001000101011100ffda0008010100003f0001ffd9','hex');
+  await put('1_1',name,jpg);
+  const jpeg=await preview('pdx_mods:1');
+  assert.equal(jpeg.mimeType,'image/jpeg');
+  assert.ok(!jpeg.bytes.includes('ABCD'));
+  const oversized=Buffer.from(jpg);
+  oversized.writeUInt16BE(4097,15);
+  for(const invalid of ['<svg onload="x"></svg>',oversized,png.subarray(0,-1),Buffer.alloc(4*1024**2+1)]) {
+    await put('1_1',name,invalid);
+    assert.equal(await preview('pdx_mods:1'),null);
+  }
+});

@@ -1,0 +1,290 @@
+import {sample,inside,featureBounds,extents,cubicOf} from '/spatial.mjs'
+import {makeMap,moveHandle,display} from './map.mjs'
+import {$,button,tools,toolbar,sidebar,results,drawings,inspect,editPanel,basePanel,gradePanel} from './ui.mjs'
+const canvas=$('#map')
+const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
+const map=makeMap(canvas,s)
+let busy=false,timer,drag=null,preset=null,loading=false
+function toast(message,ms=4300){
+  clearTimeout(timer);$('#toast').textContent=message;$('#toast').hidden=false
+  timer=setTimeout(()=>$('#toast').hidden=true,ms)
+}
+async function api(path,body){
+  const r=await fetch('/api/'+path,{headers:{'X-Planner':'1','Content-Type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})})
+  if(!r.ok)throw Error((await r.json()).error)
+  return r.headers.get('Content-Type').includes('json')?r.json():r.arrayBuffer()
+}
+function sync(message){
+  $('#sync').textContent=message||(s.watch?.status==='watching'?'Watching saves':s.watch?.status==='waiting'?'Waiting for save':s.city.demo?'Demo city':'Local snapshot')
+  $('#sync').classList.toggle('warn',!!message)
+}
+function key(){return 'planner.views.1.'+s.city.cityName+'.'+s.city.bounds.maxX}
+function remember(){
+  if(!s.city)return
+  localStorage.setItem(key(),JSON.stringify({cam:map.cam,layers:s.layers,opacity:s.opacity}))
+}
+function selected(){return s.plan.features.find(f=>f.id===s.selection&&display(f))}
+function refresh(){
+  toolbar(s);sidebar(s);map.redraw()
+  const f=selected()
+  if(s.buffer)editPanel(s.buffer,!s.buffer.id)
+  else if(f)inspect(f,s)
+  else if(s.base)basePanel(s.base)
+  else $('#inspector').hidden=true
+}
+function choose(id,locate=false){
+  s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
+  const f=selected()
+  if(f){
+    s.layers[f.status]=true
+    if(f.author==='legacy')s.layers[f.category==='former'?'former':'legacy']=true
+    if(locate){if(innerWidth<721)document.body.classList.add('fold');map.fit(featureBounds(f),1.6,true)}
+  }
+  refresh()
+}
+async function openCity(){
+  loading=true
+  try{
+    const city=await api('city'),url=k=>k+'?id='+encodeURIComponent(city.id)
+    const [network,channels,heights,water,plan]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan')])
+    if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
+    remember()
+    s.city={...city,network,channels,heights:new Uint16Array(heights),depths:new Float32Array(water)}
+    s.plan=plan;s.inventory=null;s.query='';s.filter=''
+    const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
+    const custom=/cheboygan/i.test(city.cityName)
+    s.views=[['Whole map',full],...(custom?[['River & downtown',[-2000,-4960,1350,-2100]],['South junction',[-2250,-2800,-370,-1150]],['Duncan Bay',[670,-5550,4750,-3070]]]:[['Built network',network.length?extents(network.flatMap(cubicOf)):full]])]
+    map.init()
+    const stored=JSON.parse(localStorage.getItem(key())||'null')
+    if(stored){Object.assign(map.cam,stored.cam);Object.assign(s.layers,stored.layers);s.opacity=stored.opacity}
+    else map.fit(s.views[1][1],1.1)
+    $('#city').textContent=city.cityName;document.title=city.cityName+' · City Planner'
+    $('#sync').title=city.createdAt?'Snapshot created '+new Date(city.createdAt).toLocaleString():'Synthetic example'
+    sync();choose(null)
+  }finally{loading=false}
+}
+async function poll(){
+  if(loading||busy||drag)return
+  try{
+    if(!s.city)return await openCity()
+    const {revision,snapshot,watch}=await api('status')
+    s.watch=watch
+    if(loading||busy||drag)return
+    if(snapshot!==s.city.id||revision!==s.plan.revision){
+      if(s.ink.length||s.buffer){sync('Update waiting');return}
+      if(snapshot!==s.city.id){await openCity();toast('Loaded the new save.');return}
+      const prev=s.plan,newPlan=await api('plan')
+      if(prev!==s.plan||busy||s.buffer||s.ink.length||newPlan.snapshot!==s.city.id)return
+      s.plan=newPlan
+      const newReview=s.plan.features.some(f=>f.status==='review'&&!prev.features.some(a=>a.id===f.id))
+      if(newReview)toast('New proposal. Open Plans to review it.')
+      if(s.tab==='Assets'||document.activeElement===$('#filter')){
+        if(selected())inspect(selected(),s);else if(!s.base)$('#inspector').hidden=true
+        if(s.tab==='Plans')drawings(s)
+        map.redraw()
+      }else refresh()
+    }
+    sync()
+  }catch(e){sync('Reconnecting');if(!s.city)toast(e.message)}
+}
+async function send(action){
+  if(busy)return
+  busy=true
+  try{
+    const {snapshot,revision}=s.plan
+    // Preserve unsaved input when another client submitted a proposal.
+    const save=async rev=>api('edit',{snapshot,revision:rev,action})
+    try{s.plan=await save(revision)}
+    catch(e){
+      if(!e.message.includes('Map changed'))throw e
+      const next=await api('plan')
+      if(next.city!==s.plan.city||!['create','edit'].includes(action.op))throw Error('Map changed. Review the latest plan and retry.')
+      if(action.op==='edit'&&JSON.stringify(next.features.find(f=>f.id===action.id))!==JSON.stringify(selected()))throw Error('Another editor changed this feature. Copy your notes before closing.')
+      if(next.snapshot!==snapshot)throw Error('New snapshot. Export unfinished work before closing.')
+      s.plan=await save(next.revision)
+    }
+    choose(s.plan.focus);sync()
+    if(action.op==='import'){
+      if(action.document.type==='cheboygan-plan'){s.layers.legacy=true;refresh()}
+      toast('Imported new features. Open Plans to see the list.')
+    }
+  }catch(e){toast(e.message,6200)}
+  finally{busy=false}
+}
+function switchTool(tool){
+  if(s.buffer||s.ink.length)return toast('Finish this drawing or press Esc to cancel.')
+  choose(null);s.tool=tool;toolbar(s)
+  if(innerWidth<721)document.body.classList.add('fold')
+}
+function finish(){
+  if(s.buffer||s.tool==='pan')return
+  if(s.tool==='measure'){choose(null);return}
+  if(s.ink.length<(s.tool==='area'?3:s.tool==='pin'?1:2))return toast('Add more points first.')
+  s.buffer={kind:s.tool,points:s.ink,name:preset?.name||tools[s.tool][1]+' '+(s.plan.features.length+1),note:preset?.note||'',mode:'ground'}
+  refresh();$('#name').focus();$('#name').select()
+}
+function save(){
+  const f=s.buffer,common={name:$('#name').value,note:$('#note').value,mode:$('#mode')?.value||'ground'}
+  if(!f.id)return send({op:'create',kind:f.kind,points:f.points,...common})
+  const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
+  return send({op:'edit',id:f.id,...common,...delta})
+}
+function download(doc){
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(doc)],{type:'application/json'}))
+  link.download=s.city.cityName.replace(/[^a-z0-9]+/gi,'-')+'.plan.json';link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+}
+async function handle(action){
+  if(!s.city||busy||loading)return
+  const f=selected(),[type,key,j]=action.split('-')
+  if(action==='export'){
+    const doc={format:'city-plan/1',city:s.plan.city,bounds:s.city.bounds,revision:s.plan.revision,snapshot:s.city.id,features:s.plan.features}
+    if(s.buffer||s.ink.length)doc.unfinished={...(s.buffer||{kind:s.tool,points:s.ink}),name:$('#name')?.value,note:$('#note')?.value}
+    download(doc);return
+  }
+  if(action==='cancel'||action==='close'){choose(s.buffer?.id);return}
+  if(action==='save')return save()
+  if(action==='plus'||action==='minus'){map.zoom(action==='plus'?1.5:1/1.5);remember();return}
+  if(type==='view'||action==='full'){map.fit(s.views[Number(key||0)][1]);remember();return}
+  if(type==='layer'){s.layers[key]=!s.layers[key];sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
+  if(type==='tab'){s.tab=key;sidebar(s);return}
+  if(type==='page')return search(Number(key))
+  if(s.buffer)return toast('Save or cancel your current changes first.')
+  if(action==='finish')return finish()
+  if(action==='back'){s.ink.pop();toolbar(s);map.redraw();return}
+  if(s.ink.length)return toast('Finish the drawing or press Esc.')
+  if(type==='tool')return switchTool(key)
+  if(action==='import')return $('#file').click()
+  if(action==='overlay'){
+    const features=s.plan.features.filter(v=>v.status==='accepted')
+    if(!features.length)return toast('Approve a plan first. Only accepted work appears in the overlay.')
+    const {exportOverlay}=await import('./overlay.mjs')
+    return exportOverlay(s.city,features)
+  }
+  if(type==='select')return choose(action.slice(7),true)
+  if(action==='review'){s.tab='Plans';s.filter='';choose(s.plan.features.find(v=>v.status==='review')?.id,true);return}
+  if(action==='focus')return choose(f.id,true)
+  if(action==='grade'){
+    const a=await api('grade?id='+encodeURIComponent(f.id)+'&limit='+encodeURIComponent($('#limit').value))
+    if(s.selection!==f.id||s.buffer||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return toast('Map changed. Try the check again.')
+    s.grade=a;gradePanel(a);return
+  }
+  if(action==='cut'||action==='fill'){
+    const [x,y]=s.grade[action].point
+    map.fit([x-210,y-210,x+210,y+210],1.35,true);return
+  }
+  if(type==='issue'){
+    const [x,y]=(f||s.base).analysis.issues[key].point
+    map.fit([x-100,y-100,x+100,y+100],1.5,true);return
+  }
+  if(action==='edit'){s.buffer=structuredClone(f);refresh();return}
+  if(action==='undo'||action==='redo')return send({op:action})
+  if(['accept','delete','decline'].includes(action))return send({op:action,id:f.id})
+  if(type==='fit'){
+    const radius=Number($('#radius').value)
+    return send({op:'propose',sourceId:f.id,name:f.name+' · '+key,note:f.note,kind:key,mode:$('#mode').value,radius,reason:'Cubic fit to the original drawing. Endpoint search radius '+radius+' m. Review both junctions and the ground profile.'})
+  }
+  if(type==='cover'){
+    const p=s.inventory.packages[key],img=new Image()
+    const r=await fetch('/api/cover?id='+encodeURIComponent(p.id),{headers:{'X-Planner':'1'}})
+    if(!r.ok)return toast('No verified preview is available.')
+    img.src=URL.createObjectURL(await r.blob());img.alt=p.name+' package artwork';img.onload=()=>URL.revokeObjectURL(img.src)
+    $('#cover'+key)?.replaceChildren(img);return
+  }
+  if(type==='asset'){
+    const p=s.inventory.packages[key],a=p.assets[j]
+    switchTool('pin');preset={name:a.name.slice(0,120),note:p.name+' · '+p.id+' · '+p.status+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+'. Verify in-game availability and access.'}
+  }
+}
+function run(p){Promise.resolve(p).catch(e=>toast(e.message))}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-action]')
+  if(b)run(handle(b.dataset.action))
+})
+$('#toggle').onclick=()=>document.body.classList.toggle('fold')
+$('#commands').innerHTML=button('undo','undo-2','','','Undo')+button('redo','redo-2','','','Redo')+button('import','upload','Import')+button('export','download','Export')+button('overlay','layers','Overlay','', 'Export accepted plans as transparent PNG')
+$('#zoom').innerHTML=button('plus','plus','','','Zoom in')+button('minus','minus','','','Zoom out')+button('full','maximize','','','Fit map')
+$('#contents').oninput=e=>{
+  if(e.target.id==='opacity'){s.opacity=Number(e.target.value);map.redraw();remember()}
+  if(e.target.id==='filter'){s.filter=e.target.value;drawings(s)}
+}
+$('#contents').onsubmit=e=>{e.preventDefault();run(search())}
+async function search(offset=0){
+  if(s.searching)return
+  const query=s.query=$('#query').value.trim()
+  s.asset=$('#asset').value.trim()
+  s.inventory=null;s.searching=true;results(s)
+  try{const data=await api('inventory?detail=1&q='+encodeURIComponent(query)+'&asset='+encodeURIComponent(s.asset)+'&offset='+offset);if(s.query===query)s.inventory=data}
+  catch(e){s.error=e.message}
+  finally{s.searching=false;results(s)}
+}
+$('#file').onchange=async e=>{
+  const file=e.target.files[0];e.target.value=''
+  if(!file)return
+  try{
+    if(file.size>15000000)throw Error('Choose a JSON plan smaller than 15 MB.')
+    await send({op:'import',document:JSON.parse(await file.text())})
+  }catch(e){toast(e.message)}
+}
+const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
+canvas.oncontextmenu=e=>e.preventDefault()
+canvas.onwheel=e=>{e.preventDefault();map.zoom(Math.exp(-clampDelta(e.deltaY)*.0016),pos(e));remember()}
+function clampDelta(d){return Math.max(-500,Math.min(500,d))}
+canvas.onpointerdown=e=>{
+  if(!s.city||busy||drag)return
+  const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey
+  canvas.setPointerCapture(e.pointerId)
+  drag={id:e.pointerId,start:p,last:p,handle:!pan&&s.buffer?map.handle(p):null,pan}
+  if(!s.buffer&&!pan&&s.tool==='sketch'&&inside(s.city,q)){s.ink=[q];drag.draw=true}
+}
+canvas.onpointermove=e=>{
+  if(!s.city)return
+  const p=pos(e),q=map.world(p),ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
+  $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
+  if(!drag||drag.id!==e.pointerId)return
+  const dx=p[0]-drag.last[0],dy=p[1]-drag.last[1]
+  if(drag.handle){
+    if(ground!=null){moveHandle(s.buffer,drag.handle,q);drag.handle.p=q}
+  }else if(drag.draw){
+    if(ground==null||Math.hypot(dx,dy)<3||s.ink.length>=3000)return
+    s.ink.push(q)
+  }else if(drag.pan||s.tool==='pan'||s.buffer){
+    map.cam.x-=dx/map.cam.z;map.cam.y-=dy/map.cam.z
+  }
+  drag.last=p;map.redraw()
+}
+canvas.onpointercancel=()=>{if(drag?.draw)s.ink=[];drag=null;map.redraw()}
+canvas.onpointerup=e=>{
+  if(!drag||drag.id!==e.pointerId)return
+  const d=drag;drag=null;remember()
+  const p=pos(e),q=map.world(p)
+  if(d.draw){if(s.ink.length>1)finish();else s.ink=[];return}
+  if(s.buffer||d.pan||Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>5)return
+  if(s.tool==='pan'){
+    const hit=map.hit(p)
+    choose(hit.feature?.id)
+    if(hit.base){s.base=hit.base;refresh()}
+    return
+  }
+  if(!inside(s.city,q))return toast('Stay within the city boundary.')
+  const prev=s.ink.at(-1)
+  if(prev&&Math.hypot(prev[0]-q[0],prev[1]-q[1])<.05)return
+  s.ink.push(q);toolbar(s);map.redraw()
+  if(s.tool==='pin')finish()
+}
+canvas.ondblclick=()=>{if(s.ink.length>1)finish()}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){drag=null;run(handle('cancel'));return}
+  if(e.target.matches('input,textarea,select'))return
+  if(e.key==='Enter'&&s.ink.length&&!s.buffer)finish()
+  if(e.key==='Backspace'&&s.ink.length&&!s.buffer)run(handle('back'))
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+    e.preventDefault()
+    const op=e.shiftKey?'redo':'undo'
+    if(s.plan?.[op])run(handle(op))
+  }
+})
+if(innerWidth<721)document.body.classList.add('fold')
+window.addEventListener('pagehide',remember)
+poll();setInterval(poll,2400)

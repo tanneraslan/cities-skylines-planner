@@ -1,0 +1,4 @@
+interface:
+  display_name: "CS II Asset Review"
+  short_description: "Review visual evidence for local city assets"
+  default_prompt: "Use $cs2-asset-review to describe a local package and assess its suitability for a planned site."

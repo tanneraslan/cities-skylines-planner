@@ -1,0 +1,59 @@
+# Cities Skylines II Planner
+
+Draw on a map of a saved city, ask a connected agent to review a proposal, and decide which edits to keep. The map, SQLite history and MCP server run on your computer. The planner reads game data and writes only its own workspace.
+
+**Status** — Windows prototype. The demo and local save workflows run today. A hosted account, automatic visual classification and a native game editor are future work. See the [delivery plan](docs/PLAN.md), [technical handoff](docs/HANDOFF.md) and [research](research/save-format.md).
+
+## Run the website
+
+Use Node 24 and pnpm. From the root of this checkout, install once.
+
+```powershell
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm start
+```
+
+Open [the local planner](http://127.0.0.1:4173). With no imported save, the site shows a fictional Riverport example. It has no local inventory access. Stop with Ctrl+C before starting another server on the same port.
+
+To follow a real city, use its exact case-sensitive name from the save metadata. On Windows the default search starts in the game's local Saves directory.
+
+```powershell
+pnpm run live --city "Example City"
+```
+
+After a snapshot exists, just run `pnpm run live`. The combined command serves the site, watches for a newer matching save every five seconds, waits for stable input and leaves the previous snapshot available on failure. The browser checks for changes about every 2.4 seconds. Saving in the game is necessary. Use `--dir` to limit the search to one directory or `--file` to track one file. A separate [save CLI](research/save-format.md) can also import a copy once. Do not point the output directory at a game folder.
+
+Use a different `PLANNER_HOME` for separate cities or same-name timelines. Set it **before** starting both the companion and an MCP session. The standalone snapshot CLI uses `--out`, e.g. `--out D:\Planning\SecondCity\city` for a companion whose home is `D:\Planning\SecondCity`. Demo tests force a temporary home.
+
+## Try the planning loop
+
+1. Use the hand to pan and select. The wheel zooms around the cursor. Click a saved street or track for its prefab, deck height profile and sampled grade. Map views and layer visibility are local to this browser.
+2. Draw freehand or choose a landmark, polygon, road, railway or ruler. Click vertices and press Enter to finish. Shift-drag to pan during a drawing. Backspace removes the last point. Esc cancels. Give the draft a name and a note.
+3. Select a sketch, choose a ground, bridge or tunnel alignment, then **Road** or **Rail**. The deterministic fit preserves the source ink. An agent can also submit a different shape and explain why. Select **Edit** to move knots and handles.
+4. Review the pink source against the proposed line. Use issue buttons to locate crossings and steep sections. Accept archives the source, dismiss keeps it, and undo restores the prior plan. Direct draft approval is available. Ground samples use a 1% railway and 6% road warning threshold. These are planning assumptions. An elevated deck needs separate engineering.
+5. Open **Assets** and search an installed package by name or ID. Narrow by building name or page through members. Preview a local cover on demand or mark a candidate site. Enabled, present in the save registry and placeable are different claims.
+6. **Export** saves a portable plan JSON including archived items. **Import** merges new IDs into the current city. **Overlay** downloads a transparent PNG of accepted work for [manual calibration](docs/overlay-export.md).
+
+## Connect an agent
+
+```powershell
+pnpm run connect
+codex mcp get city_planner
+```
+
+The helper generates an ignored, project-only `.codex/config.toml` with absolute paths. It preserves an existing config and prints a block to merge when needed. Open a fresh trusted project session so it can discover the stdio server. No user-wide config or trust settings are changed. For other clients run `node` with the absolute path to `src/mcp.mjs`. Keep stdout reserved for MCP. Client configuration is covered in [Codex MCP](https://developers.openai.com/codex/mcp/) and [project configuration](https://developers.openai.com/codex/config-basic/).
+
+Try *“Find my newest draft called Harbor lead. Check the approaches against saved rail and water, explain the risks, and propose a smoother alternative for review. Keep the elevated main intact.”* For feedback alone, ask the agent to run a read-only check. The [tool guide](docs/HANDOFF.md) gives the coordinate contract and a worked example.
+
+## Verify and protect data
+
+```powershell
+pnpm test
+pnpm run smoke
+node scripts/smoke.mjs --snapshot
+node tools/saves/cli.mjs verify
+```
+
+The browser test uses installed Edge on Windows or Playwright Chromium. Set `PLANNER_BROWSER` for another Chromium executable. The last two commands require an existing default snapshot. Browser tests isolate edits and leave private screenshots under `.local`. The optional snapshot test looks for a locally installed Roundhouse example and the legacy city file if present. Do not treat it as a generic fixture for all playsets.
+
+Keep `.local` private, including derived maps, images, catalog reviews, generated browser tests and plans. The site binds only to IPv4 loopback. Do not expose it through a tunnel or port forward. Client-side agent use can send returned text and geometry to the client's model provider. No game login, uploads, hosted database or image transmission are built in.

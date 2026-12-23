@@ -1,0 +1,27 @@
+{
+  "name": "cities-skylines-planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "live": "node scripts/live.mjs",
+    "connect": "node scripts/codex.mjs",
+    "mcp": "node src/mcp.mjs",
+    "test": "node --test",
+    "watch": "node tools/saves/cli.mjs watch",
+    "snapshot": "node tools/saves/cli.mjs once",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "lucide-static": "^1.95.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

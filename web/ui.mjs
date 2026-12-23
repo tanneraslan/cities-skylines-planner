@@ -1,0 +1,114 @@
+import {display,units,colors} from './map.mjs'
+import {analyzeDesign} from '/geometry/index.mjs'
+export const $=s=>document.querySelector(s)
+export const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+export const icon=n=>'<img src="/icons/'+n+'.svg" alt="">'
+export const button=(id,n,label,cls='',title=label)=>'<button type="button" data-action="'+esc(id)+'" class="'+cls+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+(n?icon(n):'')+(label?'<span>'+esc(label)+'</span>':'')+'</button>'
+const b=button
+export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],measure:['ruler','Measure','Click points to measure']}
+export const layers=[
+  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
+  ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
+]
+export function toolbar(s){
+  $('#toolbar').innerHTML=Object.entries(tools).map(([key,[n,title]])=>b('tool-'+key,n,'',key===s.tool?'active':'',title)).join('')
+  $('#map').style.cursor=s.tool==='pan'?'grab':'crosshair'
+  const hint=$('#hint')
+  hint.hidden=s.tool==='pan'&&!s.buffer
+  const length=s.ink.reduce((l,p,i,a)=>i?l+Math.hypot(p[0]-a[i-1][0],p[1]-a[i-1][1]):0,0)
+  hint.innerHTML=s.buffer?'Drag handles, then save or cancel':tools[s.tool][2]+(s.ink.length>1?' · '+units(length):'')+
+    (s.ink.length>=(s.tool==='area'?3:2)?b('finish','check','Finish','primary'):'')+(s.ink.length?b('back','undo-2','','','Remove last point'):'')+b('cancel','x','','','Cancel')
+}
+export function sidebar(s){
+  const all=s.plan.features.filter(display),count=key=>all.filter(f=>f.status===key).length,pending=count('review')
+  $('#tabs').innerHTML=['Layers','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
+  $('#revision').textContent='Revision '+s.plan.revision+'  ·  '+s.city.roads.toLocaleString()+' roads  ·  '+s.city.rails.toLocaleString()+' rails'
+  $('[data-action="undo"]').disabled=!s.plan.undo
+  $('[data-action="redo"]').disabled=!s.plan.redo
+  const el=$('#contents'),top=el.scrollTop
+  if(s.tab==='Layers'){
+    el.innerHTML=(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
+    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k!=='waterways'||s.city.waterways).map(([key,label,col])=>
+      '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
+      (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
+      '<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
+      s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'
+  }else if(s.tab==='Plans'){
+    el.innerHTML='<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
+    drawings(s)
+  }else{
+    el.innerHTML='<h3>Local playset</h3><form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>'
+    results(s)
+  }
+  el.scrollTop=top
+}
+export function drawings(s){
+  const items=s.plan.features.filter(f=>display(f)&&(f.name+' '+f.kind+' '+f.note+' '+(f.category||'')).toLowerCase().includes(s.filter.toLowerCase()))
+  $('#drawings').innerHTML=['review','draft','accepted'].map(status=>{
+    const list=items.filter(f=>f.status===status).reverse()
+    return list.length?'<h3>'+status+' · '+list.length+'</h3>'+list.map(f=>'<button class="tile '+status+(s.selection===f.id?' current':'')+'" data-action="select-'+esc(f.id)+'">'+esc(f.name)+'<small>'+f.kind+' · '+f.author+(f.category?' · '+esc(f.category):'')+'</small></button>').join(''):''
+  }).join('')||'<p>No matching plans. Draw a sketch, trace a route, or mark a site with the map tools.</p>'
+}
+export function results(s){
+  const el=$('#results');if(!el)return
+  if(s.searching){el.textContent='Reading local package headers…';return}
+  if(!s.inventory){el.textContent=s.error||'';return}
+  const {total,packages,offset}=s.inventory
+  el.innerHTML='<small>'+total+' matching packages. Up to 40 packages and 40 assets each.</small><div class="row">'+
+    (offset?b('page-'+(offset-40),null,'Previous'):'')+(packages.some(p=>p.assetCount>offset+40)?b('page-'+(offset+40),null,'Next 40 assets'):'')+'</div>'+
+    packages.map((p,i)=>'<article class="tile"><b>'+esc(p.name)+'</b><small>'+esc(p.status)+' · '+esc(p.id)+'</small>'+
+    (p.issues?.length?'<small>'+esc(p.issues.join(', '))+'</small>':'')+
+    (p.coverReview?'<p>Cover · '+esc(p.coverReview.visible.join(', '))+'</p>':'')+
+    (p.hasThumbnail?b('cover-'+i,'image','Show package cover','outline')+'<div id="cover'+i+'"></div>':'')+
+    '<h3>Asset records · '+(p.assetCount||0)+'</h3>'+(p.assets||[]).map((a,j)=>'<p><strong>'+esc(a.name)+'</strong><br>'+esc(a.type)+(a.lotCells?' · '+esc(a.lotCells.width)+' × '+esc(a.lotCells.depth)+' cells':'')+(a.referencedBySave?' · In save registry':'')+(a.visualReview?'<br>'+esc(a.visualReview.visible.join(', ')):'')+'</p>'+b('asset-'+i+'-'+j,'map-pin','Mark candidate','outline')).join('')+'</article>').join('')
+}
+export function profile(a,base=false){
+  if(!a)return ''
+  const heights=a.profile.map(p=>base?p.height:p.elevation),min=Math.min(...heights),max=Math.max(...heights)
+  const coords=a.profile.map((p,i)=>[Math.round(280*p.distance/(a.length||1)),Math.round(59-52*(heights[i]-min)/(max-min||1))].join(',')).join(' ')
+  return '<h3>'+(base?'Saved alignment':'Ground profile')+'</h3><div class="row"><b>'+units(a.length)+'</b><div class="spacer"></div><span>'+(a.maxGrade==null?'Grade unknown':a.maxGrade.toFixed(2)+'% peak')+'</span></div>'+
+    '<svg class="profile" viewBox="0 0 280 64" preserveAspectRatio="none"><polygon fill="#b9d9ca" points="0,64 '+coords+' 280,64"/><polyline fill="none" stroke="#146050" stroke-width="2" points="'+coords+'"/></svg><small>'+min.toFixed(1)+'–'+max.toFixed(1)+' m elevation'+(base?(a.minRadius!=null?' · '+units(a.minRadius)+' min radius':''):' · '+units(a.waterLength)+' over water')+'</small>'+
+    a.issues.map((issue,i)=>b('issue-'+i,null,issue.message,'notice')).join('')
+}
+export function panel(title,body){
+  const el=$('#inspector')
+  el.hidden=false
+  el.innerHTML='<div class="row"><h2>'+esc(title)+'</h2><div class="spacer"></div>'+b('close','x','','','Close')+'</div>'+body
+  el.scrollTop=0
+}
+export function basePanel(e){
+  const a=analyzeDesign([e.cubics[0].map(([x,y],i)=>[x,y,e.pts[i*3+1]])],{maxGrade:e.rail?1:6})
+  e.analysis=a
+  panel(e.prefab||'Saved segment','<div class="mark">'+e.kind+' · saved</div>'+profile(a,true)+'<p>Elevation follows the saved curve. Grades and radii are sampled estimates.</p><small>'+esc(e.id)+' · nodes '+esc(e.nodes?.join(' → '))+'</small>')
+}
+const modes=mode=>'<label>Alignment<select id="mode">'+['ground','bridge','tunnel'].map(m=>'<option '+(m===mode?'selected':'')+'>'+m+'</option>').join('')+'</select></label>'
+export function editPanel(f,creating=false){
+  panel(creating?'New '+f.kind:'Edit '+f.kind,'<label>Name<input id="name" maxlength="120" value="'+esc(f.name)+'"></label><label>Notes<textarea id="note" maxlength="6000" placeholder="What should the plan account for?">'+esc(f.note)+'</textarea></label>'+
+    (['road','rail'].includes(f.kind)?modes(f.mode):'')+'<hr><div class="row">'+b('save','check',creating?'Save draft':'Save changes','primary')+b('cancel',null,'Cancel')+'</div>')
+}
+export function inspect(f,s){
+  const review=f.status==='review',draft=f.status==='draft',route=!!f.cubics,old=f.snapshot!==s.city.id
+  panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
+    (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
+    (old?'<div class="notice">Older save. Check against the current map.</div>':'')+
+    (f.reason?'<h3>Design rationale</h3><p>'+esc(f.reason)+'</p>':'')+
+    (review&&f.sourceId?'<p>Pink dashes show the original. Accepting archives it. Undo restores it.</p>':'')+
+    (route?profile(f.analysis)+(f.snaps?'<p>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm the junctions in game.</p>':'')+(f.mode!=='ground'?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+
+    (route?'<label>Grade ceiling (%)<div class="row"><input id="limit" type="number" min=".05" max="30" step=".05" value="'+(f.kind==='rail'?'0.95':'6')+'">'+b('grade',null,'Check profile','outline')+'</div></label><div id="estimate"></div>':'')+
+    (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?'Accept':'Approve draft','primary'))+(review?b('decline','x','Dismiss','outline'):'')+'</div>':'')+
+    (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
+    '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
+}
+export function gradePanel(a){
+  const el=$('#estimate')
+  if(!a.feasible){
+    el.innerHTML='<div class="notice">At '+a.limit+'%, connecting the two ground heights requires at least '+units(a.minimumLength)+'.</div>'
+    return
+  }
+  const heights=a.profile.flatMap(p=>[p.height,p.elevation]),low=Math.min(...heights),range=Math.max(1,Math.max(...heights)-low)
+  const line=(k,color)=>'<polyline stroke="'+color+'" fill="none" stroke-width="2" points="'+a.profile.map(p=>[280*p.distance/a.length,59-52*(p[k]-low)/range].join(',')).join(' ')+'"/>'
+  el.innerHTML='<h3>Grade study · '+a.limit+'%</h3><b>'+a.minPeak.toFixed(1)+' m minimum peak change</b>'+
+    '<svg class="profile" viewBox="0 0 280 64" preserveAspectRatio="none">'+line('elevation','#146050')+line('height','#cf6317')+'</svg>'+
+    '<small>Green ground · Orange example profile</small><div class="row">'+['cut','fill'].map(k=>a[k]?b(k,'scan',k+' '+Math.abs(a[k].delta).toFixed(1)+' m','outline'):'').join('')+'</div>'+
+    '<p>Ends fixed to ground. Sampled centerline estimate excludes vertical curves, clearance and drainage.</p>'
+}
