@@ -6,6 +6,8 @@ Draw on a map of a saved city, ask a connected agent to review a proposal, and d
 
 ## Run the website
 
+On Windows, extract a complete portable build and double-click **Launch Planner.cmd**. Choose a recent city or an isolated demo. See [Windows startup and recovery](docs/windows.md). A source checkout needs the dependencies below.
+
 Use Node 24 and pnpm. From the root of this checkout, install once.
 
 ```powershell

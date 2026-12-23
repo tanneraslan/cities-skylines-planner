@@ -1,4 +1,5 @@
 .local/
+/runtime/
 .codex/config.toml
 asset-reviews.json
 node_modules/
