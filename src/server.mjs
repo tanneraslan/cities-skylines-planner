@@ -9,9 +9,8 @@ import { readManifest,publicInfo,file,root,loadCity } from './base.mjs'
 import {routeAudit} from './route-audit.mjs'
 import { gradeCheck } from './grade.mjs'
 import {fromWaypoints} from './transit.mjs'
-import {inspectTopology} from './geometry/topology.mjs'
+import {networkReport} from './network-report.mjs'
 import {siteCandidates} from './sites.mjs'
-import {inspectCrossings} from './crossings.mjs'
 import { openWorkspace } from './workspace.mjs'
 import { inventory } from './catalog.mjs'
 
@@ -82,12 +81,13 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       if(path==='/api/topology'||path==='/api/sites'){
         const p=workspace.state(m),q=url.searchParams,id=q.get('id'),f=p.features.find(f=>f.id===id)
         if(!f)throw Error('Choose a plan feature.')
-        const details=path==='/api/topology'?inspectTopology(loadCity(m),p.features,{focusId:id,kind:f.kind}):
-          await siteCandidates(loadCity(m),f,{query:q.get('q'),access:q.get('access')||'road',asset:(q.get('asset')||'').slice(0,100)})
+        let details
         if(path==='/api/topology'){
           const clearance=Number(q.get('clearance')??5)
           if(!(clearance>0&&clearance<=200))throw Error('Set crossing clearance above zero and at most 200 m.')
-          details.intersections=inspectCrossings(loadCity(m),p.features,{focusId:id,clearance,limit:100})
+          details=networkReport(loadCity(m),p.features,{focusId:id,kind:f.kind,clearance,limit:100,includeGroup:q.get('includeGroup')==='1'})
+        }else{
+          details=await siteCandidates(loadCity(m),f,{query:q.get('q'),access:q.get('access')||'road',asset:(q.get('asset')||'').slice(0,100)})
         }
         return ok({revision:p.revision,snapshot:m.id,...details})
       }

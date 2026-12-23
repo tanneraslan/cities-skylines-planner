@@ -194,4 +194,13 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   assert.deepEqual(pending.features.map(f=>f.id),batch.group.members)
   assert.ok(pending.features.every(f=>f.group.id===batch.group.id&&f.author==='agent'))
   await reject('propose_group',group,/refresh|changed/i)
+  await reject('network_junctions',{focusId:batch.group.members[0],includeGroup:true},/pending road/i)
+  const tracks=await read('propose_group',{...group,revision:batch.revision,items:[
+    {kind:'rail',name:'Lead',points:[[0,40],[100,40]],radius:0,reason:'Review join'},
+    {kind:'rail',name:'Stub',points:[[100,40],[190,40]],radius:0,reason:'Serve terminal'}]})
+  const scenario=await read('network_junctions',{focusId:tracks.group.members[0],kind:'rail',includeGroup:true})
+  assert.equal(scenario.scenario.id,tracks.group.id)
+  assert.equal(scenario.connections[1].degree,2)
+  assert.equal((await read('planner_context',{status:'review'})).total,4)
+  assert.equal((await read('planner_context')).revision,tracks.revision)
 })

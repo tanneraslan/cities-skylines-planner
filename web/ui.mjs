@@ -135,7 +135,8 @@ function groupPanel(f,s){
     b('declineGroup',null,'Dismiss all','outline')+'</div>':
     f.status==='review'?'<small>Set changed. Review each remaining item separately.</small>':''
   return '<section class="proposalSet"><strong>'+esc(group.title)+'</strong>'+list+
-    b('locateGroup','scan','Show together')+controls+'</section>'
+    b('locateGroup','scan','Show together')+
+    (complete&&!stale&&f.cubics?b('groupTopology','waypoints','Check route with set','outline'):'')+controls+'</section>'
 }
 
 export function inspect(f,s){

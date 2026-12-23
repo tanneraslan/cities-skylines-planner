@@ -66,6 +66,10 @@ Choose **Recheck on this save** to resample a drawing without moving a control o
 
 A moved or split host, multiple matches, an earlier export that lacks the original curve, and incompatible deck heights require inspection. **Drop ties & recheck** removes the explicit ties after confirmation. Exact endpoint contacts may still appear as automatic joins in the graph. Inspect the new endpoints or fit a replacement route before accepting. A recheck updates only the selected drawing. Linked source sketches remain intact. The agent still cannot accept, recheck or detach anything through MCP.
 
+## Previewing related proposals
+
+For a pending route in a [review set](proposal-groups.md), **Check route with set** simulates the decision on copies, then computes connectivity and interior crossings against that same network. This includes other roads and rails in the set and excludes the sources they would replace. The operation leaves SQLite and undo history unchanged. Use `network_junctions` with `focusId` and `includeGroup: true` over MCP. The default remains the individual route.
+
 ## Full graph and limits
 
 `buildTopology` adds complete `nodes` and `edges` arrays for local graph analysis. Each edge has `id`, `sourceId`, `kind`, `from`, `to`, and horizontal `cubics`. Saved edges also include `heights`, one four-number height row per cubic. A node's `height` and `point` represent the first occurrence of that shared node. Use the incident edge controls for exact geometry at offset junctions. Explicit vertical profiles supply designed heights at planned endpoints and splits. Check intermediate [crossings](crossings.md) separately.

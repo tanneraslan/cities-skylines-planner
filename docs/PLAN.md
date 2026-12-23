@@ -29,9 +29,11 @@ Keep a single present-day map. Former railways, easements, redevelopment boundar
 
 ### 02 · Sketch to reviewed proposal
 
-**Implemented in the prototype.** Annotations, freehand strokes, polygons, route fitting, movable cubic controls, map selection, warning locations, measured deck profiles, a grade and earthwork feasibility check, proposal review, undo and eight MCP tools. Technical drawings remain editable. Legacy traces can coexist with exact game curves.
+**Implemented in the prototype.** Annotations, freehand strokes, polygons, route fitting, movable cubic controls, map selection, warning locations, measured deck profiles, a grade and earthwork feasibility check, proposal review, undo and 19 MCP tools. Technical drawings remain editable. Legacy traces can coexist with exact game curves.
 
 **Implemented.** A derived undirected [graph](topology.md) splits copies of saved and accepted curves at confirmed tees. The inspector flags near misses, height mismatches and [crossings](crossings.md). [Profile editing](vertical.md) supports designed endpoint heights, grade limits, transition curves, cut and fill, water clearance and tunnel cover.
+
+**Implemented.** [Review sets](proposal-groups.md) support a single undo across related decisions. Each pending route can be checked against all sibling proposals before approval.
 
 **Next.** Add directionality, track count, intentional rail stubs and turnout angles. When the save changes, match candidate edges using nearby endpoints, shape, mode, heading and adjacent edges. Ambiguous changes enter a reconciliation list. Never silently move a design.
 

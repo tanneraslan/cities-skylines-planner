@@ -18,6 +18,8 @@ after(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
 })
 const { openWorkspace } = await import('../src/workspace.mjs')
+const {networkReport}=await import('../src/network-report.mjs')
+const {loadCity}=await import('../src/base.mjs')
 
 function fixture(t) {
   const directory = mkdtempSync(join(home, 'plan-'))
@@ -133,6 +135,49 @@ test('a new group route never snaps to a host being replaced by a sibling',t=>{
   const s=apply(batch({...route,sourceId:host.focus,points:[[-50,220],[50,220]]},
     {...route,points:[[50,181],[50,290]]}),'agent')
   assert.deepEqual(s.features.at(-1).snaps,[null,null])
+})
+
+test('a group preview sees sibling joins and crossings without writing history',t=>{
+  activate('set-preview')
+  const {apply,db}=fixture(t)
+  const a=apply(batch(
+    {...route,points:[[0,200],[160,200]],radius:0},
+    {...route,points:[[160,200],[260,200]],radius:0},
+    {...route,kind:'road',points:[[80,150],[80,250]],radius:0}
+  ),'agent')
+  const city=loadCity(),focusId=a.focus,original=structuredClone(a)
+  const single=networkReport(city,a.features,{focusId,kind:'rail'})
+  assert.equal(single.intersections.total,0)
+  assert.equal(single.connections[1].degree,1)
+  const check=networkReport(city,a.features,{focusId,kind:'rail',includeGroup:true})
+  assert.deepEqual(check.scenario.members,a.features.map(f=>f.id))
+  assert.equal(check.connections[1].degree,2)
+  assert.equal(check.intersections.total,1)
+  assert.equal(check.intersections.crossings[0].targetId,a.features[2].id)
+  assert.equal(check.intersections.crossings[0].status,'at-grade')
+  assert.deepEqual(a,original)
+  assert.deepEqual(db.state().features,a.features)
+  assert.equal(db.revision(),a.revision)
+  const accepted=apply(decision(a))
+  const real=networkReport(city,accepted.features,{focusId,kind:'rail'})
+  assert.deepEqual(check.connections,real.connections)
+  assert.deepEqual(check.intersections,real.intersections)
+})
+
+test('the set preview removes a replaced road and refuses stale or partial sets',t=>{
+  activate('original')
+  const {apply}=fixture(t)
+  const road={...route,kind:'road',radius:0}
+  const id=apply({...road,points:[[80,150],[80,250]]}).focus
+  apply({op:'accept',id})
+  const a=apply(batch({...route,points:[[0,200],[160,200]],radius:0},
+    {...road,sourceId:id,points:[[170,150],[170,250]]}),'agent')
+  const opts={focusId:a.focus,includeGroup:true}
+  assert.equal(networkReport(loadCity(),a.features,{focusId:a.focus}).intersections.total,1)
+  assert.equal(networkReport(loadCity(),a.features,opts).intersections.total,0)
+  assert.throws(()=>networkReport(loadCity(),a.features.slice(0,-1),opts),/group changed/i)
+  activate('newer')
+  assert.throws(()=>networkReport(loadCity(),a.features,opts),/save changed/i)
 })
 
 test('SQLite writers reject stale reads and undo branches retain monotonic revisions', t => {

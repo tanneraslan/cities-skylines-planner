@@ -256,12 +256,15 @@ async function handle(action){
     const [x,y,r,t]=extents(type==='span'?[q.from,q.to]:[q.point])
     map.fit([x-50,y-50,r+50,t+50],1.45,true);return
   }
-  if(action==='topology'){
-    const a=await api('topology?id='+encodeURIComponent(f.id)+'&clearance='+encodeURIComponent($('#sep').value))
+  if(action==='topology'||action==='groupTopology'){
+    const request=s.topologyRequest=Symbol()
+    const a=await api('topology?id='+encodeURIComponent(f.id)+'&clearance='+encodeURIComponent($('#sep').value)+(action==='groupTopology'?'&includeGroup=1':''))
+    if(request!==s.topologyRequest)return
     if(s.selection!==f.id||s.buffer||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return toast('Plan changed. Inspect again.')
     s.topo=a
     const el=$('#junctions')
-    el.innerHTML='<p>'+a.summary.components+' components in combined network · '+a.summary.tees+' split junctions</p>'+
+    if(a.scenario)related(f,s).forEach(reveal)
+    el.innerHTML='<h3>'+(a.scenario?'With all '+a.scenario.members.length+' items':'Individual route')+'</h3><p>'+a.summary.components+' components in combined network · '+a.summary.tees+' split junctions</p>'+
       a.connections.map((c,i)=>button('junction-'+i,'scan',c.endpoint+' · '+c.status+' · '+c.degree+' edges','outline')).join('')+
       a.issues.map(q=>button('junction-'+a.connections.findIndex(c=>c.endpoint===q.endpoint),null,q.message,'notice')).join('')
     const {total,crossings}=a.intersections

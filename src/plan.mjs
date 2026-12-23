@@ -160,6 +160,11 @@ function proposeGroup(city,features,action,author){
   return proposals
 }
 
+// Evaluate the real decision rules on copies so stale members and lost ties
+// fail the preview too. No workspace connection or history writes here.
+export function previewGroup(city,current,focus){
+  return resolveGroup(city,current,{op:'acceptGroup',id:focus.id,members:focus.group.members}).features
+}
 function resolveGroup(city,current,action){
   const group=current.find(f=>f.id===action.id)?.group
   const members=current.filter(f=>group&&f.group?.id===group.id)
