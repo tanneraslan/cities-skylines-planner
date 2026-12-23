@@ -62,6 +62,8 @@ Try *“Find my newest draft called Harbor lead. Check the approaches against sa
 
 For a larger design, ask the agent to propose the rail lead, terminal area and freight house as [one review set](docs/proposal-groups.md). Open **Plans**, choose an item and click **Show together**. You can decide item by item or accept the whole set with one undo.
 
+When a new save arrives, use **Plans → Check older proposals** to compare warnings and [refresh selected checks](docs/topology.md) in one undoable step. Only the player can refresh proposals. MCP exposes the preview through `review_updates`.
+
 ## Verify and protect data
 
 ```powershell

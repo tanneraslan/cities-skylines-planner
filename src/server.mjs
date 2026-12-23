@@ -9,6 +9,7 @@ import { readManifest,publicInfo,file,root,loadCity } from './base.mjs'
 import {routeAudit} from './route-audit.mjs'
 import { gradeCheck } from './grade.mjs'
 import {fromWaypoints} from './transit.mjs'
+import {reviewUpdates} from './plan.mjs'
 import {networkReport} from './network-report.mjs'
 import {siteCandidates} from './sites.mjs'
 import { openWorkspace } from './workspace.mjs'
@@ -60,6 +61,7 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       if(path==='/api/agent-view')return ok({shared:getView(m,workspace.state(m))})
       if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch})
       if(path==='/api/plan')return ok(workspace.state(m))
+      if(path==='/api/review-updates')return ok(reviewUpdates(loadCity(m),workspace.state(m),Number(url.searchParams.get('offset'))))
       if(path==='/api/region'){
         const q=url.searchParams
         const input={id:q.get('id')??undefined}

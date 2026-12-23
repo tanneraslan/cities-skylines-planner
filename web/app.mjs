@@ -4,7 +4,7 @@ import {regionPanel,findMembers} from './explore.mjs'
 import {showAudit} from './audit.mjs'
 import {placesFor,stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
-import {$,button,tools,toolbar,sidebar,results,drawings,inspect,related,editPanel,basePanel,gradePanel} from './ui.mjs'
+import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
@@ -87,12 +87,12 @@ async function openCity(){
   }finally{loading=false}
 }
 async function poll(){
-  if(loading||busy||drag||$('#handoff').open)return
+  if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
   try{
     if(!s.city)return await openCity()
     const {revision,snapshot,watch}=await api('status')
     s.watch=watch
-    if(loading||busy||drag||$('#handoff').open)return
+    if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
     if(snapshot!==s.city.id||revision!==s.plan.revision){
       if(s.ink.length||s.buffer||s.vertical){sync('Update waiting');return}
       if(snapshot!==s.city.id){await openCity();toast('Loaded the new save.');return}
@@ -128,6 +128,7 @@ async function send(action){
       s.plan=await save(next.revision)
     }
     choose(s.plan.focus);sync()
+    if(action.op==='refreshReviews')toast('Refreshed '+action.ids.length+' proposals. All remain in review. Undo restores the earlier checks.')
     if(action.op==='import'){
       if(action.document.type==='cheboygan-plan'){s.layers.legacy=true;refresh()}
       toast('Imported new features. Open Plans to see the list.')
@@ -162,6 +163,24 @@ function download(doc){
 async function handle(action){
   if(!s.city||busy||loading)return
   const f=selected(),[type,key,j]=action.split('-')
+  if(type==='updates'){
+    if(s.buffer||s.vertical||s.ink.length)return toast('Finish the drawing before checking proposals.')
+    const request=s.updatesRequest=Symbol()
+    const data=await api('review-updates?offset='+Number(key))
+    if(request!==s.updatesRequest||s.buffer||s.vertical||s.ink.length||s.tab!=='Plans')return
+    if(data.snapshot!==s.city.id||data.revision!==s.plan.revision||!data.items.length){
+      $('#updates').close();return toast('Map changed. Check the latest proposals again.')
+    }
+    s.updates=data
+    updateDialog(data);return
+  }
+  if(action==='applyUpdates'){
+    const ids=Array.from(document.querySelectorAll('#updateList input:checked'),input=>input.value)
+    $('#updates').close()
+    if(s.updates.snapshot!==s.city.id||s.updates.revision!==s.plan.revision)return toast('Map changed. Preview again.')
+    if(ids.length)return send({op:'refreshReviews',ids})
+    return
+  }
   if(action==='packages'||action==='byBuilding'){s.byBuilding=action==='byBuilding';sidebar(s);return}
   if(type==='members')return findMembers(s,api,Number(key))
   if(type==='memberPin'){
@@ -352,6 +371,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-action]')
   if(b)run(handle(b.dataset.action))
 })
+$('#updates').onclose=()=>{s.updatesRequest=null}
 $('#toggle').onclick=()=>document.body.classList.toggle('fold')
 $('#commands').innerHTML=button('undo','undo-2','','','Undo')+button('redo','redo-2','','','Redo')+button('agent','message-square','Agent view')+button('import','upload','Import')+button('export','download','Export')+button('overlay','layers','Overlay','', 'Export accepted plans as transparent PNG')
 $('#zoom').innerHTML=button('plus','plus','','','Zoom in')+button('minus','minus','','','Zoom out')+button('full','maximize','','','Fit map')
@@ -479,7 +499,7 @@ canvas.onpointerup=e=>{
 }
 canvas.ondblclick=()=>{if(s.ink.length>1)finish()}
 document.addEventListener('keydown',e=>{
-  if($('#handoff').open)return
+  if($('#handoff').open||$('#updates').open)return
   if(e.key==='Escape'){drag=null;run(handle('cancel'));return}
   if(e.target.matches('input,textarea,select'))return
   if(e.key==='Enter'&&s.ink.length&&!s.buffer)finish()

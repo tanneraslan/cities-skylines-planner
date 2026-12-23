@@ -62,7 +62,8 @@ export function sidebar(s){
   }else if(s.tab==='Transit'){
     el.innerHTML=serviceTab(s)
   }else if(s.tab==='Plans'){
-    el.innerHTML='<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
+    const older=all.filter(f=>f.status==='review'&&f.snapshot!==s.city.id).length
+    el.innerHTML=(older?b('updates-0','refresh-cw','Check '+older+' older proposal'+(older===1?'':'s'),'tile review'):'')+'<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
     drawings(s)
   }else{
     el.innerHTML='<h3>Local playset</h3><div class="row assetTabs">'+b('packages',null,'Packages',s.byBuilding?'':'active')+b('byBuilding',null,'Buildings',s.byBuilding?'active':'')+'</div>'+(s.byBuilding?buildingForm(s):'<form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>')
@@ -70,6 +71,29 @@ export function sidebar(s){
   }
   el.scrollTop=top
 }
+export function updateDialog(data){
+  const dialog=$('#updates'),list=$('#updateList'),buttons=$('#updateActions')
+  const end=data.offset+data.items.length
+  list.innerHTML=data.items.map(v=>{
+    const message=!v.canRefresh?v.reason:v.checks?
+      'Warnings '+(v.checks.previous??'?')+' → '+v.checks.current+' · '+v.checks.ties+' ties'+(v.checks.codes.length?' · '+v.checks.codes.join(', '):''):'Shape only'
+    return '<label><input type="checkbox" '+(v.canRefresh?'checked':'disabled')+' value="'+esc(v.id)+'"><span>'+
+      esc(v.name)+' · '+v.kind+'<small>'+esc(message)+'</small></span></label>'
+  }).join('')
+  buttons.innerHTML=(data.offset?b('updates-'+(data.offset-25),null,'Previous'):'')+
+    '<small>'+(data.offset+1)+'–'+end+' of '+data.total+'</small>'+
+    (end<data.total?b('updates-'+end,null,'Next'):'')+'<div class="spacer"></div>'+b('applyUpdates',null,'Refresh selected','primary')
+  const button=buttons.querySelector('[data-action="applyUpdates"]')
+  list.onchange=()=>{
+    const count=list.querySelectorAll(':checked').length
+    button.disabled=!count
+    button.querySelector('span').textContent='Refresh selected ('+count+')'
+  }
+  list.onchange()
+  list.scrollTop=0
+  if(!dialog.open)dialog.showModal()
+}
+
 export function drawings(s){
   const items=s.plan.features.filter(f=>display(f)&&(f.name+' '+f.kind+' '+f.note+' '+(f.category||'')+' '+(f.group?.title||'')).toLowerCase().includes(s.filter.toLowerCase()))
   $('#drawings').innerHTML=['review','draft','accepted'].map(status=>{

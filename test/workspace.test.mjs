@@ -18,6 +18,7 @@ after(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
 })
 const { openWorkspace } = await import('../src/workspace.mjs')
+const {reviewUpdates}=await import('../src/plan.mjs')
 const {networkReport}=await import('../src/network-report.mjs')
 const {loadCity}=await import('../src/base.mjs')
 
@@ -353,6 +354,59 @@ function revise(id,alter){
   const edges=JSON.parse(readFileSync(file))
   writeFileSync(file,JSON.stringify(alter(edges)))
 }
+
+test('review refresh preview is read-only and selected checks are one player decision',t=>{
+  activate('older')
+  const {apply,db,reject}=fixture(t)
+  const source=apply(ink)
+  const s=apply(batch({...route,sourceId:source.focus},dock,dock),'agent')
+  activate('latest')
+  const before=db.state(),copy=structuredClone(before)
+  const report=reviewUpdates(loadCity(),before)
+  assert.deepEqual(before,copy)
+  assert.equal(report.total,3)
+  assert.equal(report.items[0].checks.previous,s.features[1].analysis.issueCount)
+  assert.equal(report.items[1].checks,null)
+  assert.ok(report.items.every(v=>v.canRefresh))
+  const ids=report.items.slice(0,2).map(v=>v.id)
+  const action={op:'refreshReviews',ids}
+  reject(action,/only/i,'agent')
+  reject({...action,ids:[...ids,source.focus]},/pending/)
+  reject({...action,ids:ids.concat(ids)},/distinct/)
+  const checked=apply(action)
+  assert.equal(checked.revision,before.revision+1)
+  assert.deepEqual(statuses(checked),['draft','review','review','review'])
+  assert.deepEqual(checked.features.map(f=>f.snapshot),['older','latest','latest','older'])
+  assert.deepEqual(checked.features[1].cubics,s.features[1].cubics)
+  assert.deepEqual(checked.features[1].group,s.features[1].group)
+  assert.equal(checked.features[1].sourceId,source.focus)
+  assert.equal(reviewUpdates(loadCity(),checked).total,1)
+  reject(action,/earlier/)
+  assert.deepEqual(apply({op:'undo'}).features,before.features)
+})
+
+test('unmatched ties stay blocked even when a refresh requests dropped ties',t=>{
+  activate('old-host')
+  const {apply,db,reject}=fixture(t)
+  const s=apply(batch(dock,{...route,points:[[-150,1],[-200,115]],radius:5}),'agent')
+  revise('absent-host',([first,...rest])=>rest)
+  const report=reviewUpdates(loadCity(),db.state())
+  assert.equal(report.items[1].canRefresh,false)
+  assert.match(report.items[1].reason,/moved|disappeared/i)
+  reject({op:'refreshReviews',ids:s.features.map(f=>f.id),dropTies:true},/moved|disappeared/i)
+  assert.deepEqual(db.state().features,s.features)
+})
+
+test('older review pages stay bounded',t=>{
+  activate('prior')
+  const {apply,db}=fixture(t)
+  for(let i=0;i<3;i++)apply(batch(...Array(10).fill(dock)),'agent')
+  activate('today')
+  const city=loadCity(),s=db.state()
+  assert.equal(reviewUpdates(city,s).items.length,25)
+  assert.equal(reviewUpdates(city,s,25).items.length,5)
+  assert.throws(()=>reviewUpdates(city,s,-1),/offset/)
+})
 
 test('recheck preserves design and rematches a reordered and reversed host without approving', t=>{
   activate('old-layout')

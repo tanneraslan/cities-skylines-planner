@@ -145,6 +145,38 @@ export function legacy(city,doc){
     return validateShape(city,persisted.parse(f))
   })
 }
+function refreshChecks(city,features,f,dropTies=false){
+  if(!['accepted','draft','review'].includes(f.status)||f.snapshot===city.id)
+    throw Error('Select an earlier active drawing to recheck.')
+  if(dropTies)delete f.snaps
+  else rematch(city,f)
+  f.snapshot=city.id
+  validateShape(city,f)
+  if(f.cubics){
+    verifyTies(city,features,f)
+    f.analysis=checkRoute(city,features,f)
+  }
+}
+
+export function reviewUpdates(city,state,offset=0){
+  if(!Number.isSafeInteger(offset)||offset<0)throw Error('Use a nonnegative page offset.')
+  const older=state.features.filter(f=>f.status==='review'&&f.snapshot!==city.id)
+  const items=older.slice(offset,offset+25).map(f=>{
+    const item={id:f.id,name:f.name,kind:f.kind,group:f.group?.title}
+    try{
+      const copy=structuredClone(f)
+      refreshChecks(city,state.features.map(v=>v===f?copy:v),copy)
+      const checks=f.cubics?{
+        previous:f.analysis?.issueCount??null,current:copy.analysis.issueCount,
+        codes:[...new Set(copy.analysis.issues.map(issue=>issue.code))],
+        ties:copy.snaps?.filter(Boolean).length??0
+      }:null
+      return {...item,canRefresh:true,checks}
+    }catch(error){return {...item,canRefresh:false,reason:error.message}}
+  })
+  return {snapshot:city.id,revision:state.revision,total:older.length,offset,items}
+}
+
 function proposeGroup(city,features,action,author){
   const {title,items}=groupSchema.parse(action)
   const sources=items.map(item=>item.sourceId).filter(Boolean)
@@ -198,6 +230,14 @@ export function mutate(city,current,action,author='player'){
       f.analysis=checkRoute(city,features,f)
     }
     features.push(validateShape(city,f));focus=f.id
+  }else if(action.op==='refreshReviews'){
+    const ids=z.array(id).min(1).max(25).parse(action.ids)
+    if(new Set(ids).size!==ids.length)throw Error('Choose distinct proposals.')
+    for(const item of ids){
+      const f=features.find(v=>v.id===item)
+      if(f?.status!=='review')throw Error('Only pending proposals can be refreshed together.')
+      refreshChecks(city,features,f)
+    }
   }else if(action.op==='proposeGroup'){
     const proposals=proposeGroup(city,features,action,author)
     features.push(...proposals);focus=proposals[0].id
@@ -243,16 +283,7 @@ export function mutate(city,current,action,author='player'){
     const f=features.find(f=>f.id===action.id)
     if(!f)throw Error('Unknown feature.')
     if(action.op==='recheck'){
-      if(!['accepted','draft','review'].includes(f.status)||f.snapshot===city.id)
-        throw Error('Select an earlier active drawing to recheck.')
-      if(action.dropTies===true)delete f.snaps
-      else rematch(city,f)
-      f.snapshot=city.id
-      validateShape(city,f)
-      if(f.cubics){
-        verifyTies(city,features,f)
-        f.analysis=checkRoute(city,features,f)
-      }
+      refreshChecks(city,features,f,action.dropTies===true)
       focus=f.id
     }else if(action.op==='edit'){
       const changes=z.object({...details,name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)

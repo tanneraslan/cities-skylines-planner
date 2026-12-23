@@ -66,6 +66,14 @@ Choose **Recheck on this save** to resample a drawing without moving a control o
 
 A moved or split host, multiple matches, an earlier export that lacks the original curve, and incompatible deck heights require inspection. **Drop ties & recheck** removes the explicit ties after confirmation. Exact endpoint contacts may still appear as automatic joins in the graph. Inspect the new endpoints or fit a replacement route before accepting. A recheck updates only the selected drawing. Linked source sketches remain intact. The agent still cannot accept, recheck or detach anything through MCP.
 
+## After an autosave
+
+**Plans → Check older proposals** previews pending drawings from earlier saves, 25 per page. A route shows its previous and current warning counts and current warning codes. Pins, transit lines and areas receive shape checks only. Revisit access, water and suitability using a region survey. Equal warning counts can still mean different risks.
+
+The preview rematches saved ties on copies. A missing, ambiguous or incompatible connection disables that row and explains why. Review the individual drawing before deciding whether to change it. Selecting **Refresh selected** runs the checks again and records the selected page items in one undoable revision. It keeps all items in review. It cannot drop ties, change coordinates, accept, dismiss or update sources. A newer save, another edit or a failed check cancels the whole write.
+
+MCP can call `review_updates` with an optional `offset` for the same read-only preview. `canRefresh` means the checks ran, including preserving any explicit ties. It makes no claim about constructability. Compare each response's snapshot and revision before combining pages.
+
 ## Previewing related proposals
 
 For a pending route in a [review set](proposal-groups.md), **Check route with set** simulates the decision on copies, then computes connectivity and interior crossings against that same network. This includes other roads and rails in the set and excludes the sources they would replace. The operation leaves SQLite and undo history unchanged. Use `network_junctions` with `focusId` and `includeGroup: true` over MCP. The default remains the individual route.
