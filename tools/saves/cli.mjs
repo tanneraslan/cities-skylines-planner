@@ -31,6 +31,7 @@ function report(status, m, skipped = 0) {
     (m.places ? ', ' + m.places.buildings + ' buildings, ' + m.places.stops + ' stops, ' +
       m.places.connections + ' outside connections' : '') +
     (m.lines ? ', ' + m.lines.count + ' lines' : '') +
+    (m.lines?.pathCount != null ? ' (' + m.lines.pathCount + ' lane paths)' : '') +
     (m.districts ? ', ' + m.districts.count + ' districts' : '') +
     (m.paths ? ', ' + m.paths.count + ' paths' : '') +
     (m.zoning ? ', ' + m.zoning.count + ' zoned cells' : '') +

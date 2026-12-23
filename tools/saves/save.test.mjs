@@ -250,6 +250,7 @@ test('v1 manifests with or without place and line files remain readable', async 
     { decodeFn, modifiedMs: 1 });
   assert.equal(manifest.places.count, 0);
   assert.equal(manifest.lines.count, 0);
+  assert.equal(manifest.lines.pathCount, 0);
   assert.equal(manifest.districts.count, 0);
   assert.equal(manifest.paths.count, 0);
   assert.equal(manifest.zoning.count, 0);

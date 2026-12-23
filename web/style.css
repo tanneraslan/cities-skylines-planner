@@ -76,6 +76,20 @@ svg.profile{display:block;width:100%;height:64px;background:#ebf1ed;border-radiu
 .audit form .row label{flex:1}
 .audit small{margin-bottom:10px}
 #auditResults button{width:100%;margin-bottom:6px;text-align:left}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:14px 0}
+.metrics>div{padding:9px 10px;background:#edf2ed;border-radius:7px}
+.metrics b{display:block;font-size:17px;margin-top:5px}
+.assetTabs{background:#e3ebe7;border-radius:9px;padding:3px}
+.assetTabs button{flex:1}
+#memberSearch input[type=checkbox]{width:auto}
+#memberSearch .row label{flex:1}
+#handoff{border:0;color:var(--ink);background:var(--paper);padding:20px 24px;width:min(540px,96vw);border-radius:15px;box-shadow:0 22px 65px #0b282c44;max-height:92dvh}
+#handoff::backdrop{background:#112e3580}
+#handoff textarea{min-height:58px;height:64px;resize:vertical}
+#viewPreview{width:100%;height:auto;max-height:30dvh;object-fit:contain;background:#d6e1d9;border-radius:8px}
+#handoff small{line-height:1.5;margin:12px 0}
+#viewReady{border-top:1px solid var(--border)}
+#handoff #viewPrompt{height:88px}
 #inspector input[type=checkbox]{width:auto;accent-color:var(--green)}
 #inspector input[type=color]{padding:2px;width:46px;height:37px}
 #inspector .row:has(#limit){display:grid;grid-template-columns:1fr auto}

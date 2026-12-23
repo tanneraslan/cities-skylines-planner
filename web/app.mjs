@@ -1,5 +1,6 @@
 import {sample,inside,featureBounds,extents,cubicOf} from '/spatial.mjs'
 import {makeMap,moveHandle,display} from './map.mjs'
+import {regionPanel,findMembers} from './explore.mjs'
 import {showAudit} from './audit.mjs'
 import {placesFor,stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
@@ -42,7 +43,7 @@ function choose(id,locate=false){
   $('#vertical').hidden=true
   $('#vertical').replaceChildren()
   $('#vertical').oninput=$('#vertical').onclick=null
-  s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=s.audit=null
+  s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=s.audit=s.region=null
   s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
   const f=selected()
   if(f){
@@ -69,7 +70,7 @@ async function openCity(){
     remember()
     s.city={...city,network,channels,places,transit,paths,zoning,utilities,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
     s.comparison=null;s.isolate=null;s.city.observedTransit=transit
-    s.plan=plan;s.inventory=null;s.query='';s.filter=''
+    s.plan=plan;s.members=null;s.inventory=null;s.query='';s.filter=''
     const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
     const custom=/cheboygan/i.test(city.cityName)
     s.views=[['Whole map',full],...(custom?[['River & downtown',[-2000,-4960,1350,-2100]],['South junction',[-2250,-2800,-370,-1150]],['Duncan Bay',[670,-5550,4750,-3070]]]:[['Built network',network.length?extents(network.flatMap(cubicOf)):full]])]
@@ -83,18 +84,18 @@ async function openCity(){
   }finally{loading=false}
 }
 async function poll(){
-  if(loading||busy||drag)return
+  if(loading||busy||drag||$('#handoff').open)return
   try{
     if(!s.city)return await openCity()
     const {revision,snapshot,watch}=await api('status')
     s.watch=watch
-    if(loading||busy||drag)return
+    if(loading||busy||drag||$('#handoff').open)return
     if(snapshot!==s.city.id||revision!==s.plan.revision){
       if(s.ink.length||s.buffer||s.vertical){sync('Update waiting');return}
       if(snapshot!==s.city.id){await openCity();toast('Loaded the new save.');return}
       const prev=s.plan,newPlan=await api('plan')
       if(prev!==s.plan||busy||s.buffer||s.ink.length||s.vertical||newPlan.snapshot!==s.city.id)return
-      s.audit=s.topo=null
+      s.audit=s.topo=s.region=null
       s.plan=newPlan
       const newReview=s.plan.features.some(f=>f.status==='review'&&!prev.features.some(a=>a.id===f.id))
       if(newReview)toast('New proposal. Open Plans to review it.')
@@ -158,6 +159,36 @@ function download(doc){
 async function handle(action){
   if(!s.city||busy||loading)return
   const f=selected(),[type,key,j]=action.split('-')
+  if(action==='packages'||action==='byBuilding'){s.byBuilding=action==='byBuilding';sidebar(s);return}
+  if(type==='members')return findMembers(s,api,Number(key))
+  if(type==='memberPin'){
+    if(s.buffer||s.ink.length||s.vertical)return toast('Finish the current drawing first.')
+    const a=s.members.matches[Number(key)]
+    switchTool('pin')
+    preset={name:a.name.slice(0,120),note:a.packageName+' · '+a.packageId+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+'. Confirm placement and access in game.'}
+    return
+  }
+  if(action==='surveyView'||action==='survey'){
+    if(s.ink.length||s.buffer||s.vertical)return toast('Finish the drawing before surveying.')
+    const v=action==='surveyView',bounds=s.city.bounds
+    const [x,y]=map.world([0,0]),[r,t]=map.world([canvas.clientWidth,canvas.clientHeight])
+    const bbox=[Math.max(bounds.minX,x),Math.max(-bounds.maxZ,y),Math.min(bounds.maxX,r),Math.min(-bounds.minZ,t)]
+    const data=await api('region?'+new URLSearchParams(v?{bbox:bbox.join(',')}:{id:f.id}))
+    if(data.snapshot!==s.city.id||data.revision!==s.plan.revision||s.buffer||s.vertical||s.ink.length||selected()!==f)return toast('Map changed. Try the survey again.')
+    if(v)choose(null)
+    s.region=data
+    regionPanel(data,v?'Visible area':f.name);map.redraw();return
+  }
+  if(action==='surveyFit'&&s.region)return map.fit(s.region.bounds,1.4,true)
+  if(type==='surveyPoint'&&s.region){
+    const [x,y]=s.region.access[key]?.point??s.region.terrain[key]
+    map.fit([x-140,y-140,x+140,y+140],1.25,true);return
+  }
+  if(action==='agent'){
+    if(s.buffer||s.vertical||s.ink.length)return toast('Finish or cancel your drawing before sharing the map.')
+    const {openHandoff}=await import('./handoff.mjs')
+    return openHandoff(s,map,canvas,api)
+  }
   if(action==='export'){
     const doc={format:'city-plan/1',city:s.plan.city,bounds:s.city.bounds,revision:s.plan.revision,snapshot:s.city.id,features:s.plan.features}
     if(s.buffer||s.ink.length)doc.unfinished={...(s.buffer||{kind:s.tool,points:s.ink}),name:$('#name')?.value,note:$('#note')?.value}
@@ -299,13 +330,13 @@ document.addEventListener('click',e=>{
   if(b)run(handle(b.dataset.action))
 })
 $('#toggle').onclick=()=>document.body.classList.toggle('fold')
-$('#commands').innerHTML=button('undo','undo-2','','','Undo')+button('redo','redo-2','','','Redo')+button('import','upload','Import')+button('export','download','Export')+button('overlay','layers','Overlay','', 'Export accepted plans as transparent PNG')
+$('#commands').innerHTML=button('undo','undo-2','','','Undo')+button('redo','redo-2','','','Redo')+button('agent','message-square','Agent view')+button('import','upload','Import')+button('export','download','Export')+button('overlay','layers','Overlay','', 'Export accepted plans as transparent PNG')
 $('#zoom').innerHTML=button('plus','plus','','','Zoom in')+button('minus','minus','','','Zoom out')+button('full','maximize','','','Fit map')
 $('#contents').oninput=e=>{
   if(e.target.id==='opacity'){s.opacity=Number(e.target.value);map.redraw();remember()}
   if(e.target.id==='filter'){s.filter=e.target.value;drawings(s)}
 }
-$('#contents').onsubmit=e=>{e.preventDefault();run(search())}
+$('#contents').onsubmit=e=>{e.preventDefault();run(e.target.id==='memberSearch'?findMembers(s,api):search())}
 $('#inspector').onchange=e=>{if(e.target.id==='vehicle')$('#routeColor').value=modes[e.target.value][1]}
 $('#inspector').onsubmit=async e=>{
   e.preventDefault()
@@ -425,6 +456,7 @@ canvas.onpointerup=e=>{
 }
 canvas.ondblclick=()=>{if(s.ink.length>1)finish()}
 document.addEventListener('keydown',e=>{
+  if($('#handoff').open)return
   if(e.key==='Escape'){drag=null;run(handle('cancel'));return}
   if(e.target.matches('input,textarea,select'))return
   if(e.key==='Enter'&&s.ink.length&&!s.buffer)finish()

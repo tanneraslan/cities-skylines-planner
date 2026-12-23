@@ -54,6 +54,10 @@ codex mcp get city_planner
 
 The helper generates an ignored, project-only `.codex/config.toml` with absolute paths. It preserves an existing config and prints a block to merge when needed. Open a fresh trusted project session so it can discover the stdio server. No user-wide config or trust settings are changed. For other clients run `node` with the absolute path to `src/mcp.mjs`. Keep stdout reserved for MCP. Client configuration is covered in [Codex MCP](https://developers.openai.com/codex/mcp/) and [project configuration](https://developers.openai.com/codex/config-basic/).
 
+To show a chat exactly which place you mean, select a drawing or frame the map. Choose **Agent view → Share with MCP → Copy prompt**. Paste the prompt into a connected chat. The [Agent view guide](docs/agent-view.md) covers image sharing, stale views and clearing the local preview.
+
+Select an area and choose **Survey this area** to inspect [terrain, access and utilities](docs/region.md). **Layers → Survey visible area** works without a drawing. **Assets → Buildings** searches eligible packages by [building name, review terms or lot dimensions](docs/building-search.md).
+
 Try *“Find my newest draft called Harbor lead. Check the approaches against saved rail and water, explain the risks, and propose a smoother alternative for review. Keep the elevated main intact.”* For feedback alone, ask the agent to run a read-only check. The [tool guide](docs/HANDOFF.md) gives the coordinate contract and a worked example.
 
 ## Verify and protect data

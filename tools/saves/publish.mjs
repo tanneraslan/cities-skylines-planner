@@ -7,7 +7,7 @@ import { decode } from './decode.mjs';
 const schema = 1;
 const sha = data => createHash('sha256').update(data).digest('hex');
 const saveID = (city, data) => createHash('sha256')
-  .update(JSON.stringify(['planner-save-v1-utilities-1', city])).update(data).digest('hex').slice(0, 32);
+  .update(JSON.stringify(['planner-save-v1-routepaths-1', city])).update(data).digest('hex').slice(0, 32);
 
 export async function current(out) {
   try {
@@ -104,7 +104,7 @@ export async function publish(out, { cityName, data }, {
     prefabs: { count: prefabs.length },
     places: { count: places.length, buildings: places.filter(p => p.kind === 'building').length,
       stops: places.filter(p => p.kind === 'stop').length, connections: places.filter(p => p.kind === 'connection').length },
-    lines: { count: lines.length },
+    lines: { count: lines.length, pathCount: lines.filter(line => line.path).length },
     districts: { count: districts.length },
     zoning: { count: zoning.count },
     utilities: { count: utilities.length, power: utilities.filter(e => e.kind === 'power').length,

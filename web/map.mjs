@@ -216,6 +216,14 @@ export function makeMap(canvas,state){
     for(const n of state.topo?.junctions||[])dot(n.point,'#1a7368',4)
     for(const n of state.topo?.issues||[])if(n.point)dot(n.point,'#d45226',5)
     for(const c of state.topo?.intersections?.crossings||[])dot(c.point,c.status==='separated'?'#1a7368':'#ac3643',4)
+    if(state.region&&!buffer){
+      const {bounds:[x,y,r,b],terrain,access,id}=state.region
+      if(!id)stroke(path({kind:'area',points:[[x,y],[r,y],[r,b],[x,b]]}),'#125a51',2,[6,4])
+      for(const [point,text,color] of [[terrain.low,'Low','#236bac'],[terrain.high,'High','#9a4722'],[access.road?.point,'Road','#145c54'],[access.rail?.point,'Rail','#754789']]){
+        if(!point)continue
+        dot(point,color,5);label([point[0],point[1]-12/z],text,color)
+      }
+    }
     if(state.audit&&!buffer){
       const a=state.audit
       for(const key of ['left','right'])if(a.samples.length>1)

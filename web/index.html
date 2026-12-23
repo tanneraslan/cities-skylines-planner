@@ -22,4 +22,14 @@
 <div id="vertical" class="float" hidden></div>
 <div id="toast" role="status" hidden></div>
 </section></main>
+<dialog id="handoff" aria-labelledby="viewTitle">
+<div class="row"><h2 id="viewTitle">Agent view</h2><div class="spacer"></div><form method="dialog"><button aria-label="Close agent view">Close</button></form></div>
+<p id="viewSubject"></p>
+<canvas id="viewPreview" aria-label="Map preview for MCP"></canvas>
+<label>Planning question (optional)<textarea id="viewQuestion" maxlength="1200" placeholder="Could a double-track approach fit between the canal and this street?"></textarea></label>
+<small>Only this map image, bounds, layer settings, selected item ID and question are saved locally. Connected MCP clients can request the view until you clear or replace it. No chat message is sent here.</small>
+<div class="row"><button class="primary" id="shareView">Share with MCP</button><button id="clearView">Clear shared view</button></div>
+<p id="viewStatus" role="status"></p>
+<div id="viewReady" hidden><label>Paste into a connected chat<textarea id="viewPrompt" readonly></textarea></label><button id="copyView" class="outline">Copy prompt</button></div>
+</dialog>
 <script type="module" src="/app.mjs"></script></body></html>

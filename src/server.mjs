@@ -1,3 +1,6 @@
+import {survey} from './survey.mjs'
+import {searchBuildings} from './building-search.mjs'
+import {getView,setView} from './agent-view.mjs'
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
 import { join, extname,resolve } from 'node:path'
@@ -16,7 +19,7 @@ const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.sv
 function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
-  if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
   if(/^\/(spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
@@ -42,16 +45,34 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       }
       if(!path.startsWith('/api/'))return send(404,{error:'Unknown route.'})
       if(req.headers['x-planner']!=='1')return send(403,{error:'Use the planner client.'})
-      if(req.method==='POST'&&path==='/api/edit'){
+      if(req.method==='POST'&&(path==='/api/edit'||path==='/api/agent-view')){
         if(req.headers['content-type']!=='application/json')return send(415,{error:'Expected JSON.'})
         const chunks=[];let n=0
         for await(const c of req){n+=c.length;if(n>16000000)return send(413,{error:'Plan is too large.'});chunks.push(c)}
-        return ok(workspace.apply(JSON.parse(Buffer.concat(chunks).toString())))
+        const input=JSON.parse(Buffer.concat(chunks).toString())
+        if(path==='/api/agent-view'){
+          const m=readManifest()
+          return ok(setView(m,workspace.state(m),input))
+        }
+        return ok(workspace.apply(input))
       }
       if(req.method!=='GET')return send(405,{error:'Unsupported request.'})
       const m=readManifest()
+      if(path==='/api/agent-view')return ok({shared:getView(m,workspace.state(m))})
       if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch})
       if(path==='/api/plan')return ok(workspace.state(m))
+      if(path==='/api/region'){
+        const q=url.searchParams
+        const input={id:q.get('id')??undefined}
+        if(q.has('bbox'))input.bbox=q.get('bbox').split(',').map(Number)
+        return ok(survey(m,workspace.state(m),input))
+      }
+      if(path==='/api/buildings'){
+        const input=Object.fromEntries(url.searchParams)
+        for(const key of ['width','depth','limit','offset'])if(key in input)input[key]=Number(input[key])
+        if('rotate' in input)input.rotate=input.rotate==='true'
+        return ok(await searchBuildings(input))
+      }
       if(path==='/api/corridor'){
         const p=workspace.state(m),q=url.searchParams
         const f=p.features.find(a=>a.id===q.get('id'))

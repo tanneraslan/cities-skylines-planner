@@ -102,6 +102,34 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   const ctx=await read('planner_context',{status:'draft'})
   assert.equal(ctx.features[0].id,draft.focus)
   const sourceId=draft.focus
+  function share(view){
+    const script=[
+      "import {setView} from './src/agent-view.mjs'",
+      "import {readManifest} from './src/base.mjs'",
+      "import {openWorkspace} from './src/workspace.mjs'",
+      "const w=openWorkspace()",
+      "console.log(JSON.stringify(setView(readManifest(),w.state(),JSON.parse(process.argv[1]))))",
+      "w.close()"
+    ].join('\n')
+    return JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script,JSON.stringify(view)],{cwd,env:{...process.env,...env},encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true}))
+  }
+  const view={selection:sourceId,question:'Can this connect?',width:2,height:1,bbox:[-750,0,-420,165],layers:['rails'],
+    importedRoutes:false,comparison:false,snapshot:ctx.snapshot,revision:ctx.revision,rgba:Buffer.from([0,0,0,255,255,255,255,255]).toString('base64')}
+  const shared=share(view).shared
+  const image=await client.callTool({name:'get_map_view',arguments:{}})
+  assert.equal(image.content[1].mimeType,'image/png')
+  assert.equal(Buffer.from(image.content[1].data,'base64').readUInt32BE(16),2)
+  assert.equal((await read('get_map_view',{includeImage:false})).shared.question,view.question)
+  const region=await read('survey_region',{sharedView:true})
+  assert.equal(region.viewId,shared.id)
+  assert.deepEqual(region.bounds,view.bbox)
+  assert.ok(region.terrain.samples>5)
+  await reject('survey_region',{bbox:view.bbox,sharedView:true},/choose one/i)
+  await reject('search_buildings',{query:'Roundhouse'},/city snapshot/i)
+  assert.equal((await read('planner_context')).sharedView.selection,sourceId)
+  assert.equal((await read('planner_context')).sharedView.png,undefined)
+  assert.throws(()=>share({...view,rgba:'abcd'}))
+  assert.throws(()=>share({clear:true,id:'old'}))
   const check=await read('check_alignment',{kind:'rail',sourceId,radius:0})
   assert.equal(check.revision,draft.revision)
   assert.ok(check.analysis.length>100 && check.cubics.length)
@@ -114,6 +142,10 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   const result=await read('propose_feature',input)
   assert.equal(result.revision,draft.revision+1)
   const id=result.proposal.id
+  assert.equal((await read('planner_context')).sharedView.stale,true)
+  assert.throws(()=>share(view))
+  share({clear:true,id:shared.id})
+  assert.equal((await read('planner_context')).sharedView,null)
   const audit=await read('route_corridor',{id,halfWidth:7,minRadius:50})
   assert.equal(audit.summary.halfWidth,7)
   assert.equal(audit.summary.waterLength,0)

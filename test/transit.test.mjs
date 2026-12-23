@@ -37,6 +37,20 @@ test('saved observations respect Z, route order, unlinked bends and cargo filter
   layers.type_ship=false
   assert.equal(showLine({layers},line),false)
 })
+test('complete paths follow saved lane curves and stops retain their independent boarding positions',()=>{
+  const outward=[0,100,0,30,100,40,60,100,40,100,100,0]
+  const inward=[100,100,0,60,100,-40,30,100,-40,0,100,0]
+  const line={id:'loop',type:'tram',waypoints:[{pos:[0,100,10],place:0},{pos:[100,100,10],place:1}],
+    path:[{from:0,to:1,cubics:[outward]},{from:1,to:0,cubics:[inward]}]}
+  const [f]=fromWaypoints([line],[{prefab:'A'},{prefab:'B'}])
+  assert.equal(f.approximate,false)
+  assert.equal(f.curves[0][1][1],-40)
+  assert.ok(f.curveLength>200)
+  assert.deepEqual(stopPoints(f).map(s=>s.point),[[0,-10],[100,-10]])
+  inward[0]=120
+  assert.equal(fromWaypoints([line],[])[0].approximate,true)
+})
+
 test('merging nearby symbols on screen does not collapse the stops themselves',()=>{
   const a=stopPoints(example)[0],b={...a,line:{...example,id:'other'},point:[10,-30]}
   const close=stopGroups([a,b],p=>p,14)

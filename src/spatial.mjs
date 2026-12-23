@@ -21,7 +21,7 @@ export function extents(pts){
   return pts.reduce(([x0,y0,x1,y1],[x,y])=>[Math.min(x0,x),Math.min(y0,y),Math.max(x1,x),Math.max(y1,y)],[Infinity,Infinity,-Infinity,-Infinity])
 }
 export function intersects(a,b){return a[0]<=b[2]&&b[0]<=a[2]&&a[1]<=b[3]&&b[1]<=a[3]}
-export function featureBounds(f){return extents(f.cubics?.length?f.cubics.flat():f.points)}
+export function featureBounds(f){if(f.curves?.length)return extents(f.curves.flat().concat(f.transport?.stops?.flatMap(s=>s.point?[s.point]:[])??[]));return extents(f.cubics?.length?f.cubics.flat():f.points)}
 export function legacyToPlan(p,bounds){
   const {minX,maxX,minZ,maxZ}=bounds
   return [minX+(p[0]-109)*(maxX-minX)/1064,-maxZ+(p[1]-62)*(maxZ-minZ)/1066]

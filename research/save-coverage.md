@@ -30,7 +30,7 @@ Use relative paths exactly as for the other files. Missing optional files in a l
 
 **Lines.** Each record has `id, prefab, number, color, type, cargo, waypoints`. The ID is local to a snapshot. Numbers can repeat between modes. The RGB display color comes from the first three saved color bytes. Mode hints are bus, metro, tram, train, ship, ferry, air, freight or other. They come from the internal line prefab name. Custom names can need additional mappings. A cargo ship keeps type `ship` with `cargo: true`.
 
-Each waypoint has `pos` and `place`. A non-null place is a zero-based index into this revision's entire places array. Accept zero as a valid index. A waypoint can be a routing aid with no stop. Maintain order and preserve gaps in associations. Draw stop markers or an explicitly schematic line. **The ordered waypoints do not recover the road, track or shipping path between them.** Do not use straight joins for grade, line length, platform access or service analysis. Route buffers and curve elements in the observed files lack directly serialized geometry. Route reconstruction needs additional validated path and lane decoding or an in-game exporter.
+Each waypoint has `pos` and `place`. A non-null place is a zero-based index into this revision's entire places array. Accept zero as a valid index. A waypoint can be a routing aid with no stop. Current snapshots can also include a complete [saved lane path](routepaths.md) reconstructed from the route's pathfinding records. Draw its ordered cubics when present and keep boarding symbols at their saved waypoint locations. Otherwise show a clearly schematic waypoint line. Do not use straight joins for grade, line length, platform access or service analysis.
 
 ## Evidence and safeguards
 

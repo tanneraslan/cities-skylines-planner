@@ -71,7 +71,7 @@ export function drawServices(ctx,s,screen,z,w,h,redraw){
   if(l.stops){
     for(const group of grouped){
       const {x,y}=group,n=group.lines.size,transfer=n>1
-      if(!transfer&&z<.105&&!l.reach)continue
+      if(!transfer&&z<.105&&!l.reach&&!s.isolate)continue
       const r=transfer?6:3.8
       if(l.reach){
         const circle=new Path2D();circle.arc(x,y,400*z,0,Math.PI*2)
@@ -102,7 +102,7 @@ export function drawServices(ctx,s,screen,z,w,h,redraw){
     ctx.font='600 11px "Segoe UI", sans-serif'
     ctx.textAlign='left'
     if(l.stops)for(const g of grouped.sort((a,b)=>b.lines.size-a.lines.size)){
-      if(z<.3&&g.lines.size<2)continue
+      if(z<.3&&g.lines.size<2&&!s.isolate)continue
       const name=g.members[0].name.slice(0,38),width=ctx.measureText(name).width+5
       for(const [x,y] of [[g.x+9,g.y-10],[g.x-width-9,g.y-10],[g.x+9,g.y+10]]){
         if(!canLabel(x,y-8,width,16))continue
@@ -114,7 +114,7 @@ export function drawServices(ctx,s,screen,z,w,h,redraw){
   const plans=s.plan.features.filter(f=>f.kind==='pin'&&f.service&&l[f.status]&&(!f.author||f.author!=='legacy'||l.legacy)).map(f=>({id:f.id,point:s.buffer?.id===f.id?s.buffer.points[0]:f.points[0],service:f.service,name:f.name,feature:f}))
   const drawn=new Set()
   for(const p of [...plans,...s.city.markers]){
-    if(!l.facilities||l['svc_'+p.service]===false)continue
+    if(s.isolate||!l.facilities||l['svc_'+p.service]===false)continue
     const [x,y]=screen(p.point)
     if(!onScreen([x,y]))continue
     const key=Math.floor(x/18)+'/'+Math.floor(y/18)

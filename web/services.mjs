@@ -13,13 +13,13 @@ export function serviceTab(s){
   const types=new Set(lines.map(f=>f.transport.type))
   const places=s.city.markers.concat(s.plan.features.filter(f=>f.service&&!['archived','declined'].includes(f.status)))
   return '<h3>Transport</h3>'+b('tool-transit','bus','Plan a line','primary')+
-    (s.isolate?b('showall',null,'Show all lines','outline'):'')+
+    (s.isolate?b('showall',null,'Restore lines & markers','outline'):'')+
     toggle(s,'lines','Route lines','#087765',lines.length)+toggle(s,'stops','Stops & transfers','#315c76')+
     toggle(s,'reach','400 m radius','#91bbc1')+(s.layers.reach?'<small>Straight-line distance from visible stops. Rivers and barriers are ignored.</small>':'')+
     toggle(s,'cargo','Cargo routes','#83523a')+toggle(s,'tracks','Tram tracks','#7065ae',n)+
     '<small>Track shows saved street infrastructure. Turn on streets to see it.</small>'+
     (lines.length?'<h3>By mode</h3>'+Array.from(types).map(t=>toggle(s,'type_'+t,modes[t][0],modes[t][1],lines.filter(f=>f.transport.type===t).length)).join('')+
-    '<h3>Lines</h3>'+lines.map(f=>'<button class="tile routeCard" data-action="'+(f.status?'select-':'route-')+esc(f.id)+'">'+badge(f.transport)+'<strong>'+esc(f.name)+'</strong><small>'+esc(f.status|| (s.city.demo?'Example':f.approximate?'Saved waypoints':'Export'))+' · '+f.transport.stops.length+' stops</small></button>').join(''):
+    '<h3>Lines</h3>'+lines.map(f=>'<button class="tile routeCard" data-action="'+(f.status?'select-':'route-')+esc(f.id)+'">'+badge(f.transport)+'<strong>'+esc(f.name)+'</strong><small>'+esc(f.status|| (f.savedPath?'Saved lane path':f.approximate?'Saved waypoints':f.curves?'Export':'Example'))+' · '+f.transport.stops.length+' stops</small></button>').join(''):
     '<p>No routes in this view. Plan stops and bends with the bus tool.</p>')+
     (lines.some(f=>f.approximate)?'<p>Dashed saved routes join waypoints in order. Vehicle paths may differ.</p>':'')+
     '<h3>Map export</h3>'+b('mapview','upload','Open .cs2map','outline')+
@@ -59,7 +59,7 @@ export function itinerary(f){
   const t=f.transport
   return '<p>'+badge(t)+' '+esc(modes[t.type][0])+(t.cargo?' · Cargo':'')+' · '+units(f.curveLength??lengthOf(f.points))+' · '+t.stops.length+' stops</p>'+
     (f.approximate?'<div class="notice">Saved waypoint order. Lines between waypoints are approximate.</div>':'')+
-    (f.curves?'<p>Stops appear in file order. Travel order is unavailable.</p>':'')+
+    (f.savedPath?'<p>Saved lane path in travel order. Stop markers show boarding points and may sit away from the vehicle path.</p>':f.curves?'<p>Stops appear in file order. Travel order is unavailable.</p>':'')+
     '<div class="row">'+b('isolate',null,'Isolate','outline')+b('showall',null,'Show all','outline')+'</div>'+
     '<div class="stopList">'+stopPoints(f).map(({name},i)=>'<button class="stop" style="border-color:'+t.color+'" data-action="station-'+i+'">'+(i+1)+' · '+esc(name)+'</button>').join('')+'</div>'
 }

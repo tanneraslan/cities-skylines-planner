@@ -1,4 +1,5 @@
 import { check } from './archive.mjs';
+import { attachRoutePaths } from './routepaths.mjs';
 
 // Only a TransportStop carrying one of these tags is a transit/transport stop.
 // Mailboxes, bicycle parking and work markers also carry the generic component.
@@ -141,6 +142,7 @@ export function linesOf(archetypes, columns, lookup, { places, stopIndex }) {
     check(line.waypoints.every((item, i) => item.order === i), 'Non-contiguous transport waypoints');
     line.waypoints = line.waypoints.map(({ pos, place }) => ({ pos, place }));
   }
+  attachRoutePaths(byEntity, archetypes, columns);
   return [...byEntity.values()];
 }
 

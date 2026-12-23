@@ -1,3 +1,5 @@
+import {cubicOf} from './spatial.mjs'
+import {measureChain} from './geometry/curves.mjs'
 // All route polylines use [east,south] metres. The same display model is used for
 // editable proposals and read-only transit observations.
 export const modes={
@@ -69,6 +71,26 @@ export function lotOutline(p){
     cx+4*(width*a*ax+depth*b*bx),-cz+4*(width*a*ay+depth*b*by)
   ])
 }
+function verifiedPath(l,points,stops){
+  if(!l.path?.length||l.path.length!==points.length)return null
+  const curves=[]
+  let curveLength=0
+  for(const [i,leg] of l.path.entries()){
+    if(leg.from!==i||leg.to!==(i+1)%points.length||!leg.cubics?.length)return null
+    for(const row of leg.cubics){
+      if(!Array.isArray(row)||row.length!==12||!row.every(Number.isFinite))return null
+      const c=cubicOf({pts:row})
+      const prior=curves.at(-1)?.[3]
+      if(prior&&Math.hypot(prior[0]-c[0][0],prior[1]-c[0][1])>.01)return null
+      curveLength+=measureChain([c])
+      curves.push(c)
+    }
+  }
+  const start=curves[0][0],end=curves.at(-1)[3]
+  if(Math.hypot(start[0]-end[0],start[1]-end[1])>.01)return null
+  for(const stop of stops)stop.point=points[stop.index]
+  return {curves,curveLength,savedPath:true,points:curves.map(c=>c[0]),approximate:false}
+}
 export function fromWaypoints(lines,places){
   return lines.filter(l=>l.waypoints.length>1).map(l=>{
     const type=Object.hasOwn(modes,l.type)?l.type:'other'
@@ -78,6 +100,7 @@ export function fromWaypoints(lines,places){
       if(places[place])stops.push({index,name:places[place].prefab||'Stop '+(index+1)})
       return [pos[0],-pos[2]]
     })
-    return {kind:'transit',id:l.id,points,approximate:true,name:modes[type][0]+' '+code,transport:{type,color,code,cargo:l.cargo,stops}}
+    const path=verifiedPath(l,points,stops)
+    return {kind:'transit',id:l.id,points,approximate:true,...(path||{pathReason:l.pathReason}),name:modes[type][0]+' '+code,transport:{type,color,code,cargo:l.cargo,stops}}
   })
 }

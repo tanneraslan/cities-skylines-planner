@@ -74,7 +74,7 @@ test('waypoints sort by index within their actual line and only link colocated s
   const places = { stopIndex: new Map([[50, 0]]), places: [{ pos: [0, 0, 0] }] };
   const [ship, metro] = linesOf(data, columns, lookup, places);
   assert.deepEqual(ship, {
-    id: 'line-20', prefab: 'Cargo Ship Route', number: 10, type: 'ship', cargo: true,
+    id: 'line-20', prefab: 'Cargo Ship Route', number: 10, type: 'ship', cargo: true, pathReason: 'missing-segments',
     color: '#00FF22', waypoints: [{ pos: [0, 0, 0], place: 0 }, { pos: [0, 0, 1], place: null }],
   });
   assert.equal(metro.type, 'metro');

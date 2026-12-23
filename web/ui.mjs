@@ -1,3 +1,4 @@
+import {buildingForm,buildingResults} from './explore.mjs'
 import {auditForm} from './audit.mjs'
 import {display,units,colors,zoneColors} from './map.mjs'
 import {analyzeDesign} from '/geometry/index.mjs'
@@ -35,7 +36,7 @@ function layerReport(c){
   const counts={'Terrain':c.terrain.width+' × '+c.terrain.height,'Water':c.water.width+' × '+c.water.height,
     'Roads':c.roads,'Rail':c.rails,'Shipping lanes':o.shipping,'Standalone paths':c.pathCount,
     'Power edges':o.power,'Pipe edges':o.pipe,'Buildings':o.buildings,'Districts':c.districtCount,'Painted zone cells':c.zonedCells,'Stops':o.stops,
-    'Outside connections':o.connections,'Transit lines':c.lineCount,'Prefab entries':o.prefabs,'Unresolved road or rail types':o.unresolved}
+    'Outside connections':o.connections,'Transit lines':c.lineCount,'Complete lane paths':o.lanePaths,'Prefab entries':o.prefabs,'Unresolved road or rail types':o.unresolved}
   return '<details class="audit"><summary>Map data · '+(c.demo?'example':'saved snapshot')+'</summary>'+
     '<p>'+esc(c.createdAt?new Date(c.createdAt).toLocaleString():'Synthetic map')+' · '+esc(c.id.slice(0,8))+'</p>'+
     Object.entries(counts).map(([name,n])=>'<div class="row"><small>'+name+'</small><span class="spacer"></span><small>'+esc(n?.toLocaleString()??'Unknown')+'</small></div>').join('')+
@@ -56,7 +57,7 @@ export function sidebar(s){
         Object.entries(zoneColors).map(([k,col])=>'<button class="line '+(s.layers['zone_'+k]?'':'off')+'" data-action="layer-zone_'+k+'" aria-pressed="'+s.layers['zone_'+k]+'"><i style="background:'+col+'"></i>'+k[0].toUpperCase()+k.slice(1)+icon(s.layers['zone_'+k]?'eye':'eye-off')+'</button>').join('')+
         '<small>Classes inferred from saved zone codes. Select an exposed zone to see its prefab.</small>':'')+
       (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
-      referencePanel(s.comparison)+'<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
+      b('surveyView','scan','Survey visible area','outline')+referencePanel(s.comparison)+'<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
       s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'+layerReport(s.city)
   }else if(s.tab==='Transit'){
     el.innerHTML=serviceTab(s)
@@ -64,8 +65,8 @@ export function sidebar(s){
     el.innerHTML='<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
     drawings(s)
   }else{
-    el.innerHTML='<h3>Local playset</h3><form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>'
-    results(s)
+    el.innerHTML='<h3>Local playset</h3><div class="row assetTabs">'+b('packages',null,'Packages',s.byBuilding?'':'active')+b('byBuilding',null,'Buildings',s.byBuilding?'active':'')+'</div>'+(s.byBuilding?buildingForm(s):'<form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>')
+    if(s.byBuilding)buildingResults(s);else results(s)
   }
   el.scrollTop=top
 }
@@ -128,7 +129,7 @@ export function inspect(f,s){
     (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
     (route?'<hr>'+b('vertical','chart-spline','Edit vertical profile','outline')+'<label>Crossing clearance (m)<input id="sep" type="number" min=".1" max="200" step=".1" value="5"></label>'+b('topology','waypoints','Inspect junctions & crossings','outline')+'<div id="junctions"></div>':'')+
     (route?auditForm(f):'')+
-    (f.kind==='area'&&!s.city.demo?siteForm():'')+
+    (f.kind==='area'?b('survey','scan','Survey this area','outline')+(!s.city.demo?siteForm():''):'')+
     '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
 }
 export function gradePanel(a){

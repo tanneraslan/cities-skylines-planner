@@ -24,7 +24,7 @@ export function publicInfo(m){
   const raster=({width,height,scale,format})=>({width,height,scale,format})
   return {id,cityName,bounds,seaLevel,createdAt,version,demo,terrain:raster(m.terrain),water:raster(m.water),
     roads:m.network.roads,rails:m.network.rails,waterways:!!m.waterways,utilityCount:m.utilities?.count??null,zonedCells:m.zoning?.count??null,districtCount:m.districts?.count??null,pathCount:m.paths?.count??null,
-    observed:{power:m.utilities?.power??null,pipe:m.utilities?.pipe??null,buildings:m.places?.buildings??null,stops:m.places?.stops??null,connections:m.places?.connections??null,
+    observed:{lanePaths:m.lines?.pathCount??null,power:m.utilities?.power??null,pipe:m.utilities?.pipe??null,buildings:m.places?.buildings??null,stops:m.places?.stops??null,connections:m.places?.connections??null,
       shipping:m.waterways?.count??null,unresolved:m.network.unresolved??null,prefabs:m.prefabs?.count??null},
     placeCount:m.places?.count??null,lineCount:m.lines?.count??m.transit?.count??null}
 }
