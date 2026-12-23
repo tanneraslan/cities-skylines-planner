@@ -41,10 +41,18 @@ export function makeDemo(){
       [[0,'North Pier'],[2,'Arts District'],[3,'Museum'],[4,'Stadium'],[6,'Riverside'],[7,'City Hall'],[8,'North Pier']],'#b6366d')
   ]
   const places=[['education','West College',-640,475],['health','Riverport Hospital',-950,285],['fire','Station 1',550,475],['park','Lakefront Park',650,-855],['police','South Precinct',650,1050],['administration','City Hall',350,-215]].map(([service,prefab,x,y])=>({kind:'building',district:x<0?'district-1':undefined,service,prefab,pos:[x,106,-y],flags:[]}))
+  const zones=['residential','commercial','industrial','office'].map((kind,i)=>({id:i+1,kind,prefab:'Example '+kind}))
+  const blocks=[]
+  for(let j=0;j<5;j++)for(let i=0;i<7;i++){
+    const type=j===4?3:i===0?2:i===1?4:1
+    blocks.push({pos:[300+i*100,106,502.5-j*115],direction:[0,1],size:[10,6],
+      runs:Array.from({length:6},(_,r)=>[r,0,10,type])})
+  }
+  const zoning={zones,blocks,count:blocks.length*60}
   const spec={width:n,height:n}
   return {manifest:{version:1,id:'demo-v1',demo:true,cityName:'Riverport',bounds:{minX:-half,maxX:half,minZ:-half,maxZ:half},
-    seaLevel:100,createdAt:null,paths:{count:paths.length},districts:{count:districts.length},places:{count:places.length},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
-    districts:Buffer.from(JSON.stringify(districts)),paths:Buffer.from(JSON.stringify(paths)),
+    seaLevel:100,createdAt:null,paths:{count:paths.length},districts:{count:districts.length},zoning:{count:zoning.count},places:{count:places.length,buildings:places.length,stops:0,connections:0},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},
+    zoning:Buffer.from(JSON.stringify(zoning)),districts:Buffer.from(JSON.stringify(districts)),paths:Buffer.from(JSON.stringify(paths)),
     transit:Buffer.from(JSON.stringify(transit)),places:Buffer.from(JSON.stringify(places)),
     network:Buffer.from(JSON.stringify(streets)),terrain:Buffer.from(z.buffer),water:Buffer.from(w.buffer)}
 }

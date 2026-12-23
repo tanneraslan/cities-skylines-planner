@@ -1,10 +1,11 @@
 import {sample,inside,featureBounds,extents,cubicOf} from '/spatial.mjs'
 import {makeMap,moveHandle,display} from './map.mjs'
+import {showAudit} from './audit.mjs'
 import {placesFor,stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,inspect,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
-const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,districts:false,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
+const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
 Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
 let busy=false,timer,drag=null,preset=null,loading=false
@@ -41,7 +42,7 @@ function choose(id,locate=false){
   $('#vertical').hidden=true
   $('#vertical').replaceChildren()
   $('#vertical').oninput=$('#vertical').onclick=null
-  s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=null
+  s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=s.audit=null
   s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
   const f=selected()
   if(f){
@@ -57,11 +58,11 @@ async function openCity(){
   loading=true
   try{
     const city=await api('city'),url=k=>k+'?id='+encodeURIComponent(city.id)
-    const [network,channels,heights,water,plan,places,transit,districts,paths]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[],
-      city.districtCount?api(url('districts')):[],city.pathCount?api(url('paths')):[]])
+    const [network,channels,heights,water,plan,places,transit,districts,paths,zoning]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[],
+      city.districtCount?api(url('districts')):[],city.pathCount?api(url('paths')):[],city.zonedCells?api(url('zoning')):null])
     if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
     remember()
-    s.city={...city,network,channels,places,transit,paths,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
+    s.city={...city,network,channels,places,transit,paths,zoning,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
     s.isolate=null;s.city.observedTransit=transit
     s.plan=plan;s.inventory=null;s.query='';s.filter=''
     const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
@@ -88,6 +89,7 @@ async function poll(){
       if(snapshot!==s.city.id){await openCity();toast('Loaded the new save.');return}
       const prev=s.plan,newPlan=await api('plan')
       if(prev!==s.plan||busy||s.buffer||s.ink.length||s.vertical||newPlan.snapshot!==s.city.id)return
+      s.audit=s.topo=null
       s.plan=newPlan
       const newReview=s.plan.features.some(f=>f.status==='review'&&!prev.features.some(a=>a.id===f.id))
       if(newReview)toast('New proposal. Open Plans to review it.')
@@ -201,6 +203,11 @@ async function handle(action){
     s.isolate=action==='isolate'?(f||s.route).id:null
     s.layers.lines=true;sidebar(s);map.redraw();return
   }
+  if(type==='auditIssue'||type==='span'){
+    const q=(type==='span'?s.audit.spans:s.audit.issues)[Number(key)]
+    const [x,y,r,t]=extents(type==='span'?[q.from,q.to]:[q.point])
+    map.fit([x-50,y-50,r+50,t+50],1.45,true);return
+  }
   if(action==='topology'){
     const a=await api('topology?id='+encodeURIComponent(f.id)+'&clearance='+encodeURIComponent($('#sep').value))
     if(s.selection!==f.id||s.buffer||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return toast('Plan changed. Inspect again.')
@@ -284,6 +291,19 @@ $('#contents').onsubmit=e=>{e.preventDefault();run(search())}
 $('#inspector').onchange=e=>{if(e.target.id==='vehicle')$('#routeColor').value=modes[e.target.value][1]}
 $('#inspector').onsubmit=async e=>{
   e.preventDefault()
+  if(e.target.id==='auditForm'){
+    const id=s.selection,box=$('#auditResults'),data=Object.fromEntries(new FormData(e.target))
+    const halfWidth=Number(data.width)/2
+    delete data.width
+    box.textContent='Sampling the shoreline…'
+    const request=s.auditRequest=Symbol()
+    try{
+      const a=await api('corridor?'+new URLSearchParams({...data,id,halfWidth}))
+      if(s.auditRequest!==request||!box.isConnected||id!==s.selection||s.buffer||s.plan.revision!==a.revision||s.city.id!==a.snapshot)return
+      s.audit=a;showAudit(a);map.redraw()
+    }catch(err){if(s.auditRequest===request)box.textContent=err.message}
+    return
+  }
   if(e.target.id!=='siteForm')return
   const box=$('#siteResults'),id=s.selection
   box.textContent='Checking local lots…'
@@ -363,6 +383,7 @@ canvas.onpointerup=e=>{
     if(hit.route||hit.group||hit.place&&!hit.place.feature){
       s.route=hit.route;s.group=hit.group;s.place=hit.place;refresh()
     }
+    if(hit.zone)toast((hit.zone.prefab||hit.zone.kind)+' · saved zone')
     if(hit.base){s.base=hit.base;refresh()}
     return
   }

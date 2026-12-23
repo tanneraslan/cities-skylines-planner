@@ -39,10 +39,14 @@ try{
   }
   await btn('tab-Layers')
   if(!real){
-    for(const layer of ['districts','walk','cycle']){
+    for(const layer of ['districts','walk','cycle','zoning']){
       await btn('layer-'+layer)
       assert.equal(await page.locator('[data-action="layer-'+layer+'"]').getAttribute('aria-pressed'),'true')
     }
+    await btn('layer-zone_industrial')
+    assert.equal(await page.locator('[data-action="layer-zone_industrial"]').getAttribute('aria-pressed'),'false')
+    await page.locator('#contents .audit summary').click()
+    assert.match(await page.locator('#contents .audit').textContent(),/Painted zone cells/)
     await shot('districts')
   }
   await btn('view-1')
@@ -142,6 +146,12 @@ try{
   assert.equal(alt.analysis.designed,true)
   assert.equal(alt.mode,'bridge')
   assert.deepEqual(alt.cubics,line.cubics)
+  await page.locator('.audit summary').click()
+  await page.fill('#auditForm [name=width]','22')
+  await page.fill('#auditForm [name=maxSpan]','50')
+  await page.locator('#auditForm button').click()
+  await page.waitForSelector('#auditResults h3')
+  await shot('corridor')
   await btn('decline')
   assert.deepEqual(errors,[])
   console.log('Browser checks passed on '+(real?'local snapshot':'demo')+'.')

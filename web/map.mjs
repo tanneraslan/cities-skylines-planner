@@ -1,6 +1,8 @@
 import {cubicOf,sample,extents,featureBounds,intersects} from '/spatial.mjs'
+import {zoningRuns,zoneAt} from '/zoning.mjs'
 import {drawServices} from './transport.mjs'
 import {lotOutline} from '/transit.mjs'
+export const zoneColors={residential:'#63a761',commercial:'#458ec9',industrial:'#dc9c38',office:'#946ac2',other:'#9c8674'}
 export const colors={sketch:'#b73464',rail:'#9f331d',road:'#205dc3',area:'#207958',pin:'#673eab',review:'#d67313'}
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h))
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
@@ -56,7 +58,27 @@ export function makeMap(canvas,state){
   }
   new ResizeObserver(resize).observe(canvas)
   resize()
+  let zoneGroups
+  function drawZones(){
+    if(!zoneGroups){
+      zoneGroups={}
+      for(const {points,zone} of zoningRuns(state.city.zoning)){
+        const kind=Object.hasOwn(zoneColors,zone.kind)?zone.kind:'other'
+        const g=zoneGroups[kind]??=new Path2D()
+        points.forEach((p,i)=>g[i?'lineTo':'moveTo'](...p))
+        g.closePath()
+      }
+    }
+    ctx.save()
+    ctx.translate(...screen([0,0]));ctx.scale(cam.z,cam.z)
+    for(const [kind,g] of Object.entries(zoneGroups)){
+      if(state.layers['zone_'+kind]===false)continue
+      ctx.fillStyle=zoneColors[kind]+'ac';ctx.fill(g)
+    }
+    ctx.restore()
+  }
   function init(){
+    zoneGroups=null
     lots=state.city.places.flatMap((p,i)=>{
       const points=lotOutline(p)
       return points?[{feature:{kind:'area',points},bounds:extents(points),place:{id:'place-'+i,point:[p.pos[0],-p.pos[2]],name:p.prefab||'Building',service:p.service,source:p}}]:[]
@@ -113,6 +135,7 @@ export function makeMap(canvas,state){
       ctx.fillStyle='#a3bc5224';ctx.fill(ring)
       stroke(ring,'#596834',1.7,[8,4])
     }
+    if(l.zoning&&city.zoning)drawZones()
     lotHits=[]
     if(l.lots)for(const lot of lots)if(intersects(box,lot.bounds)){
       const p=path(lot.feature)
@@ -176,6 +199,13 @@ export function makeMap(canvas,state){
     for(const n of state.topo?.junctions||[])dot(n.point,'#1a7368',4)
     for(const n of state.topo?.issues||[])if(n.point)dot(n.point,'#d45226',5)
     for(const c of state.topo?.intersections?.crossings||[])dot(c.point,c.status==='separated'?'#1a7368':'#ac3643',4)
+    if(state.audit&&!buffer){
+      const a=state.audit
+      for(const key of ['left','right'])if(a.samples.length>1)
+        stroke(path({points:a.samples.map(q=>q[key])}),'#184954',1.4,[5,4])
+      for(const q of a.spans)stroke(path({points:[q.from,q.to]}),q.straight&&q.complete?'#126652':'#cc3615',2)
+      for(const q of a.issues)dot(q.point,'#cc3615',5)
+    }
     const pts=state.ink
     if(pts.length){
       const p=path({kind:state.tool,points:pts})
@@ -198,6 +228,10 @@ export function makeMap(canvas,state){
     ctx.restore()
     if(hit?.place?.feature)return {feature:hit.place.feature}
     if(hit?.route?.status)return {feature:hit.route}
+    if(!hit&&!f&&!e&&!lot&&state.layers.zoning&&state.city.zoning){
+      const zone=zoneAt(state.city.zoning,world(p))
+      if(zone&&state.layers['zone_'+zone.kind]!==false)return {zone}
+    }
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}

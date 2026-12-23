@@ -71,6 +71,11 @@ svg.profile{display:block;width:100%;height:64px;background:#ebf1ed;border-radiu
 .stopList{max-height:194px;overflow:auto;margin:11px 0}
 .stopList label{margin:0 4px;gap:10px}
 .stop{border-left:4px solid;display:block;text-align:left;border-radius:0;width:100%;font-weight:500}
+.audit{margin-top:12px;border-block:1px solid var(--border);padding:12px 0}
+.audit summary{font-weight:600;cursor:pointer}
+.audit form .row label{flex:1}
+.audit small{margin-bottom:10px}
+#auditResults button{width:100%;margin-bottom:6px;text-align:left}
 #inspector input[type=checkbox]{width:auto;accent-color:var(--green)}
 #inspector input[type=color]{padding:2px;width:46px;height:37px}
 #inspector .row:has(#limit){display:grid;grid-template-columns:1fr auto}

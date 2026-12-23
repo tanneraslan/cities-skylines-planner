@@ -165,6 +165,7 @@ test('synthetic game with real raster sizes, tagged edges and UTF-16 string coun
   assert.deepEqual(r.lines, []);
   assert.deepEqual(r.districts, []);
   assert.deepEqual(r.paths, []);
+  assert.deepEqual(r.zoning, { count: 0, zones: [], blocks: [] });
 });
 
 const decodeFn = data => ({
@@ -238,6 +239,12 @@ test('v1 manifests with or without place and line files remain readable', async 
   assert.equal(manifest.lines.count, 0);
   assert.equal(manifest.districts.count, 0);
   assert.equal(manifest.paths.count, 0);
+  assert.equal(manifest.zoning.count, 0);
+  await writeFile(join(out, manifest.zoning.path), 'changed');
+  await assert.rejects(verify(out), /Corrupt snapshot file for zoning/);
+  delete manifest.zoning;
+  await writeFile(join(out, 'snapshot.json'), JSON.stringify(manifest));
+  assert.deepEqual(await verify(out), manifest);
   await writeFile(join(out, manifest.paths.path), 'changed');
   await assert.rejects(verify(out), /Corrupt snapshot file for paths/);
   delete manifest.paths;

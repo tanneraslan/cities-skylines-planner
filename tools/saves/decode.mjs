@@ -2,6 +2,7 @@ import { zstdDecompressSync } from 'node:zlib';
 import { check } from './archive.mjs';
 import { placesOf, linesOf, serviceCoverage } from './locations.mjs';
 import { laneModes, pathKind, roadModes } from './paths.mjs';
+import { zoningOf } from './landuse.mjs';
 
 // CS II's serialization is an observed binary layout, not a supported public API.
 // Keep bounds strict. A rejected revision must leave the last good snapshot intact.
@@ -143,7 +144,7 @@ export function districtPolygons(archetypes, blocks) {
 }
 
 function columns(ar, blocks, parts = fields(blocks[ar.row]())) {
-  return (type, width, stride = 0) => {
+  const read = (type, width, stride = 0) => {
     const column = ar.columns.get(type);
     check(column != null, 'Missing ' + type + ' field');
     const part = parts[column.index];
@@ -151,6 +152,12 @@ function columns(ar, blocks, parts = fields(blocks[ar.row]())) {
       'Unsupported ' + type + ' representation');
     return stride ? unpack(part, stride) : part;
   };
+  read.raw = (type, flags) => {
+    const column = ar.columns.get(type);
+    check(column?.flags === flags && parts[column.index], 'Unsupported ' + type + ' buffer');
+    return parts[column.index];
+  };
+  return read;
 }
 
 export function registry(p) {
@@ -255,7 +262,8 @@ function networkData(blocks, archetypes, system) {
   const districts = districtPolygons(archetypes, blocks);
   const locations = placesOf(archetypes, read, lookup, new Set(districts.map(d => d.id)));
   const lines = linesOf(archetypes, read, lookup, locations);
-  return { network, waterways, prefabs, unresolved, places: locations.places, lines, districts, paths };
+  const zoning = zoningOf(archetypes, read, lookup, unpack);
+  return { network, waterways, prefabs, unresolved, places: locations.places, lines, districts, paths, zoning };
 }
 
 function terrainData(raw) {

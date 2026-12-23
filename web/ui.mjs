@@ -1,4 +1,5 @@
-import {display,units,colors} from './map.mjs'
+import {auditForm} from './audit.mjs'
+import {display,units,colors,zoneColors} from './map.mjs'
 import {analyzeDesign} from '/geometry/index.mjs'
 import {fields,serviceTab,itinerary,siteForm,evidenceLine} from './services.mjs'
 export const $=s=>document.querySelector(s)
@@ -8,7 +9,7 @@ export const button=(id,n,label,cls='',title=label)=>'<button type="button" data
 const b=button
 export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],transit:['bus','Transit line','Click stops and bends in travel order'],measure:['ruler','Measure','Click points to measure']}
 export const layers=[
-  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['districts','District boundaries','#677749'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
+  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
 export function toolbar(s){
@@ -20,6 +21,17 @@ export function toolbar(s){
   hint.innerHTML=s.buffer?'Drag handles, then save or cancel':tools[s.tool][2]+(s.ink.length>1?' · '+units(length):'')+
     (s.ink.length>=(s.tool==='area'?3:2)?b('finish','check','Finish','primary'):'')+(s.ink.length?b('back','undo-2','','','Remove last point'):'')+b('cancel','x','','','Cancel')
 }
+function layerReport(c){
+  const {observed:o}=c
+  const counts={'Terrain':c.terrain.width+' × '+c.terrain.height,'Water':c.water.width+' × '+c.water.height,
+    'Roads':c.roads,'Rail':c.rails,'Shipping lanes':o.shipping,'Standalone paths':c.pathCount,
+    'Buildings':o.buildings,'Districts':c.districtCount,'Painted zone cells':c.zonedCells,'Stops':o.stops,
+    'Outside connections':o.connections,'Transit lines':c.lineCount,'Prefab entries':o.prefabs,'Unresolved road or rail types':o.unresolved}
+  return '<details class="audit"><summary>Map data · '+(c.demo?'example':'saved snapshot')+'</summary>'+
+    '<p>'+esc(c.createdAt?new Date(c.createdAt).toLocaleString():'Synthetic map')+' · '+esc(c.id.slice(0,8))+'</p>'+
+    Object.entries(counts).map(([name,n])=>'<div class="row"><small>'+name+'</small><span class="spacer"></span><small>'+esc(n?.toLocaleString()??'Unknown')+'</small></div>').join('')+
+    '<p>Zero means no matching records were read. Unknown means the snapshot lacks that information. These counts exclude plans and temporary route imports.</p></details>'
+}
 export function sidebar(s){
   const all=s.plan.features.filter(display),count=key=>all.filter(f=>f.status===key).length,pending=count('review')
   $('#tabs').innerHTML=['Layers','Transit','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
@@ -29,11 +41,14 @@ export function sidebar(s){
   const el=$('#contents'),top=el.scrollTop
   if(s.tab==='Layers'){
     el.innerHTML=(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
-    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
+    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
       '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
+      (s.layers.zoning&&s.city.zoning?'<h3>Painted cells · '+s.city.zonedCells.toLocaleString()+'</h3>'+
+        Object.entries(zoneColors).map(([k,col])=>'<button class="line '+(s.layers['zone_'+k]?'':'off')+'" data-action="layer-zone_'+k+'" aria-pressed="'+s.layers['zone_'+k]+'"><i style="background:'+col+'"></i>'+k[0].toUpperCase()+k.slice(1)+icon(s.layers['zone_'+k]?'eye':'eye-off')+'</button>').join('')+
+        '<small>Classes inferred from saved zone codes. Select an exposed zone to see its prefab.</small>':'')+
       (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
       '<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
-      s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'
+      s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'+layerReport(s.city)
   }else if(s.tab==='Transit'){
     el.innerHTML=serviceTab(s)
   }else if(s.tab==='Plans'){
@@ -102,6 +117,7 @@ export function inspect(f,s){
     (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?'Accept':'Approve draft','primary'))+(review?b('decline','x','Dismiss','outline'):'')+'</div>':'')+
     (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
     (route?'<hr>'+b('vertical','chart-spline','Edit vertical profile','outline')+'<label>Crossing clearance (m)<input id="sep" type="number" min=".1" max="200" step=".1" value="5"></label>'+b('topology','waypoints','Inspect junctions & crossings','outline')+'<div id="junctions"></div>':'')+
+    (route?auditForm(f):'')+
     (f.kind==='area'&&!s.city.demo?siteForm():'')+
     '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
 }

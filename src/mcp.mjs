@@ -7,6 +7,8 @@ import { point,cubic,mode,proposalSchema,propose,design } from './plan.mjs'
 import { featureBounds,intersects,sample,extents,cubicOf } from './spatial.mjs'
 import { inventory } from './catalog.mjs'
 import { analyzeDesign } from './geometry/index.mjs'
+import {zoningRuns,zoneAt} from './zoning.mjs'
+import {routeAudit,corridorOptions} from './route-audit.mjs'
 import { gradeCheck } from './grade.mjs'
 import {inspectTopology} from './geometry/topology.mjs'
 import {siteCandidates} from './sites.mjs'
@@ -65,6 +67,12 @@ register('check_alignment','Fit or validate a route before proposing. Optional d
   const m=readManifest(),p=store.state(m),f=propose(loadCity(m),p.features,{...args,name:'Preview',reason:'Read-only alignment check'},'agent')
   return {snapshot:p.snapshot,revision:p.revision,analysis:f.analysis,snaps:f.snaps,cubics:f.cubics}
 })
+register('route_corridor','Sample left, center and right water exposure of an existing plan route. Supply HALF the full width in metres. For bridge mode check chord deviation against straightTolerance. Set minRadius or maxSpan in metres to test asset limits. Zero skips each optional limit. Use network_junctions separately for vertical separation.',
+ {id:z.string(),...corridorOptions.shape},({id,...options})=>{
+   const m=readManifest(),p=store.state(m)
+   const {samples,...result}=routeAudit(loadCity(m),p.features.find(f=>f.id===id),options)
+   return {snapshot:m.id,revision:p.revision,...result}
+ })
 register('grade_profile','Estimate the minimum peak cut or fill for a saved plan route at a given maximum grade in percent. Holds both ends at ground unless explicit design elevations in metres are supplied. No vertical curves or clearance checks.',
  {id:z.string(),limit:z.number().min(.05).max(30).default(.95),start:z.number().optional(),end:z.number().optional()},({id,...options})=>{
    const m=readManifest(),p=store.state(m)
@@ -93,6 +101,21 @@ register('city_places','Read saved buildings, stops or outside links, limited to
      return [{id:'place-'+i,point:[x,-z],height,prefab:p.prefab,kind:p.kind,district:p.district,service:p.service,lot:p.lot,flags:p.flags}]
    })
    return {snapshot:m.id,available:!!m.places,total:places.length,places:places.slice(offset,offset+limit)}
+ })
+register('saved_zoning','Supply a point for a saved primary cell, or bbox to page contiguous row rectangles. Plan metres. Counts include whole intersecting runs. Absent records or a null cell do not establish land availability. Categories are inferred from saved zone codes and flags.',
+ {...page,bbox:bounds.optional(),point:point.optional()},({bbox,point,offset,limit})=>{
+   if(!point&&!bbox)throw Error('Provide a point or map bounds.')
+   const m=readManifest(),context={snapshot:m.id,available:!!m.zoning}
+   if(!m.zoning)return context
+   const zoning=JSON.parse(file(m,'zoning'))
+   if(point)return {...context,zone:zoneAt(zoning,point)}
+   const runs=[]
+   let total=0
+   for(const run of zoningRuns(zoning)){
+     if(!intersects(extents(run.points),bbox))continue
+     if(total++>=offset&&runs.length<limit)runs.push(run)
+   }
+   return {...context,total,runs}
  })
 register('district_boundaries','List saved district IDs and extents or supply an ID to page its ring in plan metres. Close the last point to the first. IDs match city_places within one snapshot. Names and policies are unavailable.',
  {...page,id:z.string().optional(),bbox:bounds.optional()},({offset,limit,id,bbox})=>{
