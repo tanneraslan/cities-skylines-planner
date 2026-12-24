@@ -15,7 +15,10 @@ const view=version.extend({
   width:size,height:size,bbox:z.tuple([coordinate,coordinate,coordinate,coordinate]),
   selection:z.string().max(128).nullable(),question:z.string().trim().max(1200),
   layers:z.array(z.string().regex(/^[a-zA-Z_0-9]{1,64}$/)).max(120),
-  focus:z.object({kind:z.enum(['transit','segment','place']),id:z.string().max(128)}).optional(),
+  focus:z.union([
+    z.object({kind:z.enum(['transit','segment','place']),id:z.string().max(128)}),
+    z.object({kind:z.literal('railTrace'),fromId:z.string().regex(/^base-\d{1,12}$/),toId:z.string().regex(/^base-\d{1,12}$/)})
+  ]).optional(),
   importedRoutes:z.boolean(),comparison:z.boolean()
 })
 const stored=view.extend({city:z.string(),demo:z.boolean(),created:z.string(),id:z.string().uuid(),png:z.string().max(9000000)})

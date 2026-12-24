@@ -49,6 +49,12 @@ Open **Map data** at the bottom of **Layers** to see which counts came from the 
 
 Select a planned road or rail line and choose **Edit vertical profile** to set grade points and smooth transitions. Check the [design and earthwork estimates](docs/vertical.md) before saving. Use **Inspect junctions & crossings** to review [centerline separation](docs/crossings.md) and trace the [derived graph](docs/topology.md). The planner splits confirmed junctions in memory and reports open ends, near misses and possible deck conflicts. The save is unchanged. Open **Shoreline & bridge fit** to check both edges of a [route corridor](docs/corridor.md), the longest wet span and any bends between banks. Dimensions are configurable. On a drawn area, **Find candidates** checks the [local lot and access requirements](docs/sites.md) for a package. A lot preview is an estimate and must be confirmed in game.
 
+## Trace a railway
+
+Open **Layers → Trace saved rail** and click two tracks. Use **Sharpest turn**, **Peak grade** or **Tightest curve** to zoom to each location when available. **Fit path** returns to the full trace. Use **Agent view** to share the endpoints and ask about the route. A [saved rail trace](docs/rail-trace.md) checks physical connectivity. Train direction and switch access still need verification in game.
+
+For a proposed siding, mark its free end under **Intentional dead ends** when drawing or editing. This keeps it in place during fitting. Check the other end under **Inspect junctions & crossings** to see which way a train would have to turn.
+
 ## Connect an agent
 
 ```powershell

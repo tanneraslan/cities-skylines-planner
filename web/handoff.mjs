@@ -9,12 +9,13 @@ export async function openHandoff(s,map,canvas,api){
   const status=get('viewStatus'),message=get('viewQuestion')
   const {city,plan,selection}=s
   const f=plan.features.find(v=>v.id===selection)
-  const focus=s.route?{kind:'transit',id:s.route.id}:s.base?{kind:'segment',id:s.base.id}:s.place?.id?{kind:'place',id:s.place.id}:undefined
+  const trace=s.trace
+  const focus=trace?{kind:'railTrace',fromId:trace.fromId,toId:trace.toId}:s.route?{kind:'transit',id:s.route.id}:s.base?{kind:'segment',id:s.base.id}:s.place?.id?{kind:'place',id:s.place.id}:undefined
   const request={focus,snapshot:city.id,revision:plan.revision,selection:f?.id??null,
     layers:Object.keys(s.layers).filter(k=>s.layers[k]),
     comparison:!!s.comparison,importedRoutes:city.transit!==city.observedTransit}
   await new Promise(resolve=>requestAnimationFrame(resolve))
-  if(city!==s.city||plan!==s.plan||selection!==s.selection)throw Error('Map changed. Reopen Agent view.')
+  if(city!==s.city||plan!==s.plan||selection!==s.selection||trace!==s.trace)throw Error('Map changed. Reopen Agent view.')
   const w=canvas.clientWidth,h=canvas.clientHeight
   request.bbox=[...map.world([0,0]),...map.world([w,h])]
   const k=Math.min(1,1280/Math.max(canvas.width,canvas.height))
@@ -22,7 +23,7 @@ export async function openHandoff(s,map,canvas,api){
   preview.height=request.height=Math.max(1,Math.round(canvas.height*k))
   const ctx=preview.getContext('2d')
   ctx.drawImage(canvas,0,0,preview.width,preview.height)
-  get('viewSubject').textContent=(f?.name||s.route?.name||s.base?.prefab||s.place?.name||city.cityName)+' · '+Math.round((request.bbox[2]-request.bbox[0]))+' m across'
+  get('viewSubject').textContent=(trace?'Saved rail trace':f?.name||s.route?.name||s.base?.prefab||s.place?.name||city.cityName)+' · '+Math.round((request.bbox[2]-request.bbox[0]))+' m across'
   message.value=''
   send.disabled=clear.disabled=true
   get('viewReady').hidden=true
@@ -46,7 +47,7 @@ export async function openHandoff(s,map,canvas,api){
       show(shared)
       get('viewReady').hidden=!body?.rgba
       if(body?.rgba){
-        get('viewPrompt').value='Use the city_planner MCP. Read get_map_view, then check planner_context and the current geometry before making recommendations. '+(body.question||'Review this area and suggest improvements. Leave changes for my approval.')
+        get('viewPrompt').value='Use the city_planner MCP. Read get_map_view, then check planner_context and the current geometry before making recommendations. '+(trace?'Use trace_rail with the shared snapshot, fromId and toId. If the save changed, locate the current segments first. ':'')+(body.question||'Review this area and suggest improvements. Leave changes for my approval.')
         copy.textContent='Copy prompt'
       }
     }catch(e){if(session===dialog.session){status.textContent=e.message;send.disabled=false;clear.disabled=!current}}

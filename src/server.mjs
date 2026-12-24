@@ -23,7 +23,7 @@ function staticFile(path){
   if(path==='/guide')return join(root,'web','guide.html')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
   if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
-  if(/^\/(scene|world-guide|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(/^\/(scene|world-guide|rail-trace|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile|topology))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
 export function makeServer(workspace=openWorkspace(),watch=null){

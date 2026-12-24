@@ -19,7 +19,8 @@ export const design=z.object({
   limit:z.number().min(.05).max(30),clearance:z.number().min(0).max(200),
   points:z.array(z.object({fraction:z.number().min(0).max(1),height:z.number().min(-2000).max(10000),transition:z.number().min(0).max(10000)})).min(2).max(100)
 })
-const details={transport:transport.optional(),service:z.enum(Object.keys(services)).nullish(),design:design.nullish()}
+export const openEnds=z.array(z.enum(['start','end'])).max(2).refine(v=>new Set(v).size===v.length,'Choose distinct route ends.')
+const details={openEnds:openEnds.optional(),transport:transport.optional(),service:z.enum(Object.keys(services)).nullish(),design:design.nullish()}
 export const mode=z.enum(['ground','bridge','tunnel'])
 const id=z.string().min(1).max(128)
 export const common={...details,name:z.string().trim().min(1).max(120),note:z.string().max(6000).default(''),mode:mode.default('ground')}
@@ -36,6 +37,7 @@ const when=()=>new Date().toISOString()
 const isLine=k=>k==='road'||k==='rail'
 const minPoints=k=>k==='area'?3:k==='pin'?1:2
 export function validateShape(city,f){
+  if(f.openEnds?.length&&!isLine(f.kind))throw Error('Only roads and rails can have intentional stubs.')
   if(f.design&&!isLine(f.kind))throw Error('Vertical controls require a road or railway.')
   if(f.service&&f.kind!=='pin')throw Error('Only site pins have a service category.')
   if(f.kind==='transit'){
@@ -48,7 +50,10 @@ export function validateShape(city,f){
   if(!isLine(f.kind)&&new Set(f.points.map(q=>q.join(','))).size<minPoints(f.kind))throw Error('Draw distinct points.')
   if(isLine(f.kind)){
     if(!f.cubics?.length||f.cubics.length>350)throw Error('Route needs 1–350 cubic segments.')
+    if(f.openEnds?.length&&distance(f.cubics[0][0],f.cubics.at(-1)[3])<=.01)
+      throw Error('A closed route cannot have an intentional stub.')
     for(const [i,hit] of (f.snaps??[]).entries()){
+      if(hit&&f.openEnds?.includes(i?'end':'start'))throw Error('An attached endpoint cannot be a stub. Move it away from the host first.')
       if(hit&&distance(hit.point,i?f.cubics.at(-1)[3]:f.cubics[0][0])>.01)
         throw Error('The stored snap is detached from the route endpoint.')
     }
@@ -96,7 +101,7 @@ export function analyze(city,cubics,kind,mode='ground',design=null){
 function checkRoute(city,features,f){
   const result=analyze(city,f.cubics,f.kind,f.mode,f.design)
   const candidates=targets(city,features,f,12)
-  const warnings=auditNetwork([{id:f.id,cubics:f.cubics},...candidates],{radius:12,reportOpen:true})
+  const warnings=auditNetwork([{id:f.id,cubics:f.cubics,openEnds:f.openEnds},...candidates],{radius:12,reportOpen:true})
     .filter(issue=>issue.id===f.id)
   for(const {code,point,endpoint,message} of warnings){
     const note=code==='open'?'No compatible alignment within 12 m. Check whether a stub is intended.':message
@@ -109,6 +114,7 @@ export function propose(city,features,input,author){
   const a=proposalSchema.parse(input),source=a.sourceId?features.find(f=>f.id===a.sourceId):null
   if(a.sourceId&&(!source||!['accepted','draft'].includes(source.status)))throw Error('Select a current draft or accepted feature.')
   const line=isLine(a.kind)
+  if(!line&&a.openEnds?.length)throw Error('Only roads and rails can have intentional stubs.')
   if(!line&&a.design)throw Error('Vertical controls require a road or railway.')
   if(!line&&a.cubics)throw Error('Only a road or railway accepts cubic controls.')
   const raw=a.points??source?.points??a.cubics?.map(c=>c[0]).concat([a.cubics.at(-1)[3]])
@@ -117,13 +123,15 @@ export function propose(city,features,input,author){
   if(a.kind==='transit')f.transport=a.transport??source?.transport
   if(a.kind==='pin')f.service=a.service??source?.service
   if(line){
+    const intent=a.openEnds??(a.kind===source?.kind?source.openEnds:undefined)
+    if(intent?.length)f.openEnds=intent.slice()
     if(a.design)f.design=a.design
     const verticalOnly=a.design&&source?.cubics&&source.kind===a.kind&&!a.cubics&&!a.points
     f.cubics=a.cubics??(verticalOnly?structuredClone(source.cubics):fitStroke(raw,{tolerance:a.tolerance}))
     validateShape(city,f)
     if(verticalOnly&&source.snapshot===city.id&&source.mode===f.mode&&source.snaps)f.snaps=structuredClone(source.snaps)
     if(!verticalOnly&&a.radius>0){
-      const {cubics,snaps}=snapEndpoints(f.cubics,targets(city,features,f,a.radius),{radius:a.radius})
+      const {cubics,snaps}=snapEndpoints(f.cubics,targets(city,features,f,a.radius),{radius:a.radius,openEnds:f.openEnds})
       f.cubics=cubics
       f.snaps=snaps.map(s=>s?{id:s.id,host:hostFor(city,s.id),point:s.point,endpoint:s.endpoint,distance:s.distance}:null)
     }
@@ -288,6 +296,7 @@ export function mutate(city,current,action,author='player'){
     }else if(action.op==='edit'){
       const changes=z.object({...details,name:common.name,note:common.note,points:points.optional(),cubics:z.array(cubic).min(1).max(350).optional(),mode:mode.optional()}).parse(action)
       const geometry=changes.points||changes.cubics||changes.mode&&changes.mode!==f.mode
+      const intentChanged=changes.openEnds&&JSON.stringify(changes.openEnds)!==JSON.stringify(f.openEnds??[])
       const changed=geometry||Object.hasOwn(changes,'design')
       if(f.status==='review')delete f.group
       Object.assign(f,changes)
@@ -300,6 +309,9 @@ export function mutate(city,current,action,author='player'){
           f.analysis=checkRoute(city,features,f)
         }
         f.snapshot=city.id
+      }else if(intentChanged&&f.cubics&&f.snapshot===city.id){
+        validateShape(city,f)
+        f.analysis=checkRoute(city,features,f)
       }
       f.when=when();validateShape(city,f);focus=f.id
       for(const pending of features)if(pending.sourceId===f.id&&pending.status==='review')pending.status='declined'

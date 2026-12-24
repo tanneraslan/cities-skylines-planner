@@ -94,6 +94,13 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   const terrain=await read('sample_terrain',{points:[[-100,0],[9000,9000]]})
   assert.ok(terrain.samples[0].depth>0 && Number.isFinite(terrain.samples[0].ground))
   assert.equal(terrain.samples[1].ground,null)
+  const rails=await read('map_window',{bbox:[-2048,-2048,2048,2048],layer:'rails'})
+  const traceQuery={snapshot:rails.snapshot,fromId:rails.segments[0].id,toId:rails.segments[1].id}
+  const trace=await read('trace_rail',{...traceQuery,offset:1,limit:1})
+  assert.equal(trace.connected,true)
+  assert.equal(trace.total,2)
+  assert.equal(trace.path[0].id,traceQuery.toId)
+  await reject('trace_rail',{...traceQuery,snapshot:'earlier'},/changed/i)
   await reject('map_window',{bbox:[100,0,0,0]},/left/i)
   await reject('search_packages',{query:'x'},/invalid|small|character/i)
 
@@ -197,10 +204,16 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   await reject('network_junctions',{focusId:batch.group.members[0],includeGroup:true},/pending road/i)
   const tracks=await read('propose_group',{...group,revision:batch.revision,items:[
     {kind:'rail',name:'Lead',points:[[0,40],[100,40]],radius:0,reason:'Review join'},
-    {kind:'rail',name:'Stub',points:[[100,40],[190,40]],radius:0,reason:'Serve terminal'}]})
+    {kind:'rail',name:'Stub',points:[[100,40],[190,40]],openEnds:['end'],radius:0,reason:'Serve terminal'}]})
   const scenario=await read('network_junctions',{focusId:tracks.group.members[0],kind:'rail',includeGroup:true})
   assert.equal(scenario.scenario.id,tracks.group.id)
   assert.equal(scenario.connections[1].degree,2)
+  assert.equal(scenario.connections[1].continuations[0].deflection,0)
+  const branch=await read('get_drawing',{id:tracks.group.members[1]})
+  assert.deepEqual(branch.drawing.openEnds,['end'])
+  const preserve=await read('check_alignment',{kind:'rail',points:[[100,40],[190,40]],openEnds:['end']})
+  assert.deepEqual(preserve.openEnds,['end'])
+  assert.equal(preserve.snaps[1],null)
   assert.equal((await read('planner_context',{status:'review'})).total,4)
   assert.equal((await read('planner_context')).revision,tracks.revision)
 })

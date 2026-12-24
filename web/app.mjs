@@ -1,3 +1,4 @@
+import {traceRail} from '/rail-trace.mjs'
 import {buildScene} from '/scene.mjs'
 import {navigate,zoomButtons} from './controls.mjs'
 import {pointer,wheelZoom} from './canvas.mjs'
@@ -9,7 +10,7 @@ import {regionPanel,findMembers} from './explore.mjs'
 import {showAudit} from './audit.mjs'
 import {stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
-import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,editPanel,basePanel,gradePanel} from './ui.mjs'
+import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,readEnds,connectionList,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
@@ -36,7 +37,7 @@ function refresh(){
   if(s.buffer)editPanel(s.buffer,!s.buffer.id)
   else if(f)inspect(f,s)
   else if(s.group||s.route||s.place)showService(s)
-  else if(s.base)basePanel(s.base)
+  else if(s.base)basePanel(s.base,s)
   else $('#inspector').hidden=true
 }
 function reveal(f){
@@ -50,6 +51,7 @@ function choose(id,locate=false){
   $('#vertical').hidden=true
   $('#vertical').replaceChildren()
   $('#vertical').oninput=$('#vertical').onclick=null
+  s.railPick=false;s.trace=s.railConnections=null
   s.group=s.route=s.place=s.siteOutline=s.matches=s.topo=s.audit=s.region=null
   s.ink=[];s.tool='pan';s.selection=id;s.base=null;s.buffer=null;preset=null
   const f=selected()
@@ -132,6 +134,7 @@ function finish(){
 }
 function save(){
   const f=s.buffer,common={name:$('#name').value,note:$('#note').value,mode:$('#mode')?.value||'ground',...readFields(f)}
+  if(['road','rail'].includes(f.kind))common.openEnds=readEnds()
   if(!f.id)return send({op:'create',kind:f.kind,points:f.points,...common})
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
   return send({op:'edit',id:f.id,...common,...delta})
@@ -202,7 +205,7 @@ async function handle(action){
   if(s.vertical)return toast('Save or cancel the vertical profile first.')
   if(action==='save')return save()
   if(navigate(map,s.views,action)){remember();return}
-  if(type==='layer'){s.layers[key]=!s.layers[key];sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
+  if(type==='layer'){s.layers[key]=!s.layers[key];if(key==='rails'&&!s.layers.rails&&(s.railPick||s.trace))choose(null);sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
   if(type==='tab'){s.tab=key;sidebar(s);return}
   if(action==='reference')return $('#reference').click()
   if(action==='uncompare'){s.comparison=null;sidebar(s);map.redraw();return}
@@ -249,6 +252,18 @@ async function handle(action){
     const [x,y,r,t]=extents(type==='span'?[q.from,q.to]:[q.point])
     map.fit([x-50,y-50,r+50,t+50],1.45,true);return
   }
+  if(action==='traceStart'||action==='traceFrom'){
+    if(action==='traceStart')choose(null)
+    s.layers.rails=true;s.trace=null;s.railPick=true
+    if(innerWidth<721)document.body.classList.add('fold')
+    refresh();return
+  }
+  if(action==='traceFit'){map.fit(s.trace.bounds,1.45,true);return}
+  if(['traceTurn','traceGrade','traceRadius'].includes(action)){
+    const entry=s.trace[{traceTurn:'largestTurn',traceGrade:'steepest',traceRadius:'tightest'}[action]]
+    const [x,y]=entry.point
+    map.fit([x-135,y-135,x+135,y+135],1.35,true);return
+  }
   if(action==='topology'||action==='groupTopology'){
     const request=s.topologyRequest=Symbol()
     const a=await api('topology?id='+encodeURIComponent(f.id)+'&clearance='+encodeURIComponent($('#sep').value)+(action==='groupTopology'?'&includeGroup=1':''))
@@ -258,7 +273,7 @@ async function handle(action){
     const el=$('#junctions')
     if(a.scenario)related(f,s).forEach(reveal)
     el.innerHTML='<h3>'+(a.scenario?'With all '+a.scenario.members.length+' items':'Individual route')+'</h3><p>'+a.summary.components+' components in combined network · '+a.summary.tees+' split junctions</p>'+
-      a.connections.map((c,i)=>button('junction-'+i,'scan',c.endpoint+' · '+c.status+' · '+c.degree+' edges','outline')).join('')+
+      connectionList(a.connections)+
       a.issues.map(q=>button('junction-'+a.connections.findIndex(c=>c.endpoint===q.endpoint),null,q.message,'notice')).join('')
     const {total,crossings}=a.intersections
     el.innerHTML+='<h3>Interior crossings · '+total+'</h3>'+
@@ -272,7 +287,7 @@ async function handle(action){
     map.fit([x-130,y-130,x+130,y+130],1.4,true);toast(c.message);return
   }
   if(type==='junction'){
-    const [x,y]=s.topo.connections[Number(key)].point
+    const [x,y]=(s.railConnections??s.topo.connections)[Number(key)].point
     map.fit([x-125,y-125,x+125,y+125],1.4,true);return
   }
   if(type==='preview'||type==='reserve'){
@@ -326,7 +341,7 @@ async function handle(action){
   if(['accept','delete','decline'].includes(action))return send({op:action,id:f.id})
   if(type==='fit'){
     const radius=Number($('#radius').value)
-    return send({op:'propose',sourceId:f.id,name:f.name+' · '+key,note:f.note,kind:key,mode:$('#mode').value,radius,reason:'Cubic fit to the original drawing. Endpoint search radius '+radius+' m. Review both junctions and the ground profile.'})
+    return send({op:'propose',sourceId:f.id,name:f.name+' · '+key,note:f.note,kind:key,mode:$('#mode').value,openEnds:readEnds(),radius,reason:'Cubic fit to the original drawing. Endpoint search radius '+radius+' m. Review both junctions and the ground profile.'})
   }
   if(type==='cover'){
     const p=s.inventory.packages[key],img=new Image()
@@ -454,6 +469,16 @@ canvas.onpointerup=e=>{
   if(d.draw){if(s.ink.length>1)finish();else s.ink=[];return}
   if(s.buffer||s.vertical||d.pan||Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>5)return
   if(s.tool==='pan'){
+    if(s.railPick){
+      const to=map.hitRail(p)
+      if(!to)return toast('Click a visible saved railway segment.')
+      if(!s.base){s.base=to;refresh();return}
+      if(s.base===to)return toast('Choose another segment to finish the trace.')
+      s.trace=traceRail(s.city,{snapshot:s.city.id,fromId:s.base.id,toId:to.id})
+      s.railPick=false
+      if(s.trace.connected)map.fit(s.trace.bounds,1.45,true)
+      refresh();return
+    }
     const hit=map.hit(p)
     choose(hit.feature?.id)
     if(hit.route||hit.group||hit.place&&!hit.place.feature){

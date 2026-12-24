@@ -39,11 +39,16 @@ For example, a siding explicitly snapped to a saved curve at one end with a free
 }
 ```
 
-`offset` and `limit` page the issue and junction arrays independently. Defaults are 0 and 50. The maximum limit is 200. A focus always reports both endpoint statuses, even when an issue is suppressed or on a later page. The default gap search radius is 12 m, adjustable from 0 to 100 m. Set `reportOpen: false` to suppress open warnings. A caller can pass `openEnds: ['end']` on a feature to suppress open and gap warnings for a deliberate stub in a local review.
+`offset` and `limit` page the issue and junction arrays independently. Defaults are 0 and 50. The maximum limit is 200. A focus always reports both endpoint statuses, even when an issue is suppressed or on a later page. The default gap search radius is 12 m, adjustable from 0 to 100 m. Set `reportOpen: false` to suppress open warnings. For a deliberate stub, select **Start** or **End** under **Intentional dead ends**. Fitting leaves that end in place and suppresses ordinary open and gap warnings. A confirmed tie must be detached or moved first. Loops cannot have stubs.
+
+The `openEnds` field accepts distinct `start` and `end` entries on roads and railways. Use it on `check_alignment`, `propose_feature` or individual members of `propose_group`. The default inherits intent in endpoint order from a source of the same kind. Set it explicitly when reversing a drawing. An empty array clears inherited intent. The choice is preserved across review, recheck, export, import and undo.
+
+For a focused rail, inspect `connections[].continuations` for the [turn and bearing](rail-trace.md) of each exit. These are computed on the split geometry so both directions of a tee can appear.
 
 | Endpoint status | Suggested action |
 | --- | --- |
 | `joined`, `tee`, `loop` | Inspect the junction angle and approach. A tee splits a host in the derived graph. A loop returns to the same node. |
+| `stub-contact` | An intentional stub touches another alignment. Inspect the join even if the endpoint was excluded from snapping. |
 | `open` | Check whether this is an intended terminus. |
 | `gap` | A compatible alignment is nearby. Inspect `targetId` and the remaining distance in metres. |
 | `unconfirmed` | The endpoint touches an interior without a confirmed snap. Fit a proposal with snapping enabled or leave it disconnected. |

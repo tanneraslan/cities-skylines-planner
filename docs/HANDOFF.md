@@ -10,6 +10,7 @@ Start with the [product plan](PLAN.md). Use the [README](../README.md) to run an
 | `scripts/live.mjs` | Single foreground command for a site and read-only polling watcher. `src/server.mjs` serves the site without the watcher. |
 | `src/base.mjs` and `src/spatial.mjs` | Active manifest and raster loading, game/plan transformations, bounds and bilinear sampling. `src/demo.mjs` synthesizes a self-contained river city. |
 | `src/geometry/` | Shared Node/browser cubic functions, endpoint projection, chain splitting, topology checks, ground and designed profiles. [Tests and options](../research/geometry.md) |
+| `src/rail-trace.mjs` | [Saved rail tracing](rail-trace.md) in the browser and MCP. Reuses the topology graph, tangent calculations and profile sampling. |
 | `src/plan.mjs` | Shape and mutation validation, migration, source preservation, alignment preview, grade and water sampling. |
 | `src/workspace.mjs` | SQLite WAL transactions shared by the website and agent. The key consists of demo flag, city name and bounds. A separate home is necessary for same-name timelines. |
 | `src/mcp.mjs` | SDK stdio server. Only single and grouped proposals can write. Agent authorization is enforced a second time in the store. |
@@ -44,7 +45,7 @@ The connected agent can see a map preview when the player explicitly uses **Agen
 
 ## Editing, persistence and recovery
 
-The prototype also exposes four read-only tools. Check `route_corridor` with the half-width of the asset, a minimum radius and optional rigid span limit, all in metres. After resaves the player can recheck an existing drawing. Refer to [tie matching](topology.md) before suggesting a replacement. Use `network_junctions` with a road or rail `focusId` to simulate its graph, `site_candidates` with an area ID and specific local package, `city_places` with a plan bbox and `transit_lines` for routes or a line's stops. See [transit](transit.md), [site checks](sites.md), [topology](topology.md) and [private sync design](sharing.md). Browser-only comparisons do not change MCP data.
+For a saved rail connection, use `trace_rail` with the active snapshot and saved segment IDs. Check `route_corridor` with the half-width of the asset, a minimum radius and optional rigid span limit, all in metres. After resaves the player can recheck an existing drawing. Refer to [tie matching](topology.md) before suggesting a replacement. Use `network_junctions` with a road or rail `focusId` to simulate its graph, `site_candidates` with an area ID and specific local package, `city_places` with a plan bbox and `transit_lines` for routes or a line's stops. See [transit](transit.md), [site checks](sites.md), [topology](topology.md) and [private sync design](sharing.md). Browser-only comparisons do not change MCP data.
 
 The browser calls `/api/city` and loads network, waterways and both arrays pinned to the manifest ID. `/api/status` reports snapshot, revision and optional watcher status. Existing geometry stays separate. During input, refreshing waits for the drawing to finish. If a save changes mid-edit, export the in-progress notes and geometry before cancelling. The export's optional `unfinished` recovery field is separate from imported features.
 

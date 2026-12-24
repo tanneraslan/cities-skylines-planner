@@ -94,7 +94,7 @@ export function auditNetwork(routes, { radius = 12, epsilon = 0.05, reportOpen =
     const start = r.cubics[0][0], end = r.cubics.at(-1)[3];
     if (distance(start, end) <= epsilon) continue;
     for (const [endpoint, p] of [['start', start], ['end', end]]) {
-      if (r.openEnds?.includes(endpoint)) continue;
+      const stub = r.openEnds?.includes(endpoint);
       let hit = null, joined = false;
       for (const t of valid) {
         if (t.id === r.id || !compatible(r, t) ||
@@ -105,8 +105,10 @@ export function auditNetwork(routes, { radius = 12, epsilon = 0.05, reportOpen =
         if (nearest.endpoint && nearest.distance <= epsilon) { joined = true; break; }
         if (!hit || nearest.distance < hit.distance) hit = { ...nearest, id: t.id };
       }
-      if (joined) continue;
       const issue = { id: r.id, endpoint, point: p.slice() };
+      if (stub && (joined || hit && hit.distance <= epsilon))
+        issues.push({ ...issue, code: 'stub-contact', message: 'Intentional stub touches another alignment. Inspect the junction.' });
+      if (joined || stub) continue;
       if (!hit) {
         if (reportOpen) issues.push({ ...issue, code: 'open', message: 'This end is unconnected.' });
         continue;

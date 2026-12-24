@@ -103,6 +103,7 @@ function matches(chain, targets, options) {
     if (!compatible(options, target) || (sourceId != null && sourceId === target.id)) continue;
     checkChain(target.cubics);
     for (let j = 0; j < 2; j++) {
+      if (options.openEnds?.includes(j ? 'end' : 'start')) continue;
       const hit = nearest(target.cubics, points[j], radius, mode);
       if (hit && target.allows && !target.allows(hit)) continue;
       // Never pull the end through its own adjacent knot.

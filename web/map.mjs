@@ -180,7 +180,6 @@ export function makeMap(canvas,state){
         else stroke(p,'#a3276c',3.5,[6,4])
       }
     }
-    if(state.base)stroke(path(state.base),'#1981bb',5)
     if(state.guide){
       ctx.globalAlpha=state.opacity
       const items=filterScene(plan,l,l.names).features.filter(f=>intersects(box,featureBounds(f)))
@@ -245,11 +244,41 @@ export function makeMap(canvas,state){
       for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
       for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
     }
+    if(state.trace){
+      const route=new Path2D()
+      for(const step of state.trace.path)route.addPath(path(edges[Number(step.id.slice(5))]))
+      stroke(route,'#fffef9',9)
+      stroke(route,'#167865',5)
+      for(const step of state.trace.path)if(step.entry?.degree>=3)dot(step.entry.point,'#167865',4)
+      stroke(path(edges[Number(state.trace.toId.slice(5))]),'#d46b22',6)
+      if(state.trace.largestTurn)dot(state.trace.largestTurn.point,'#d46b22',5)
+    }
+    if(state.base)stroke(path(state.base),'#1981bb',5)
+    const selected=buffer??plan.features.find(f=>f.id===selection)
+    if(selected&&['rail','road','sketch'].includes(selected.kind)){
+      const a=selected.cubics?.[0]?.[0]??selected.points[0],b=selected.cubics?.at(-1)?.[3]??selected.points.at(-1)
+      if(dist(screen(a),screen(b))>34){
+        label([a[0],a[1]+22/z],'Start','#154947')
+        label([b[0],b[1]+22/z],'End','#154947')
+      }
+    }
     drawScale(z)
   }
   function drawScale(z){
     const metres=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000].find(m=>m*z>65)||10000
     const scale=document.querySelector('#scale span');scale.style.width=metres*z+'px';scale.textContent=units(metres)
+  }
+  function hitRail(p){
+    ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.setLineDash([])
+    const rails=visible.filter(e=>e.rail&&e.path)
+    let hit
+    for(const width of [3,7,11,17]){
+      ctx.lineWidth=width
+      hit=rails.find(e=>ctx.isPointInStroke(e.path,...p))
+      if(hit)break
+    }
+    ctx.restore()
+    return hit
   }
   function hit(p){
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.lineWidth=15;ctx.setLineDash([])
@@ -267,5 +296,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,redraw,fit,zoom,pan,world,screen,hit,handle,relief(){raster=null;redraw()}}
+  return {init,cam,redraw,fit,zoom,pan,world,screen,hit,hitRail,handle,relief(){raster=null;redraw()}}
 }

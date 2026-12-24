@@ -213,3 +213,43 @@ test('independent issue and junction pages are bounded, with totals retained', (
   for (const opts of [{ limit: 201 }, { limit: 0 }, { offset: -1 }, { radius: NaN }, { kind: 'air' }])
     assert.throws(() => inspectTopology(c, branches, opts))
 })
+
+test('tee deflections use the two split tangents, with bearings independent of host direction',()=>{
+  for(const host of [base(),base([2,1],100,0)]){
+    const f=plan('branch',[[50,0],[100,50]],{snaps:[hit('base-0',[50,0]),null]})
+    const c=inspectTopology(city(host),[f],{focusId:f.id}).connections[0]
+    assert.equal(c.status,'tee')
+    assert.equal(c.continuationCount,2)
+    const [west,east]=c.continuations
+    near(west.deflection,45);near(east.deflection,135)
+    near(west.bearing,270);near(east.bearing,90)
+    assert.equal(west.targetId,'base-0')
+    assert.notEqual(west.edgeId,east.edgeId)
+  }
+})
+
+test('rail junctions compare end tangents, including collapsed handles and curved arms',()=>{
+  const arriving=plan('lead',[[-100,0],[0,0]])
+  const departing=plan('curve',[[0,0],[40,120]])
+  departing.cubics=[[[0,0],[0,0],[35,0],[40,120]]]
+  const result=inspectTopology(city(),[arriving,departing],{focusId:'lead'})
+  const [a,b]=result.connections
+  assert.equal(a.continuations,undefined)
+  near(b.continuations[0].deflection,0)
+  near(b.continuations[0].bearing,90)
+  const reverse=inspectTopology(city(),[arriving,departing],{focusId:'curve'})
+  near(reverse.connections[0].continuations[0].bearing,270)
+})
+
+test('a deliberate stub hides only an open end or a gap, never a contact or a different deck',()=>{
+  const inspect=(x,y,mode='ground')=>inspectTopology(city(base()),[
+    plan('lead',[[x,y],[x,130]],{mode,openEnds:['start','end']})
+  ],{focusId:'lead'})
+  const gap=inspect(70,4)
+  assert.equal(gap.summary.issueCount,0)
+  assert.equal(gap.connections[0].intentionalStub,true)
+  assert.equal(gap.connections[0].status,'gap')
+  assert.equal(inspect(70,0).issues[0].code,'unconfirmed')
+  assert.equal(inspect(0,0).issues[0].code,'stub-contact')
+  assert.equal(inspect(0,0,'bridge').issues[0].code,'level')
+})

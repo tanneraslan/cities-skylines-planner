@@ -15,6 +15,7 @@ const messages = {
   stale: 'The stored snap no longer matches the target or map snapshot.',
   level: 'The local deck level differs or cannot be verified.',
   ambiguous: 'Several distinct junctions coincide here. Choose a specific target.',
+  'stub-contact': 'Intentional stub touches another alignment. Inspect the junction.',
   incompatible: 'A road and a rail alignment cannot share a junction.'
 }
 
@@ -216,6 +217,46 @@ function splitEdges(route, emit) {
   close(route.ends[1])
 }
 
+// Tangents at a node point OUT of each incident edge. The incoming train
+// faces opposite its own tangent. Use the first nonzero control vector so
+// endpoint handles collapsed onto their anchors still have a meaningful limit.
+function outward(edge,from){
+  const curves=edge.cubics
+  const origin=from?curves[0][0]:curves.at(-1)[3]
+  for(let i=0;i<curves.length;i++){
+    const c=from?curves[i]:curves[curves.length-1-i]
+    for(let j=1;j<=3;j++){
+      const [x,y]=c[from?j:3-j]
+      const dx=x-origin[0],dy=y-origin[1]
+      if(Math.hypot(dx,dy)>1e-7)return [dx,dy]
+    }
+  }
+  return null
+}
+
+export function railContinuations(edges,nodeId,sourceId,endpoint){
+  const start=endpoint==='start'
+  const incoming=edges.find(e=>e.sourceId===sourceId&&(start?e.from:e.to)===nodeId)
+  const tangent=incoming&&outward(incoming,start)
+  const options=[]
+  if(tangent){
+    const [a,b]=tangent
+    for(const edge of edges){
+      if(edge.sourceId===sourceId||edge.kind!=='rail')continue
+      for(const from of [true,false]){
+        if((from?edge.from:edge.to)!==nodeId)continue
+        const ray=outward(edge,from)
+        if(!ray)continue
+        const [x,y]=ray
+        const degrees=Math.atan2(Math.abs(a*y-b*x),-(a*x+b*y))*180/Math.PI
+        const bearing=(Math.atan2(x,-y)*180/Math.PI+360)%360
+        options.push({targetId:edge.sourceId,edgeId:edge.id,toward:from?'end':'start',deflection:degrees,bearing})
+      }
+    }
+  }
+  return options.sort((a,b)=>a.deflection-b.deflection)
+}
+
 export function buildTopology(city, features, options = {}) {
   const { focusId, kind, radius = 12, offset = 0, limit = 50, reportOpen = true } = options
   if (kind != null && !['road', 'rail'].includes(kind)) throw new Error('Choose road or rail.')
@@ -277,9 +318,20 @@ export function buildTopology(city, features, options = {}) {
       status = root(route.ends[0]) === root(route.ends[1]) ? 'loop' : n.status === 'tee' ? 'tee' : 'joined'
     }
     const details = { id: route.id, endpoint, point, targetId, distance: gap }
-    if (focusId != null) connections.push({ ...details, status, nodeId: n.id, height: n.height, degree: n.degree })
+    const intentional=route.feature.openEnds?.includes(endpoint)??false
+    if (focusId != null) {
+      const connection={ ...details, status, nodeId: n.id, height: n.height, degree: n.degree }
+      if(intentional)connection.intentionalStub=true
+      if(route.kind==='rail'&&(status==='joined'||status==='tee')){
+        const options=railContinuations(edges,n.id,route.id,endpoint)
+        connection.continuationCount=options.length
+        connection.continuations=options.slice(0,12)
+      }
+      connections.push(connection)
+    }
+    if(intentional&&(status==='joined'||status==='tee'))status='stub-contact'
     if (!messages[status] || ((status === 'open' || status === 'gap') &&
-        (route.feature.openEnds?.includes(endpoint) || (status === 'open' && !reportOpen)))) continue
+        (intentional || (status === 'open' && !reportOpen)))) continue
     if (issueCount >= offset && issues.length < limit)
       issues.push({ ...details, code: status, message: messages[status] })
     issueCount++
