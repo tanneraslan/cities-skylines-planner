@@ -1,3 +1,4 @@
+import {copyText} from './host.mjs'
 // Explicit map-only snapshot. The planner has no access to other windows.
 export async function openHandoff(s,map,canvas,api){
   const dialog=document.querySelector('#handoff')
@@ -59,7 +60,7 @@ export async function openHandoff(s,map,canvas,api){
   clear.onclick=()=>current&&update({clear:true,id:current.id})
   copy.onclick=async()=>{
     const box=get('viewPrompt')
-    try{await navigator.clipboard.writeText(box.value);copy.textContent='Copied'}
+    try{await copyText(box.value);copy.textContent='Copied'}
     catch{box.focus();box.select();copy.textContent='Press Ctrl+C'}
   }
   dialog.onclose=()=>{dialog.session=null;preview.width=1;message.value='';get('viewPrompt').value=''}

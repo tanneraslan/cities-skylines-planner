@@ -1,5 +1,9 @@
 # Product and delivery plan
 
+## Client architecture
+
+Use the [shared session, map and display formats](clients.md) for each client. The website now includes a second, synchronized construction guide. A desktop shell can use both existing pages. A future game adapter can consume XYZ geometry without fitting curves or computing grade transitions.
+
 ## A good first session
 
 **Implementation update.** The current branch adds a [derived junction graph](topology.md), [transit and service maps](transit.md), [lot previews](sites.md), [additional observed save layers](../research/save-coverage.md) and [explicit map sharing with MCP](agent-view.md). The [region survey](region.md) checks saved constraints before drawing. [Building search](building-search.md) works across eligible packages. [Private sharing](sharing.md) is still an offline reference design.

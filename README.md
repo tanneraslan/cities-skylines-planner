@@ -27,6 +27,10 @@ After a snapshot exists, just run `pnpm run live`. The combined command serves t
 
 Use a different `PLANNER_HOME` for separate cities or same-name timelines. Set it **before** starting both the companion and an MCP session. The standalone snapshot CLI uses `--out`, e.g. `--out D:\Planning\SecondCity\city` for a companion whose home is `D:\Planning\SecondCity`. Demo tests force a temporary home.
 
+## Construction guide
+
+Choose **Guide** to open the [read-only map](http://127.0.0.1:4173/guide) in a second window. The guide follows approvals and undo. Filter accepted layers, locate a drawing and export transparent PNG, guide JSON or game-coordinate XYZ vertices. The [client guide](docs/clients.md) explains how the editor, guide and future native clients share one planner. Game integration remains unverified.
+
 ## Try the planning loop
 
 Use **Layers → Compare .cs2map** to step through [differences in road and rail geometry](docs/mapview.md) between your save and an older map archive. The browser keeps the comparison local.

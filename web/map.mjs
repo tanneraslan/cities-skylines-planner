@@ -1,9 +1,12 @@
+import {drawPath,areaAnchor} from './canvas.mjs'
+import {paintGuide} from './overlay.mjs'
+import {colors,filterScene} from '/scene.mjs'
+export {colors}
 import {cubicOf,sample,extents,featureBounds,intersects} from '/spatial.mjs'
 import {zoningRuns,zoneAt} from '/zoning.mjs'
 import {drawServices} from './transport.mjs'
 import {lotOutline} from '/transit.mjs'
 export const zoneColors={residential:'#63a761',commercial:'#458ec9',industrial:'#dc9c38',office:'#946ac2',other:'#9c8674'}
-export const colors={sketch:'#b73464',rail:'#9f331d',road:'#205dc3',area:'#207958',pin:'#673eab',review:'#d67313'}
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h))
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
 export const units=n=>n>=1000?(n/1000).toFixed(2)+' km':Math.round(n)+' m'
@@ -100,15 +103,8 @@ export function makeMap(canvas,state){
     const b=world(p);cam.x+=a[0]-b[0];cam.y+=a[1]-b[1];redraw()
   }
   function redraw(){if(!pending){pending=true;requestAnimationFrame(draw)}}
-  function path(f){
-    const p=new Path2D()
-    if(f.cubics?.length){
-      p.moveTo(...screen(f.cubics[0][0]))
-      for(const c of f.cubics)p.bezierCurveTo(...c.slice(1).flatMap(screen))
-    }else if(f.kind==='pin'){p.arc(...screen(f.points[0]),6,0,Math.PI*2)}
-    else{f.points.forEach((q,i)=>p[i?'lineTo':'moveTo'](...screen(q)));if(f.kind==='area')p.closePath()}
-    return p
-  }
+  function path(f){return drawPath(f,screen)}
+  function pan(dx,dy){cam.x-=dx/cam.z;cam.y-=dy/cam.z;redraw()}
   function stroke(p,color,width,dash=[]){
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke(p)
   }
@@ -185,6 +181,14 @@ export function makeMap(canvas,state){
       }
     }
     if(state.base)stroke(path(state.base),'#1981bb',5)
+    if(state.guide){
+      ctx.globalAlpha=state.opacity
+      const items=filterScene(plan,l,l.names).features.filter(f=>intersects(box,featureBounds(f)))
+      paintGuide(ctx,items,screen,w,h)
+      ctx.globalAlpha=1
+      drawScale(z)
+      return
+    }
     const items=plan.features.filter(f=>f.kind!=='transit'&&display(f)&&l[f.status]&&(!f.service||l.facilities&&l['svc_'+f.service]!==false)&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&intersects(box,featureBounds(f)))
     hitList=[]
     ctx.globalAlpha=state.opacity
@@ -203,7 +207,7 @@ export function makeMap(canvas,state){
       hitList.push([f,p])
       if(sel||l.names&&(f.kind==='pin'||f.kind==='area'&&z>.25)){
         const [x,y,r,s]=featureBounds(f)
-        label([(x+r)/2,f.kind==='area'?(y+s)/2:y-13/z],f.name.slice(0,52),col)
+        label(f.kind==='area'?areaAnchor(f.points):[(x+r)/2,y-13/z],f.name.slice(0,52),col)
       }
       if(sel&&!buffer)for(const issue of f.analysis?.issues||[])dot(issue.point,'#cc3615',5)
     }
@@ -241,6 +245,9 @@ export function makeMap(canvas,state){
       for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
       for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
     }
+    drawScale(z)
+  }
+  function drawScale(z){
     const metres=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000].find(m=>m*z>65)||10000
     const scale=document.querySelector('#scale span');scale.style.width=metres*z+'px';scale.textContent=units(metres)
   }
@@ -260,5 +267,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,redraw,fit,zoom,world,screen,hit,handle,relief(){raster=null;redraw()}}
+  return {init,cam,redraw,fit,zoom,pan,world,screen,hit,handle,relief(){raster=null;redraw()}}
 }

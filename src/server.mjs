@@ -1,3 +1,5 @@
+import {worldGuide} from './world-guide.mjs'
+import {buildScene} from './scene.mjs'
 import {survey} from './survey.mjs'
 import {searchBuildings} from './building-search.mjs'
 import {getView,setView} from './agent-view.mjs'
@@ -18,9 +20,10 @@ import { inventory } from './catalog.mjs'
 const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml'}
 function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
+  if(path==='/guide')return join(root,'web','guide.html')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
-  if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
-  if(/^\/(spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(scene|world-guide|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
 export function makeServer(workspace=openWorkspace(),watch=null){
@@ -60,6 +63,15 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       const m=readManifest()
       if(path==='/api/agent-view')return ok({shared:getView(m,workspace.state(m))})
       if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch})
+      if(path==='/api/scene'||path==='/api/world-guide'){
+        const plan=workspace.state(m)
+        if(path==='/api/scene')return ok(buildScene(m,plan))
+        // A native reader has to name the version it expects. Do not substitute
+        // a new map while a renderer is still registered against the old one.
+        if(url.searchParams.get('snapshot')!==m.id||url.searchParams.get('revision')!==String(plan.revision))
+          return send(409,{error:'Map changed. Request the current snapshot and revision.'})
+        return ok(worldGuide(loadCity(m),buildScene(m,plan)))
+      }
       if(path==='/api/plan')return ok(workspace.state(m))
       if(path==='/api/review-updates')return ok(reviewUpdates(loadCity(m),workspace.state(m),Number(url.searchParams.get('offset'))))
       if(path==='/api/region'){

@@ -3,10 +3,8 @@ import {auditForm} from './audit.mjs'
 import {display,units,colors,zoneColors} from './map.mjs'
 import {analyzeDesign} from '/geometry/index.mjs'
 import {fields,serviceTab,itinerary,siteForm,evidenceLine} from './services.mjs'
-export const $=s=>document.querySelector(s)
-export const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
-export const icon=n=>'<img src="/icons/'+n+'.svg" alt="">'
-export const button=(id,n,label,cls='',title=label)=>'<button type="button" data-action="'+esc(id)+'" class="'+cls+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+(n?icon(n):'')+(label?'<span>'+esc(label)+'</span>':'')+'</button>'
+import {$,esc,icon,button} from './controls.mjs'
+export {$,esc,icon,button}
 const b=button
 export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],transit:['bus','Transit line','Click stops and bends in travel order'],measure:['ruler','Measure','Click points to measure']}
 export const layers=[

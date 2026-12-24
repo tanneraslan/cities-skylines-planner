@@ -2,6 +2,8 @@
 
 Export the accepted plan as a **4096 × 4096 transparent PNG**. The browser downloads `city-plan-overlay.png`. This action writes no game files and does not connect to a running game. **In-game orientation and calibration have not been verified.** Compatibility with any particular Image Overlay mod or version still needs testing.
 
+For a subset of the plan, open [Guide](clients.md), enable the desired layers and choose **Export PNG**. Turn off **Include labels** to suppress names. The editor's **Overlay** button still includes every accepted layer.
+
 ## Prepare an image
 
 1. Open the city and confirm the current save. Review and accept the features you want in the reference.

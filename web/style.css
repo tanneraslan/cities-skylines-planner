@@ -10,7 +10,11 @@ button img{opacity:.8}button.primary,button.active{background:var(--green);color
 .primary:hover,.active:hover{background:#104b43}
 header,nav,.row,main,.brand{display:flex;align-items:center}
 header{height:62px;background:#173638;color:white;gap:16px;padding:0 16px 0 12px}
-header button:hover{background:#355455}header nav{gap:4px}
+.guideLink{display:flex;align-items:center;gap:6px;font-weight:600;text-decoration:none;color:white;padding:7px 9px;border:1px solid #658181;border-radius:7px}
+.guideLink img{filter:invert(1)}
+@media(max-width:1150px){.guideLink span,#commands span{display:none}}
+@media(max-width:580px){header #city{max-width:95px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}#commands{gap:0}#commands button{padding:6px}header{gap:4px}.guideLink{padding:5px}}
+.guideLink:hover,header button:hover{background:#355455}header nav{gap:4px}
 .brand{font-weight:650;letter-spacing:-.45px;font-size:19px;gap:10px;padding-right:23px;border-right:1px solid #486260}
 .brand img{width:30px;height:30px;background:var(--hot);border-radius:7px;padding:5px}
 #city{font-size:15px;font-weight:550}

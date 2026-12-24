@@ -100,11 +100,65 @@ try{
   await page.reload();await wait()
   assert.equal((await plan()).features.length,4)
   assert.equal(await page.locator('[data-action="layer-contours"]').getAttribute('aria-pressed'),'true')
+  let overlay
   for(const action of ['export','overlay']){
     const pending=page.waitForEvent('download');await btn(action)
     const d=await pending
     assert.equal(await d.failure(),null)
+    if(action==='overlay')overlay=readFileSync(await d.path())
     assert.ok(d.suggestedFilename().endsWith(action==='export'?'.json':'.png'))
+  }
+  const guidePage=page.context().waitForEvent('page')
+  await page.click('.guideLink')
+  const guide=await guidePage
+  guide.setDefaultTimeout(12000)
+  guide.on('pageerror',e=>errors.push(e.message))
+  const guideCount=n=>guide.waitForFunction(value=>document.querySelector('#total')?.textContent===value,n+' of '+n+' drawings visible')
+  await guideCount(2)
+  const downloads=async selector=>{
+    const download=guide.waitForEvent('download')
+    await guide.click(selector)
+    return readFileSync(await (await download).path())
+  }
+  await guide.click('#fit')
+  await guide.click('[data-action="minus"]')
+  await guide.screenshot({path:'.local/'+(real?'save':'demo')+'-guide.png'})
+  assert.ok((await downloads('#image')).equals(overlay),'Editor and guide must produce identical PNGs independent of camera')
+  await guide.uncheck('#show-area')
+  await guide.uncheck('#names')
+  const exported=JSON.parse(await downloads('#vector'))
+  assert.equal(exported.format,'city-guide/1')
+  assert.deepEqual(exported.features.map(f=>f.kind),['rail'])
+  assert.equal(exported.features[0].name,undefined)
+  assert.equal(exported.features[0].note,undefined)
+  const world=JSON.parse(await downloads('#world'))
+  assert.equal(world.format,'city-world-guide/1')
+  assert.equal(world.features.length,1)
+  assert.equal(world.features[0].heightSource,'saved-terrain')
+  assert.ok(world.features[0].vertices.length>1)
+  const [east,south]=exported.features[0].cubics[0][0]
+  const [x,height,z]=world.features[0].vertices[0]
+  assert.ok(Number.isFinite(height))
+  assert.deepEqual([x,z],[east,-south])
+  const version=new URLSearchParams({revision:world.revision,snapshot:world.snapshot})
+  const native=local+'/api/world-guide?'+version
+  const headers={'X-Planner':'1'}
+  assert.equal((await fetch(native)).status,403)
+  assert.equal((await fetch(local+'/api/world-guide',{headers})).status,409)
+  const nativeGuide=await (await fetch(native,{headers})).json()
+  assert.deepEqual(nativeGuide.features.find(f=>f.kind==='rail').vertices,world.features[0].vertices)
+  assert.equal(nativeGuide.features.length,2)
+  assert.doesNotMatch(JSON.stringify(nativeGuide),/Follow the shore|note":|author":/)
+  await guide.check('#show-area')
+  assert.equal((await plan()).revision,9)
+  if(!real){
+    await btn('tab-Plans')
+    await btn('select-'+(await plan()).features.find(f=>f.kind==='pin').id)
+    await btn('accept');await guideCount(3)
+    assert.equal((await fetch(native,{headers})).status,409)
+    await btn('undo');await guideCount(2)
+    await guide.setViewportSize({width:390,height:800})
+    assert.ok(await guide.evaluate(()=>document.body.scrollWidth<=innerWidth))
   }
   if(real){
     // Simulate an atomic resave in the temporary copy only. A paused drawing
@@ -122,6 +176,7 @@ try{
     await page.waitForFunction(()=>document.querySelector('#sync').textContent==='Local snapshot')
     const after=await plan()
     assert.equal(after.snapshot,second.id)
+    await guide.waitForFunction(()=>document.querySelector('#revision').textContent.includes('2 from earlier saves'))
     assert.deepEqual(after.features,previous.features)
     assert.equal(await page.locator('#scale span').textContent(),camera)
     await btn('tab-Plans')
@@ -160,6 +215,7 @@ try{
       await btn('tab-Plans');await shot('legacy')
     }
   }
+  await guide.close()
   await btn('tool-transit')
   for(const [x,y] of [[530,350],[648,404],[780,550]])await page.mouse.click(x,y)
   await btn('finish');await page.fill('#name','Shoreline');await page.selectOption('#vehicle','tram')

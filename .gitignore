@@ -20,6 +20,9 @@ coverage/
 *.bin
 *.zip
 *.plan.json
+city-guide*.json
+city-world-guide*.json
+city-plan-overlay*.png
 playwright-report/
 test-results/
 .DS_Store

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Construction guide</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/guide.css"><link rel="icon" href="/icons/map.svg">
+</head><body>
+<header>
+<button id="toggle" title="Toggle guide panel" aria-label="Toggle guide panel"><img src="/icons/panel-left.svg" alt=""></button>
+<div class="brand"><img src="/icons/map.svg" alt="">Construction guide</div>
+<b id="city">Opening map…</b><span id="sync" role="status">Connecting</span><div class="spacer"></div>
+<nav id="commands">
+<button id="image" disabled title="Export visible plan layers as a transparent PNG" aria-label="Export PNG"><img src="/icons/image.svg" alt=""><span>Export PNG</span></button>
+<button id="vector" disabled title="Download the visible plan layers as guide JSON" aria-label="Export guide JSON"><img src="/icons/download.svg" alt=""><span>Guide JSON</span></button>
+</nav></header>
+<main>
+<aside id="side"><div id="contents">
+<h3>Accepted plan</h3><strong id="total"></strong>
+<div id="filters"></div>
+<label for="opacity">Plan opacity <output id="percent">100%</output></label>
+<input id="opacity" type="range" min="0" max="1" step=".05" value="1">
+<label class="check"><input id="names" type="checkbox" checked>Include labels</label>
+<h3>Find a drawing</h3><select id="find" aria-label="Locate accepted drawing"></select>
+<button id="fit" class="outline" disabled>Fit visible plan</button>
+<h3>Reference map</h3>
+<label class="check"><input type="checkbox" id="roads" checked>Saved roads</label>
+<label class="check"><input type="checkbox" id="rails" checked>Saved railways</label>
+<label class="check"><input type="checkbox" id="contours">Elevation contours</label>
+<p>Exports cover the whole map at full opacity. The base map stays out of both files.</p>
+<div id="views"></div>
+<h3>Game coordinates</h3>
+<button id="world" class="outline" disabled>Export XYZ guide</button>
+<p>For overlay development. Bridge and tunnel heights stay unknown until designed.</p>
+</div><footer id="revision">Read only</footer></aside>
+<section id="viewport"><canvas id="map" tabindex="0" aria-label="Construction guide map"></canvas>
+<div class="float" id="zoom"></div><div id="scale"><span></span></div><div id="coordinates"></div>
+<div id="notice" role="status" hidden></div></section></main>
+<script type="module" src="/guide.mjs"></script></body></html>

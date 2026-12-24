@@ -13,7 +13,8 @@ Start with the [product plan](PLAN.md). Use the [README](../README.md) to run an
 | `src/plan.mjs` | Shape and mutation validation, migration, source preservation, alignment preview, grade and water sampling. |
 | `src/workspace.mjs` | SQLite WAL transactions shared by the website and agent. The key consists of demo flag, city name and bounds. A separate home is necessary for same-name timelines. |
 | `src/mcp.mjs` | SDK stdio server. Only single and grouped proposals can write. Agent authorization is enforced a second time in the store. |
-| `web/` | App interaction and synchronization, Canvas rendering and hit testing, panels and manual PNG export. |
+| `src/session.mjs`, `src/scene.mjs`, `src/world-guide.mjs` | [Shared client and display contracts](clients.md), snapshot consistency and game-coordinate rendering data. |
+| `web/` | One Canvas map and browser host for both the editor and read-only construction guide. |
 | `tools/inventory/`, `src/catalog.mjs`, `src/reviews.mjs` | Passive package reader, bounded local covers, building headers and validated private observations. [Inventory limits](../research/skyve.md) |
 | `test/` and `scripts/smoke.mjs` | SDK and persistence integration, evidence boundaries and isolated browser checks. Unit tests are also colocated with geometry, inventory and save adapters. |
 

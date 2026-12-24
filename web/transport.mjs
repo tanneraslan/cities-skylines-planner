@@ -1,3 +1,4 @@
+import {drawPath} from './canvas.mjs'
 import {services,linesFor,showLine,stopPoints,stopGroups} from '/transit.mjs'
 
 const images=new Map()
@@ -15,11 +16,8 @@ function segmentKey(a,b){
   return x<y?x+'|'+y:y+'|'+x
 }
 function pathOf(f,screen,shared){
+  if(f.curves?.length)return drawPath(f,screen)
   const path=new Path2D()
-  if(f.curves){
-    for(const c of f.curves){path.moveTo(...screen(c[0]));path.bezierCurveTo(...c.slice(1).flatMap(screen))}
-    return path
-  }
   for(let i=1;i<f.points.length;i++){
     const a=f.points[i-1],b=f.points[i],list=shared.get(segmentKey(a,b))
     const [x,y]=screen(a),[u,v]=screen(b),d=Math.hypot(u-x,v-y)||1

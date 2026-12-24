@@ -1,8 +1,13 @@
-import {sample,inside,featureBounds,extents,cubicOf} from '/spatial.mjs'
+import {buildScene} from '/scene.mjs'
+import {navigate,zoomButtons} from './controls.mjs'
+import {pointer,wheelZoom} from './canvas.mjs'
+import {createSession} from '/session.mjs'
+import {api,saveJson,showImage,rememberView,savedView} from './host.mjs'
+import {sample,inside,featureBounds,extents} from '/spatial.mjs'
 import {makeMap,moveHandle,display} from './map.mjs'
 import {regionPanel,findMembers} from './explore.mjs'
 import {showAudit} from './audit.mjs'
-import {placesFor,stopPoints,modes} from '/transit.mjs'
+import {stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
@@ -14,11 +19,7 @@ function toast(message,ms=4300){
   clearTimeout(timer);$('#toast').textContent=message;$('#toast').hidden=false
   timer=setTimeout(()=>$('#toast').hidden=true,ms)
 }
-async function api(path,body){
-  const r=await fetch('/api/'+path,{headers:{'X-Planner':'1','Content-Type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})})
-  if(!r.ok)throw Error((await r.json()).error)
-  return r.headers.get('Content-Type').includes('json')?r.json():r.arrayBuffer()
-}
+const session=createSession(api)
 function sync(message){
   $('#sync').textContent=message||(s.watch?.status==='watching'?'Watching saves':s.watch?.status==='waiting'?'Waiting for save':s.city.demo?'Demo city':'Local snapshot')
   $('#sync').classList.toggle('warn',!!message)
@@ -26,7 +27,7 @@ function sync(message){
 function key(){return 'planner.views.1.'+s.city.cityName+'.'+s.city.bounds.maxX}
 function remember(){
   if(!s.city)return
-  localStorage.setItem(key(),JSON.stringify({cam:map.cam,layers:s.layers,opacity:s.opacity}))
+  rememberView(key(),{cam:map.cam,layers:s.layers,opacity:s.opacity})
 }
 function selected(){return s.plan.features.find(f=>f.id===s.selection&&display(f))}
 function refresh(){
@@ -66,19 +67,11 @@ function choose(id,locate=false){
 async function openCity(){
   loading=true
   try{
-    const city=await api('city'),url=k=>k+'?id='+encodeURIComponent(city.id)
-    const [network,channels,heights,water,plan,places,transit,districts,paths,zoning,utilities]=await Promise.all([api(url('network')),city.waterways?api(url('waterways')):[],api(url('terrain')),api(url('water')),api('plan'),city.placeCount?api(url('places')):[],city.lineCount?api(url('transit')):[],
-      city.districtCount?api(url('districts')):[],city.pathCount?api(url('paths')):[],city.zonedCells?api(url('zoning')):null,city.utilityCount?api(url('utilities')):[]])
-    if(plan.snapshot!==city.id)throw Error('Save changed while loading. Retrying…')
+    const {city,plan,views}=await session.open()
     remember()
-    s.city={...city,network,channels,places,transit,paths,zoning,utilities,districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}
-    s.comparison=null;s.isolate=null;s.city.observedTransit=transit
-    s.plan=plan;s.members=null;s.inventory=null;s.query='';s.filter=''
-    const {minX,maxX,minZ,maxZ}=city.bounds,full=[minX,-maxZ,maxX,-minZ]
-    const custom=/cheboygan/i.test(city.cityName)
-    s.views=[['Whole map',full],...(custom?[['River & downtown',[-2000,-4960,1350,-2100]],['South junction',[-2250,-2800,-370,-1150]],['Duncan Bay',[670,-5550,4750,-3070]]]:[['Built network',network.length?extents(network.flatMap(cubicOf)):full]])]
+    Object.assign(s,{city,plan,views,comparison:null,isolate:null,members:null,inventory:null,query:'',filter:''})
     map.init()
-    const stored=JSON.parse(localStorage.getItem(key())||'null')
+    const stored=savedView(key())
     if(stored){Object.assign(map.cam,stored.cam);Object.assign(s.layers,stored.layers);s.opacity=stored.opacity}
     else map.fit(s.views[1][1],1.1)
     $('#city').textContent=city.cityName;document.title=city.cityName+' · City Planner'
@@ -90,13 +83,13 @@ async function poll(){
   if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
   try{
     if(!s.city)return await openCity()
-    const {revision,snapshot,watch}=await api('status')
+    const {revision,snapshot,watch}=await session.status()
     s.watch=watch
     if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
     if(snapshot!==s.city.id||revision!==s.plan.revision){
       if(s.ink.length||s.buffer||s.vertical){sync('Update waiting');return}
       if(snapshot!==s.city.id){await openCity();toast('Loaded the new save.');return}
-      const prev=s.plan,newPlan=await api('plan')
+      const prev=s.plan,newPlan=await session.drawings(s.city)
       if(prev!==s.plan||busy||s.buffer||s.ink.length||s.vertical||newPlan.snapshot!==s.city.id)return
       s.audit=s.topo=s.region=null
       s.plan=newPlan
@@ -115,18 +108,7 @@ async function send(action){
   if(busy)return
   busy=true
   try{
-    const {snapshot,revision}=s.plan
-    // Preserve unsaved input when another client submitted a proposal.
-    const save=async rev=>api('edit',{snapshot,revision:rev,action})
-    try{s.plan=await save(revision)}
-    catch(e){
-      if(!e.message.includes('Map changed'))throw e
-      const next=await api('plan')
-      if(next.city!==s.plan.city||!['create','edit'].includes(action.op))throw Error('Map changed. Review the latest plan and retry.')
-      if(action.op==='edit'&&JSON.stringify(next.features.find(f=>f.id===action.id))!==JSON.stringify(selected()))throw Error('Another editor changed this feature. Copy your notes before closing.')
-      if(next.snapshot!==snapshot)throw Error('New snapshot. Export unfinished work before closing.')
-      s.plan=await save(next.revision)
-    }
+    s.plan=await session.commit(s.plan,action)
     choose(s.plan.focus);sync()
     if(action.op==='refreshReviews')toast('Refreshed '+action.ids.length+' proposals. All remain in review. Undo restores the earlier checks.')
     if(action.op==='import'){
@@ -154,12 +136,7 @@ function save(){
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
   return send({op:'edit',id:f.id,...common,...delta})
 }
-function download(doc){
-  const link=document.createElement('a')
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(doc)],{type:'application/json'}))
-  link.download=s.city.cityName.replace(/[^a-z0-9]+/gi,'-')+'.plan.json';link.click()
-  setTimeout(()=>URL.revokeObjectURL(link.href),2000)
-}
+function download(doc){saveJson(s.city.cityName.replace(/[^a-z0-9]+/gi,'-')+'.plan.json',doc)}
 async function handle(action){
   if(!s.city||busy||loading)return
   const f=selected(),[type,key,j]=action.split('-')
@@ -224,8 +201,7 @@ async function handle(action){
   }
   if(s.vertical)return toast('Save or cancel the vertical profile first.')
   if(action==='save')return save()
-  if(action==='plus'||action==='minus'){map.zoom(action==='plus'?1.5:1/1.5);remember();return}
-  if(type==='view'||action==='full'){map.fit(s.views[Number(key||0)][1]);remember();return}
+  if(navigate(map,s.views,action)){remember();return}
   if(type==='layer'){s.layers[key]=!s.layers[key];sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
   if(type==='tab'){s.tab=key;sidebar(s);return}
   if(action==='reference')return $('#reference').click()
@@ -249,10 +225,8 @@ async function handle(action){
   if(type==='tool')return switchTool(key)
   if(action==='import')return $('#file').click()
   if(action==='overlay'){
-    const features=s.plan.features.filter(v=>v.status==='accepted')
-    if(!features.length)return toast('Approve a plan first. Only accepted work appears in the overlay.')
     const {exportOverlay}=await import('./overlay.mjs')
-    return exportOverlay(s.city,features)
+    return exportOverlay(buildScene(s.city,s.plan))
   }
   if(type==='select')return choose(action.slice(7),true)
   if(type==='route'){
@@ -356,9 +330,8 @@ async function handle(action){
   }
   if(type==='cover'){
     const p=s.inventory.packages[key],img=new Image()
-    const r=await fetch('/api/cover?id='+encodeURIComponent(p.id),{headers:{'X-Planner':'1'}})
-    if(!r.ok)return toast('No verified preview is available.')
-    img.src=URL.createObjectURL(await r.blob());img.alt=p.name+' package artwork';img.onload=()=>URL.revokeObjectURL(img.src)
+    img.alt=p.name+' package artwork'
+    showImage(img,await api('cover?id='+encodeURIComponent(p.id)))
     $('#cover'+key)?.replaceChildren(img);return
   }
   if(type==='asset'){
@@ -374,7 +347,7 @@ document.addEventListener('click',e=>{
 $('#updates').onclose=()=>{s.updatesRequest=null}
 $('#toggle').onclick=()=>document.body.classList.toggle('fold')
 $('#commands').innerHTML=button('undo','undo-2','','','Undo')+button('redo','redo-2','','','Redo')+button('agent','message-square','Agent view')+button('import','upload','Import')+button('export','download','Export')+button('overlay','layers','Overlay','', 'Export accepted plans as transparent PNG')
-$('#zoom').innerHTML=button('plus','plus','','','Zoom in')+button('minus','minus','','','Zoom out')+button('full','maximize','','','Fit map')
+$('#zoom').innerHTML=zoomButtons
 $('#contents').oninput=e=>{
   if(e.target.id==='opacity'){s.opacity=Number(e.target.value);map.redraw();remember()}
   if(e.target.id==='filter'){s.filter=e.target.value;drawings(s)}
@@ -447,10 +420,9 @@ $('#mapview').onchange=async e=>{
     toast('Loaded '+lines.length+' exported lines for this view. '+warnings.slice(0,2).join(' '),7000)
   }catch(error){toast(error.message)}
 }
-const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
+const pos=e=>pointer(canvas,e)
 canvas.oncontextmenu=e=>e.preventDefault()
-canvas.onwheel=e=>{e.preventDefault();map.zoom(Math.exp(-clampDelta(e.deltaY)*.0016),pos(e));remember()}
-function clampDelta(d){return Math.max(-500,Math.min(500,d))}
+wheelZoom(canvas,map,remember)
 canvas.onpointerdown=e=>{
   if(!s.city||busy||drag)return
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey
@@ -470,7 +442,7 @@ canvas.onpointermove=e=>{
     if(ground==null||Math.hypot(dx,dy)<3||s.ink.length>=3000)return
     s.ink.push(q)
   }else if(drag.pan||s.tool==='pan'||s.buffer){
-    map.cam.x-=dx/map.cam.z;map.cam.y-=dy/map.cam.z
+    map.pan(dx,dy)
   }
   drag.last=p;map.redraw()
 }
