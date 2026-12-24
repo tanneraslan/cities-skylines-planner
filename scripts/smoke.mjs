@@ -10,7 +10,10 @@ process.env.PLANNER_HOME=temp
 if(!real)process.env.PLANNER_DEMO='1'
 else cpSync('.local/city',join(temp,'city'),{recursive:true})
 const {makeServer}=await import('../src/server.mjs')
-const server=makeServer()
+// Exercise the editor toggle without ever starting a game save scan.
+const {createWatcher}=await import('../tools/saves/watcher.mjs')
+const watcher=real?null:createWatcher({})
+const server=makeServer(undefined,watcher)
 server.listen(0,'127.0.0.1');await once(server,'listening')
 const local='http://127.0.0.1:'+server.address().port
 const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
@@ -28,6 +31,16 @@ try{
   const wait=()=>page.waitForFunction(()=>document.querySelector('#scale span').textContent.length>0)
   const plan=async()=>fetch(local+'/api/plan',{headers:{'X-Planner':'1'}}).then(r=>r.json())
   await page.goto(local);await wait();await shot('map')
+  if(watcher){
+    await page.getByRole('button',{name:'Pause save imports'}).click()
+    await page.getByRole('button',{name:'Resume save imports'}).waitFor()
+    assert.equal(watcher.state().status,'paused')
+    await page.reload();await wait()
+    await page.getByRole('button',{name:'Resume save imports'}).click()
+    await page.getByRole('button',{name:'Pause save imports'}).waitFor()
+    assert.equal(watcher.state().paused,false)
+    assert.equal((await plan()).revision,0)
+  }else assert.equal(await page.locator('#watchToggle').isVisible(),false)
   if(real&&existsSync('.local/handoff/outputs/Cheboygan.cs2map')){
     await page.setInputFiles('#reference','.local/handoff/outputs/Cheboygan.cs2map')
     await page.waitForSelector('[data-action="uncompare"]')

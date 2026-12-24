@@ -14,6 +14,12 @@ Open the project folder in File Explorer and double-click **Launch Planner.cmd**
 
 **Stop** by pressing Enter or Ctrl+C in the terminal. Wait for the stopped message before moving or backing up the planner folder. Closing a browser tab leaves the server running. The launcher starts no Windows service or sign-in task. It needs no administrator access, changes no persistent environment settings and listens only on IPv4 loopback.
 
+## Keep planning while playing
+
+In a live session choose **Pause save imports** at the bottom of the editor sidebar. A scan already in progress may need to finish cleaning up. Once the header shows **Imports paused**, the companion stops polling the game save directory. Plan edits, proposal reviews and guide updates stay available. The pause applies to every tab on that companion. It leaves the game's autosave settings alone.
+
+Choose **Resume save imports** to check for the newest matching save right away. The watcher skips intermediate revisions. It resets when this process exits. For an entire session without the watcher, choose **S** when launching. The separate command-line watcher runs independently.
+
 ## First run and checks
 
 Use a writable local project folder separate from the game installation and its Saves directory. Extract the complete Windows package before launching it. The launcher uses the included `runtime/node.exe` when present, with no system PATH change. A complete package with its dependencies works without a separate Node or pnpm installation.

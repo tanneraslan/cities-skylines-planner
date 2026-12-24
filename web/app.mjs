@@ -21,9 +21,33 @@ function toast(message,ms=4300){
   timer=setTimeout(()=>$('#toast').hidden=true,ms)
 }
 const session=createSession(api)
+const watchToggle=$('#watchToggle')
+let changingWatch=false,watchGeneration=0
+watchToggle.onclick=async()=>{
+  if(changingWatch||!s.watch)return
+  changingWatch=true
+  watchGeneration++
+  watchToggle.disabled=true
+  try{
+    s.watch=await session.pauseWatch(!s.watch.paused)
+    toast(s.watch.paused?'Pausing imports for all tabs. Game autosaves continue.':'Checking for a newer save.')
+  }catch(error){toast(error.message)}
+  finally{
+    changingWatch=false
+    watchGeneration++
+    sync()
+    poll()
+  }
+}
 function sync(message){
-  $('#sync').textContent=message||(s.watch?.status==='watching'?'Watching saves':s.watch?.status==='waiting'?'Waiting for save':s.city.demo?'Demo city':'Local snapshot')
-  $('#sync').classList.toggle('warn',!!message)
+  const labels={watching:'Watching saves',waiting:'Waiting for save',pausing:'Pausing imports…',paused:'Imports paused'}
+  $('#sync').textContent=message||labels[s.watch?.status]||(s.city.demo?'Demo city':'Local snapshot')
+  $('#sync').classList.toggle('warn',!!message||!!s.watch?.paused)
+  watchToggle.hidden=!s.watch
+  watchToggle.disabled=changingWatch
+  watchToggle.classList.toggle('paused',!!s.watch?.paused)
+  watchToggle.title=$('#watchHelp').textContent
+  watchToggle.textContent=s.watch?.paused?'Resume save imports':'Pause save imports'
 }
 function key(){return 'planner.views.1.'+s.city.cityName+'.'+s.city.bounds.maxX}
 function remember(){
@@ -85,8 +109,9 @@ async function poll(){
   if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
   try{
     if(!s.city)return await openCity()
+    const generation=watchGeneration
     const {revision,snapshot,watch}=await session.status()
-    s.watch=watch
+    if(!changingWatch&&generation===watchGeneration)s.watch=watch
     if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
     if(snapshot!==s.city.id||revision!==s.plan.revision){
       if(s.ink.length||s.buffer||s.vertical){sync('Update waiting');return}

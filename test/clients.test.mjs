@@ -64,12 +64,20 @@ test('guide and editor load identical terrain through the same client with diffe
   const port=memory(),guide=createSession(port.request,{guide:true})
   const loaded=await guide.open()
   assert.equal(guide.commit,undefined)
+  assert.equal(guide.pauseWatch,undefined)
   assert.equal(loaded.plan.format,'city-guide/1')
   assert.deepEqual(port.calls,['city','network?id=current','terrain?id=current','water?id=current','scene'])
   const full=await createSession(port.request).open()
   assert.equal(full.plan.features[0].note,'private')
   assert.deepEqual(full.city,loaded.city)
   assert.deepEqual(full.views,loaded.views)
+})
+test('editor requests an explicit watch state without sending plan or city data',async()=>{
+  const calls=[]
+  const editor=createSession(async(path,body)=>{calls.push([path,body]);return body})
+  assert.deepEqual(await editor.pauseWatch(true),{paused:true})
+  assert.deepEqual(await editor.pauseWatch(false),{paused:false})
+  assert.deepEqual(calls,[['watch',{paused:true}],['watch',{paused:false}]])
 })
 test('inconsistent save versions and truncated rasters are rejected',async()=>{
   const open=values=>createSession(memory(values).request,{guide:true}).open()

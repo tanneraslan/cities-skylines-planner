@@ -27,6 +27,8 @@ After a snapshot exists, just run `pnpm run live`. The combined command serves t
 
 Use a different `PLANNER_HOME` for separate cities or same-name timelines. Set it **before** starting both the companion and an MCP session. The standalone snapshot CLI uses `--out`, e.g. `--out D:\Planning\SecondCity\city` for a companion whose home is `D:\Planning\SecondCity`. Demo tests force a temporary home.
 
+In live mode, **Pause save imports** stops the companion from looking for new saves. The game keeps autosaving and the editor and guide still share plan changes. **Resume save imports** checks the newest matching save. The control affects all tabs for this companion until the process exits.
+
 ## Construction guide
 
 Choose **Guide** to open the [read-only map](http://127.0.0.1:4173/guide) in a second window. The guide follows approvals and undo. Filter accepted layers, locate a drawing and export transparent PNG, guide JSON or game-coordinate XYZ vertices. The [client guide](docs/clients.md) explains how the editor, guide and future native clients share one planner. Game integration remains unverified.
@@ -75,6 +77,8 @@ For a larger design, ask the agent to propose the rail lead, terminal area and f
 When a new save arrives, use **Plans → Check older proposals** to compare warnings and [refresh selected checks](docs/topology.md) in one undoable step. Only the player can refresh proposals. MCP exposes the preview through `review_updates`.
 
 ## Verify and protect data
+
+For unattended development on a Windows desktop, run `pnpm run verify:idle`. This checks for Cities II before the unit tests and again before the browser demo. Append `--transit` or `--snapshot` to include the respective local fixtures. `node scripts/verify.mjs --probe` checks process visibility alone. Exit code 2 means verification was deferred because the game was detected or the desktop could not be verified. A phase that has already started can finish. Manual commands below run directly.
 
 ```powershell
 pnpm test

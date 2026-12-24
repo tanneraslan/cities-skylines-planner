@@ -215,6 +215,53 @@ test('watch respects folder, city, stability, freshness, writer lock and cached 
   await assert.rejects(verify(out), /Corrupt/);
 });
 
+test('unchanged watch input never opens the archive, and switching cities still checks metadata', async t => {
+  const { dir, out, file } = await workspace(t);
+  await writeFile(file, zip());
+  const calls = [];
+  const options = { dir, out, city, settle: 1, decodeFn, watch: true,
+    read(...args) { calls.push(args[0]); return readSave(...args); } };
+  const { candidate: previous } = await sync(options);
+  assert.deepEqual(calls, [file, file]);
+  calls.length = 0;
+  assert.equal(await sync({ ...options, previous }), null);
+  assert.deepEqual(calls, []);
+  await assert.rejects(sync({ ...options, previous, city: 'Other' }), /No readable/);
+  assert.deepEqual(calls, [file]);
+});
+
+test('a rotating candidate is skipped before opening and picked up on the next pass', async t => {
+  const { dir, out, file } = await workspace(t);
+  const other = join(dir, 'other.cok');
+  await writeFile(file, zip());
+  await utimes(file, 10, 10);
+  await writeFile(other, zip('Other'));
+  const calls = [];
+  const options = { dir, out, city, settle: 1, decodeFn, watch: true };
+  await assert.rejects(sync({ ...options, async read(...args) {
+    calls.push(args[0]);
+    if (args[0] === other) await writeFile(file, zip(city, Buffer.from('new data')));
+    return readSave(...args);
+  } }), /No readable/);
+  assert.deepEqual(calls, [other]);
+  assert.equal((await sync(options)).status, 'published');
+});
+
+test('pausing during the stability interval prevents even a ZIP metadata read', async t => {
+  const { dir, out, file } = await workspace(t);
+  await writeFile(file, zip());
+  let reads = 0;
+  const stop = new AbortController();
+  const pending = sync({ dir, out, city, watch: true, settle: 10000, signal: stop.signal,
+    read(...args) { reads++; return readSave(...args); } });
+  const timer = setTimeout(() => stop.abort(), 50);
+  try {
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(reads, 0);
+    assert.equal(await current(out), null);
+  } finally { clearTimeout(timer); }
+});
+
 test('staged import failures preserve the last complete snapshot', async t => {
   const { out } = await workspace(t);
   const save = { cityName: city, data: Buffer.from('test') };

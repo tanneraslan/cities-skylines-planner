@@ -10,7 +10,10 @@
 <input id="reference" type="file" accept=".cs2map" hidden>
 <input id="mapview" type="file" accept=".cs2map" hidden>
 <main>
-<aside id="side"><nav id="tabs"></nav><div id="contents"></div><footer id="revision"></footer></aside>
+<aside id="side"><nav id="tabs"></nav><div id="contents"></div>
+<button id="watchToggle" type="button" hidden aria-describedby="watchHelp"></button>
+<span id="watchHelp" hidden>Controls new save imports for all tabs on this companion. Game autosaves and plan editing continue.</span>
+<footer id="revision"></footer></aside>
 <section id="viewport">
 <canvas tabindex="0" id="map" aria-label="Planning map. Drag to pan, scroll to zoom. Select a drawing tool above."></canvas>
 <nav id="toolbar" class="float"></nav>

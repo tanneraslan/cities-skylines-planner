@@ -115,6 +115,24 @@ for (const mode of ['demo', 'snapshot', 'live']) {
       assert.equal(response.status, 200);
       const status = await response.json();
       assert.equal(Boolean(status.watch), mode === 'live');
+      const toggle = (body, headers = {}) => fetch(url + '/api/watch', {
+        method: 'POST', body: JSON.stringify(body),
+        headers: { 'x-planner': '1', 'content-type': 'application/json', ...headers },
+      });
+      assert.equal((await toggle({ paused: true }, { origin: 'https://outside.invalid' })).status, 403);
+      assert.equal((await toggle({ paused: true }, { 'x-planner': '0' })).status, 403);
+      if (mode === 'live') {
+        assert.equal((await toggle({ paused: 'true' })).status, 400);
+        assert.equal((await toggle({ paused: true, file: 'x' })).status, 400);
+        assert.equal((await toggle({ paused: true, file: 'x'.repeat(160) })).status, 413);
+        assert.equal((await (await toggle({ paused: true })).json()).paused, true);
+        const paused = await (await fetch(url + '/api/status', { headers: { 'x-planner': '1' } })).json();
+        assert.equal(paused.watch.paused, true);
+        assert.equal(paused.revision, status.revision);
+        assert.equal(paused.snapshot, status.snapshot);
+        assert.equal((await (await toggle({ paused: false })).json()).paused, false);
+        await toggle({ paused: true });
+      } else assert.equal((await toggle({ paused: true })).status, 409);
       child.stdin.write('\n');
       const [code] = await exit;
       assert.equal(code, 0, errors);

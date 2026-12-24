@@ -12,6 +12,7 @@
     "connect": "node scripts/codex.mjs",
     "mcp": "node src/mcp.mjs",
     "test": "node --test",
+    "verify:idle": "node scripts/verify.mjs",
     "watch": "node tools/saves/cli.mjs watch",
     "snapshot": "node tools/saves/cli.mjs once",
     "smoke": "node scripts/smoke.mjs"

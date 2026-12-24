@@ -48,11 +48,18 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       }
       if(!path.startsWith('/api/'))return send(404,{error:'Unknown route.'})
       if(req.headers['x-planner']!=='1')return send(403,{error:'Use the planner client.'})
-      if(req.method==='POST'&&(path==='/api/edit'||path==='/api/agent-view')){
+      if(req.method==='POST'&&['/api/edit','/api/agent-view','/api/watch'].includes(path)){
         if(req.headers['content-type']!=='application/json')return send(415,{error:'Expected JSON.'})
         const chunks=[];let n=0
-        for await(const c of req){n+=c.length;if(n>16000000)return send(413,{error:'Plan is too large.'});chunks.push(c)}
+        const max=path==='/api/watch'?128:16000000
+        for await(const c of req){n+=c.length;if(n>max)return send(413,{error:'Request is too large.'});chunks.push(c)}
         const input=JSON.parse(Buffer.concat(chunks).toString())
+        if(path==='/api/watch'){
+          if(!watch)return send(409,{error:'Save watching is off for this companion.'})
+          if(typeof input?.paused!=='boolean'||Object.keys(input).length!==1)
+            return send(400,{error:'Send only the boolean paused setting.'})
+          return ok(watch.setPaused(input.paused))
+        }
         if(path==='/api/agent-view'){
           const m=readManifest()
           return ok(setView(m,workspace.state(m),input))
@@ -62,7 +69,7 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       if(req.method!=='GET')return send(405,{error:'Unsupported request.'})
       const m=readManifest()
       if(path==='/api/agent-view')return ok({shared:getView(m,workspace.state(m))})
-      if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch})
+      if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch:watch?.state()??null})
       if(path==='/api/scene'||path==='/api/world-guide'){
         const plan=workspace.state(m)
         if(path==='/api/scene')return ok(buildScene(m,plan))

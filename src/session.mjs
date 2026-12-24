@@ -49,5 +49,6 @@ export function createSession(request,{guide=false}={}){
       return save(next.revision)
     }
   }
-  return guide?{open,drawings,status}:{open,drawings,status,commit}
+  const pauseWatch=paused=>request('watch',{paused})
+  return guide?{open,drawings,status}:{open,drawings,status,commit,pauseWatch}
 }
