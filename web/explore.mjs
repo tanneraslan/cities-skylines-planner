@@ -16,6 +16,56 @@ export function buildingForm(s){
     '<button class="primary" type="submit">Find buildings</button></form>'+
     '<p>Search words rank matches. Selected filters are required. Check unlocks and placement in game.</p><div id="members"></div>'
 }
+const lotSize=a=>a.lotCells?a.lotCells.width+' × '+a.lotCells.depth+' cells'+(a.rotated?' · rotated':''):'Lot size unknown'
+
+// Keep the original page indices even when the gallery hides other matches.
+// Marking uses the same candidate action and review flow as the list.
+function gallery(matches){
+  const dialog=document.createElement('dialog')
+  dialog.className='building-gallery'
+  dialog.setAttribute('aria-label','Compare buildings')
+  dialog.innerHTML='<div class="gallery-bar"><div><b>Building gallery</b>'+
+    '<small>Select up to four on this page. Package covers may show other buildings.</small></div>'+
+    '<button type="button" data-compare class="primary" disabled>Compare</button>'+
+    '<button type="button" data-done>Close</button></div>'+
+    '<div class="gallery-grid">'+matches.map((a,i)=>{
+      const title=esc(a.facets.displayName||a.name)
+      return '<article><label><input type="checkbox" aria-label="Compare '+title+'">'+picture+
+        '<b>'+title+'</b><span>'+lotSize(a)+'</span><small>'+esc(a.packageName)+'</small>'+
+        '<small>'+esc(facetLabel(a.facets)||a.facets.zoneName||'')+'</small>'+
+        (a.nameCollision?'<small>Check package '+esc(a.packageId)+'</small>':'')+'</label>'+
+        b('memberPin-'+i,'map-pin','Mark candidate','outline','Mark '+(a.facets.displayName||a.name))+'</article>'
+    }).join('')+'</div>'
+  const compare=dialog.querySelector('[data-compare]'),grid=dialog.querySelector('.gallery-grid')
+  const cards=[...grid.querySelectorAll('article')],checks=cards.map(el=>el.querySelector('input'))
+  let comparing=false
+  function update(){
+    const n=checks.filter(el=>el.checked).length
+    if(!n)comparing=false
+    compare.disabled=!n
+    compare.textContent=comparing?'Show all':n===1?'Inspect':n?'Compare ('+n+')':'Compare'
+    grid.classList.toggle('comparing',comparing)
+    for(const [i,el] of checks.entries()){
+      el.disabled=!el.checked&&n===4
+      cards[i].hidden=comparing&&!el.checked
+    }
+  }
+  dialog.onkeydown=e=>e.stopPropagation()
+  dialog.onchange=e=>{
+    if(comparing)compare.focus()
+    update()
+  }
+  compare.onclick=()=>{comparing=!comparing;update();grid.scrollTop=0}
+  dialog.onclick=e=>{
+    if(e.target.closest('[data-done],[data-action]'))dialog.close()
+  }
+  document.body.append(dialog)
+  dialog.showModal()
+  const stop=observeArt(grid,matches.map(a=>memberRef(a)))
+  dialog.onclose=()=>{stop();dialog.remove()}
+  return dialog
+}
+
 export function buildingResults(s){
   s.closeMemberArt?.()
   const box=$('#members')
@@ -44,21 +94,24 @@ export function buildingResults(s){
     (warnings.length?'<details><summary>Scan notes</summary><small>'+esc(warnings.join(', '))+'</small></details>':'')+
     '<div class="row">'+(offset?b('members-'+Math.max(0,offset-limit),null,'Previous'):'')+
     (nextOffset!=null?b('members-'+nextOffset,null,'Next'):'')+'</div>'+
-    (matches.length?'<label class="row"><input type="checkbox" data-previews '+(s.memberArt?'checked':'')+'> Show previews</label>':'')+
+    (matches.length?'<div class="finder-views"><button type="button" data-gallery>Gallery</button>'+
+      '<label class="row"><input type="checkbox" data-previews '+(s.memberArt?'checked':'')+'> Show previews</label></div>':'')+
     matches.map((a,i)=>'<article class="tile"><b>'+esc(a.facets.displayName||a.name)+'</b><small>'+
     esc([a.packageName,a.facets.zoneName].filter(Boolean).join(' · '))+'</small>'+
     (facetLabel(a.facets)?'<small>'+esc(facetLabel(a.facets))+'</small>':'')+
     (a.matchBoost<6&&s.members.textMatches!=null?'<small>'+(a.matchBoost?'Partial word match':'Other candidate')+'</small>':'')+
-    (a.lotCells?'<p>'+a.lotCells.width+' × '+a.lotCells.depth+' cells'+(a.rotated?' · rotated':'')+'</p>':'<p>Lot size unknown</p>')+
+    '<p>'+lotSize(a)+'</p>'+
     evidenceLine(a)+(a.nameCollision?'<p>Duplicate name. Check the package ID.</p>':'')+
     (a.reviewExcerpt?'<p>'+esc(a.reviewExcerpt)+'</p>':'')+
     '<details><summary>Prefab details</summary><small>'+esc(a.name)+'</small><small>'+esc(a.packageId)+' · v'+esc(a.version)+'</small><small>'+esc(a.assetId)+'</small></details>'+
     b('memberPin-'+i,'map-pin','Mark candidate','outline')+'</article>').join('')
   const toggle=box.querySelector('[data-previews]')
   if(toggle){
-    let stop
+    let stop,dialog
+    box.querySelector('[data-gallery]').onclick=()=>{dialog=gallery(matches)}
     s.closeMemberArt=()=>{
       stop?.()
+      if(dialog?.open)dialog.close()
       s.refreshMemberArt=s.closeMemberArt=null
     }
     s.refreshMemberArt=()=>{

@@ -47,7 +47,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   panel.className='frontage float'
   panel.setAttribute('aria-label','Plan lots')
   panel.innerHTML='<div class="row block-head"><h2>Plan lots</h2><div class="spacer"></div>'+btn('pause','Pause')+'<button aria-label="Discard lot preview" title="Discard lot preview" data-block="close">'+icon('x')+'</button></div>'+
-    '<div data-selection hidden><div class="selection-info"></div><div class="row">'+btn('reroll','Shuffle selected')+btn('pinSelection','Pin')+btn('deselect','Clear')+'</div></div>'+
+    '<div data-selection hidden><div class="selection-info"></div><div class="row lot-actions" role="group" aria-label="Selected buildings">'+btn('reroll','Shuffle selected')+btn('pinSelection','Pin')+btn('deselect','Clear')+'</div></div>'+
     '<div class="lot-tools">'+btn('polygon','Polygon')+btn('lasso','Freehand')+btn('draw','Street line')+'</div>'+
     '<div class="cell-options"><label><input type="checkbox" data-cells checked> 8 m grid</label><label><input type="checkbox" data-snap checked> Snap</label><small data-grid-source></small></div>'+
     '<div data-draft><p></p><div class="row">'+btn('undo','Undo corner')+btn('finish','Find streets')+'</div></div>'+
@@ -123,6 +123,39 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   snap.onchange=()=>{model.snap=snap.checked;s.gridHit=null;map.redraw()}
   const rows=()=>model.zones.length?model.zones:manual?[manual]:[]
   const selectedLots=()=>rows().flatMap(z=>z.row?.lots.filter(l=>l.selected)??[])
+  // Move the existing controls as one group. Keep their focus, shortcuts and
+  // selection logic, falling back to the panel when the map has no safe room.
+  const actions=el('.lot-actions')
+  const obstacles=[panel,...document.querySelectorAll('#toolbar,#modelTools,#modelFocus,#view3d,#scale,#coordinates')]
+  function placeActions(canvas,c){
+    const lot=c?.lot??model.report?.lots.findLast(l=>l.selected)
+    if(!lot||zone()?.dirty||changed()||model.drawing||result.querySelector('.lotFit[open]'))return
+    const view=s.orbiting?s.projection.view():null
+    const entry=view&&s.projection.entry(lot)
+    if(view&&!entry)return
+    const shape=entry?.outline??model.fit?.lots[model.report.lots.indexOf(lot)]?.outline??lot.outline
+    const points=shape.map(q=>map.screen(q))
+    if(view)points.push(...shape.map(q=>view.screen(q,entry.top)))
+    if(c?.grip)points.push(c.grip.center)
+    const [left,top,right,bottom]=extents(points)
+    const rect=canvas.getBoundingClientRect(),x=rect.left+(left+right)/2,y=rect.top+(top+bottom)/2
+    if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return
+    const blocked=obstacles.map(node=>node.getBoundingClientRect()).filter(r=>r.width&&r.height)
+    const end=blocked[0]?.width<rect.width*.8?blocked[0].left:rect.right
+    // Leave adjacent lots reachable for Shift-click, including vertical rows.
+    for(const peer of model.report.lots){
+      if(peer===lot)continue
+      const [u,v]=map.screen(peer.center)
+      const [a,b]=view?view.screen(peer.center,s.projection.entry(peer)?.top):[u,v]
+      blocked.push({left:rect.left+Math.min(a,u)-6,right:rect.left+Math.max(a,u)+6,
+        top:rect.top+Math.min(b,v)-6,bottom:rect.top+Math.max(b,v)+6})
+    }
+    const w=224,h=44,pad=17,mid=Math.max(rect.left+6,Math.min(x-w/2,end-w-6))
+    const options=[[mid,rect.top+bottom+pad],[mid,rect.top+top-pad-h],
+      [rect.left+left-pad-w,y-h/2],[rect.left+right+pad,y-h/2]]
+    return options.find(([u,v])=>u>=rect.left+6&&u+w<=rect.right-6&&v>=rect.top+6&&v+h<=rect.bottom-6&&
+      !blocked.some(r=>u+w>r.left-5&&u<r.right+5&&v+h>r.top-5&&v<r.bottom+5))
+  }
   function control(){
     const row=model.report
     if(!row||requesting||building||zone()?.dirty||model.drawing||changed()||model.fit?.adjustedCount||
@@ -141,6 +174,16 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   model.paintControl=ctx=>{
     const c=control()
+    if(model.dragHint)actions.style.visibility='hidden'
+    else{
+      actions.style.visibility=''
+      const at=placeActions(ctx.canvas,c)
+      actions.classList.toggle('on-map',!!at)
+      if(at){
+        actions.style.left=Math.round(at[0])+'px'
+        actions.style.top=Math.round(at[1])+'px'
+      }
+    }
     if(!c)return
     const hint=model.dragHint
     if(!hint?.problem&&hint?.gap?.gapM>.05){
@@ -392,6 +435,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   function clear(){
     stopArt?.()
+    actions.classList.remove('on-map')
+    actions.style.visibility=''
     result.replaceChildren();status.textContent=''
     el('.lot-key').replaceChildren()
     Object.assign(model,{hover:-1,report:null,roofs:null,fit:null,fitBoundary:null,fitSettings:null,options:null})

@@ -40,6 +40,8 @@
 .frontage [data-selection] .quick-locks button[aria-pressed=mixed]{background:#ffe2ae}
 .frontage [data-selection]+.lot-tools{margin-top:3px}
 .frontage [data-selection] button{padding:7px 6px;flex:auto;font-size:12px}
+.frontage .lot-actions.on-map{position:fixed;width:224px;height:44px;gap:3px;padding:4px;background:var(--paper);border:1px solid #2059504a;border-radius:11px;box-shadow:0 3px 12px #143b4040;white-space:nowrap;z-index:4}
+.frontage .lot-actions.on-map button{margin:0;padding:6px 4px;height:34px}
 .frontage [data-block=reroll],.frontage [data-block=pick][aria-pressed=true]{background:#185e7d;color:white}
 .frontage .lot-search{position:sticky;bottom:-15px;background:var(--paper);z-index:2;padding-bottom:5px}
 .frontage article.picked{background:#e1f1fa;box-shadow:inset 3px 0 #126e9c}

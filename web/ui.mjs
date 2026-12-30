@@ -14,7 +14,18 @@ export const layers=[
   ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoneGrid','Zoning squares','#367a77'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['power','Power lines & cables','#99366a'],['pipe','Water & sewage pipes','#006885'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
+function historyControls(s){
+  for(const key of ['undo','redo']){
+    const button=$('#commands [data-action="'+key+'"]')
+    if(!button)continue
+    const available=s.alignment?(key==='undo'?s.alignment.previous:s.routeRedo.length):s.plan?.[key]
+    button.disabled=!available
+    button.title=(key==='undo'?'Undo':'Redo')+(s.alignment?' route click':'')
+    button.setAttribute('aria-label',button.title)
+  }
+}
 export function toolbar(s){
+  historyControls(s)
   $('#toolbar').innerHTML=Object.entries(tools).map(([key,[n,title]])=>b('tool-'+key,n,'',key===s.tool?'active':'',title)).join('')+
     b('drawLots','panels-top-left',s.parkedLots?'Resume lots':'Lots','lot-tool'+(s.parkedLots?' paused':''),s.parkedLots?'Resume lots':s.blockPick?'Pause lots':'Draw lots or trace a site')
   $('#map').style.cursor=s.tool==='pan'?'grab':'crosshair'
@@ -22,13 +33,16 @@ export function toolbar(s){
   hint.hidden=s.tool==='pan'&&!s.buffer&&!s.railPick
   if(s.alignment){
     const draft=s.alignment,mode=s.routeMode
-    const choices=Object.entries(routeModes).map(([key,label])=>
-      '<button data-action="curve-'+key+'" aria-pressed="'+(mode===key)+'">'+label+'</button>').join('')
+    const choices=Object.entries(routeModes).map(([key,label],i)=>
+      '<button data-action="curve-'+key+'" aria-pressed="'+(mode===key)+'" aria-keyshortcuts="'+(i+1)+'" title="'+label+' ('+(i+1)+')">'+
+      '<kbd aria-hidden="true">'+(i+1)+'</kbd>'+label+'</button>').join('')
     hint.innerHTML='<div class="route-tools"><div role="group" aria-label="Drawing mode">'+choices+'</div>'+
       '<span aria-live="polite">'+routePrompt(draft,mode)+(draft.length?' · '+units(draft.length):'')+'</span>'+
-      b('finish','check','Finish','primary')+b('back','undo-2','','','Undo last click')+b('cancel','x','','','Cancel')+'</div>'
+      b('finish','check','Finish','primary','Finish (Enter)')+b('back','undo-2','','','Undo last click (Backspace)')+
+      b('redo','redo-2','','','Redo click (Ctrl+Shift+Z)')+b('cancel','x','','','Cancel (Esc)')+'</div>'
     hint.querySelector('[data-action=finish]').disabled=!draft.cubics.length||!!draft.handles.length
     hint.querySelector('[data-action=back]').disabled=!draft.previous
+    hint.querySelector('[data-action=redo]').disabled=!s.routeRedo.length
     return
   }
   if(s.railPick){
@@ -65,8 +79,7 @@ export function sidebar(s){
   const all=s.plan.features.filter(display),count=key=>all.filter(f=>f.status===key).length,pending=count('review')
   $('#tabs').innerHTML=['Layers','Transit','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
   $('#revision').textContent='Revision '+s.plan.revision+'  ·  '+s.city.roads.toLocaleString()+' roads  ·  '+s.city.rails.toLocaleString()+' rails'
-  $('[data-action="undo"]').disabled=!s.plan.undo
-  $('[data-action="redo"]').disabled=!s.plan.redo
+  historyControls(s)
   const el=$('#contents'),top=el.scrollTop
   if(s.tab==='Layers'){
     el.innerHTML=pinLayer(s,all)+(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+

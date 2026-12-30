@@ -26,3 +26,27 @@
 #members article details summary{cursor:pointer}
 #members article details small{display:block;overflow-wrap:anywhere}
 .bf-selects select{width:100%;max-width:100%}
+.finder-views,.gallery-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.finder-views{margin:8px 0}
+.finder-views button{font-size:13px;color:var(--green);background:#e7f1ec}
+.finder-views label{margin:0;gap:4px}
+.finder-views input,.building-gallery input{width:auto;accent-color:var(--green)}
+.building-gallery{border:0;border-radius:14px;padding:15px;width:min(1140px,96vw);max-height:90dvh;background:var(--paper);color:var(--ink)}
+.building-gallery[open]{display:flex;flex-direction:column}
+.building-gallery::backdrop{background:#112e33a6}
+.gallery-bar{margin-bottom:12px}
+.gallery-bar>div{margin-right:auto}
+.gallery-bar b{font-size:17px}
+.gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(208px,100%),1fr));overflow:auto;overscroll-behavior:contain;gap:10px}
+.gallery-grid article{display:flex;flex-direction:column;min-width:0;padding:8px;gap:9px;border-radius:10px;border:1px solid var(--border);background:white}
+.gallery-grid article:has(:checked){border-color:var(--green);background:#e7f1ec}
+.gallery-grid label{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:4px;cursor:pointer;overflow-wrap:anywhere;margin:0;color:var(--ink)}
+.gallery-grid label b{font-size:14px}
+.gallery-grid label:has(:disabled){cursor:default}
+.gallery-grid input{position:absolute;top:6px;right:6px;margin:0;z-index:1;width:19px;height:19px}
+.gallery-grid .pinArt,.gallery-grid .pinArt img{height:var(--image-size,148px)}
+.gallery-grid .pinArt.unavailable{background:#eef1f0;place-items:center}
+.gallery-grid .pinArt.unavailable figcaption{position:static}
+.gallery-grid .pinArt:has(img[alt^="Package cover"]) figcaption{background:#724a1f}
+.gallery-grid.comparing{--image-size:clamp(170px,36dvh,380px);grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr))}
+.gallery-grid article button{margin-top:auto;width:100%;font-size:13px}

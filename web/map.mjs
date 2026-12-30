@@ -1,7 +1,7 @@
 import {paintBlock} from './block.mjs'
 import {drawBuildingPins,paintReadout} from './pins.mjs'
 import {evaluate} from '/geometry/curves.mjs'
-import {terrainPreview} from '/route-drawing.mjs'
+import {terrainPreview,routeTargets} from '/route-drawing.mjs'
 import {pickPin,pinControl} from './pin-picking.mjs'
 import {footprint} from '/asset-pin.mjs'
 import {prepareNetwork,paintNetwork,hitDeck} from './network.mjs'
@@ -151,25 +151,21 @@ export function makeMap(canvas,state){
   }
   function routeSnap(pixel,raw){
     const {tool,alignment:draft,city}=state
-    let best,limit=11
-    function consider(q,height){
-      if(dist(raw,q)>20)return
-      if(height!=null){
-        const ground=sample(city,'terrain',...q)
-        if(ground==null||Math.abs(height-ground)>2)return
-      }
-      const d=dist(screen(q),pixel)
-      if(d<limit){best=q;limit=d}
-    }
-    if(draft.points.length>2)consider(draft.points[0])
-    if(state.opacity)for(const [f] of hitList)if(f.kind===tool&&f.mode==='ground'&&f.snapshot===city.id){
-      consider(f.points[0]);consider(f.points.at(-1))
+    const view=state.orbiting?state.projection.view():null
+    // Match the saved deck lift in baseMesh. A visible upper deck must
+    // not compete at its ground shadow when viewed from the side.
+    const project=view?(q,h)=>view.screen(q,h==null?undefined:h+.55):screen
+    const targets=routeTargets(pixel,raw,project,q=>sample(city,'terrain',...q))
+    if(draft.points.length>2)targets.plan(draft.points[0])
+    if(state.opacity)for(const [f] of hitList)if(f.kind===tool&&f.snapshot===city.id){
+      targets.plan(f.points[0],f.mode);targets.plan(f.points.at(-1),f.mode)
     }
     const kind=tool==='rail'?'rails':'roads'
     if(state.layers[kind])for(const e of visible)if(e.kind===kind){
-      consider(e.cubics[0][0],e.pts[1]);consider(e.cubics[0][3],e.pts[10])
+      targets.saved(e.cubics[0][0],e.pts[1],e.nodes?.[0])
+      targets.saved(e.cubics[0][3],e.pts[10],e.nodes?.[1])
     }
-    return best
+    return targets.resolve()
   }
   // Draft segments are immutable. Keep grade spans in map coordinates so
   // moving the pointer or orbiting does not resample the whole route.
@@ -197,7 +193,7 @@ export function makeMap(canvas,state){
   }
   function paintRoute(){
     const {alignment:draft,routePreview:preview,tool,city}=state
-    const {next,point,snap,error}=preview??{}
+    const {next,point,snap,error,warning}=preview??{}
     const segment=next?.cubics.length>draft.cubics.length?next.cubics.at(-1):null
     const start=draft.points.at(-1)
     if(draft.cubics.length){
@@ -223,9 +219,9 @@ export function makeMap(canvas,state){
     for(const q of draft.points)dot(q,'#204b51',4)
     for(const q of draft.handles)dot(q,'#ffbd71',5,'#164f50')
     if(!point)return
-    dot(point,error?'#c03828':snap?'#007968':next?.handles.length?'#ffbd71':'white',snap?7:5,'#164f50')
+    dot(point,error?'#c03828':warning?'#ffbd71':snap?'#007968':next?.handles.length?'#ffbd71':'white',snap?7:5,'#164f50')
     const height=sample(city,'terrain',...point)
-    const info=snap?['Snap · Alt to release']:[]
+    const info=warning?[warning]:snap?['Snap · Alt to release']:[]
     if(segment){
       const from=sample(city,'terrain',...start)
       info.push(units(length))

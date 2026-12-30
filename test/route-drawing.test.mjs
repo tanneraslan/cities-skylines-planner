@@ -1,12 +1,65 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {addRoutePoint,placingKnot,routePrompt,startRoute,terrainPreview} from '../src/route-drawing.mjs'
+import {addRoutePoint,placingKnot,routePrompt,startRoute,terrainPreview,routeTargets} from '../src/route-drawing.mjs'
 import {evaluate,distance} from '../src/geometry/curves.mjs'
 import {mutate} from '../src/plan.mjs'
 
 const draw=(draft,mode,...points)=>points.reduce((d,p)=>addRoutePoint(d,mode,p,()=>true),draft)
 const origin=draw(startRoute(),'straight',[0,0])
 const street=draw(origin,'straight',[60,0])
+
+const flat=(pixel=[0,0])=>routeTargets(pixel,pixel,q=>q,()=>100)
+
+test('parallel drives require a clear pointer preference, regardless of road ordering',()=>{
+  for(const order of [[-4,4],[4,-4]]){
+    const center=flat(),near=flat([3,0])
+    for(const x of order){
+      center.saved([x,0],100,10+x)
+      near.saved([x,0],100,10+x)
+    }
+    assert.match(center.resolve().warning,/Multiple endpoints/)
+    assert.deepEqual(near.resolve(),{point:[4,0]})
+  }
+})
+
+test('duplicate junction arms are safe, unrelated coincident nodes and missing heights are not',()=>{
+  const targets=flat()
+  targets.plan([0,0])
+  targets.saved([0,0],100,2)
+  targets.saved([0,0],100,2)
+  assert.deepEqual(targets.resolve(),{point:[0,0]})
+  targets.saved([0,0],100,3)
+  assert.match(targets.resolve().warning,/Multiple endpoints/)
+  for(const missing of [null,undefined,NaN]){
+    const unknown=flat()
+    unknown.saved([0,0],missing,2)
+    assert.match(unknown.resolve().warning,/Height unknown/)
+  }
+})
+
+test('stacked crossings use projected deck heights and cannot silently select a lower road',()=>{
+  const plan=flat(),side=routeTargets([0,0],[0,0],([x,y],z=100)=>[x,y-(z-100)],()=>100)
+  for(const t of [plan,side]){
+    t.saved([0,0],100,1)
+    t.saved([0,0],108,2)
+  }
+  assert.match(plan.resolve().warning,/deck level/)
+  assert.deepEqual(side.resolve(),{point:[0,0]})
+  side.saved([0,8],108,3)
+  assert.match(side.resolve().warning,/deck level/)
+  const planned=flat()
+  planned.plan([0,0],'tunnel')
+  assert.match(planned.resolve().warning,/deck level/)
+})
+
+test('far endpoints never sample terrain and screen misses never attract the route',()=>{
+  const far=routeTargets([0,0],[0,0],()=>assert.fail('projected distant target'),()=>assert.fail('sampled distant target'))
+  far.saved([21,0],100,1)
+  assert.equal(far.resolve(),undefined)
+  const miss=flat()
+  miss.plan([12,0])
+  assert.equal(miss.resolve(),undefined)
+})
 
 test('level endpoints can conceal separate steep climbs and descents on a curved rail approach',()=>{
   const [curve]=draw(origin,'curve',[30,40],[60,0]).cubics

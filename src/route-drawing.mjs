@@ -4,6 +4,51 @@ import {analyzeRoute} from './geometry/analysis.mjs'
 export const routeModes={straight:'Straight',curve:'Curve',complex:'Complex',continuous:'Continuous'}
 export const startRoute=()=>({points:[],cubics:[],handles:[],length:0})
 
+// Screen distances decide what the pointer can distinguish. The world
+// cutoff also keeps zoomed-out or foreshortened targets from jumping far.
+export function routeTargets(pixel,raw,project,terrain){
+  const hits=[]
+  let nearest
+  function add(point,saved,height,node,mode){
+    if(distance(raw,point)>20)return
+    const known=Number.isFinite(height)
+    const d=distance(pixel,project(point,saved&&known?height:undefined))
+    if(!(d<11))return
+    const ground=terrain(point)
+    const unknown=!Number.isFinite(ground)||saved&&!known
+    const separated=saved?Math.abs(height-ground)>2:mode!=='ground'
+    const hit={point,d,height:saved?height:ground,node,unknown,separated}
+    hits.push(hit)
+    if(!nearest||d<nearest.d)nearest=hit
+  }
+  function resolve(){
+    if(!nearest)return
+    let node,lo=Infinity,hi=-Infinity,unknown=false,separated=false,multiple=false
+    for(const hit of hits){
+      if(hit.d>nearest.d+3)continue
+      unknown||=hit.unknown
+      separated||=hit.separated
+      lo=Math.min(lo,hit.height);hi=Math.max(hi,hit.height)
+      // Several arms of one junction can share an endpoint. Do not let
+      // duplicate arms hide a parallel street or two unrelated nodes.
+      if(Number.isSafeInteger(hit.node)&&hit.node>0){
+        if(node&&node!==hit.node)multiple=true
+        node=hit.node
+      }
+      if(distance(hit.point,nearest.point)>.05)multiple=true
+    }
+    if(unknown)return {warning:'No snap · Height unknown'}
+    if(separated||hi-lo>2)return {warning:'No snap · Check deck level'}
+    if(multiple)return {warning:'No snap · Multiple endpoints'}
+    return {point:nearest.point}
+  }
+  return {
+    plan:(point,mode='ground')=>add(point,false,null,null,mode),
+    saved:(point,height,node)=>add(point,true,height,node),
+    resolve
+  }
+}
+
 // Same terrain analysis and limits as the draft review. Bound the work per
 // pointer move on very long segments and distinguish missing samples from level ground.
 export function terrainPreview(curve,tool,elevation,length=measureChain([curve])){

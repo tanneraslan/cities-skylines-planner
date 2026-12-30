@@ -59,6 +59,8 @@ button.tile.review:has(img){display:flex;justify-content:flex-start;gap:9px}
 .route-tools [role=group]{background:#edf2ef;border-radius:8px;padding:2px}
 #hint .route-tools [aria-pressed]{margin:0}
 .route-tools [aria-pressed=true]{background:var(--green);color:white}
+.route-tools kbd{font:600 11px/16px "Segoe UI",sans-serif;width:17px;border:1px solid currentColor;border-radius:4px;opacity:.78}
+@media(max-width:1050px){.route-tools kbd{display:none}}
 .route-tools>span{padding:0 8px;width:222px;text-align:center;font-variant-numeric:tabular-nums}
 #zoom{display:grid;bottom:40px;right:19px;padding:3px}
 #scale,#coordinates{position:absolute;bottom:12px;pointer-events:none;font:12px/1.4 Consolas,monospace;color:#183b3f;background:#ffffffe6;padding:5px 9px;border-radius:6px}
