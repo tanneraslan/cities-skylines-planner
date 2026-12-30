@@ -1,0 +1,161 @@
+// Same lot-space geometry and lighting for the WebGL and agent previews.
+// X runs along the lot, Y up, +Z toward the proposed street. Never stretch to fit.
+const triple=n=>Number.isSafeInteger(n)&&n>0&&n%3===0
+const validLot=lot=>[lot?.width,lot?.depth].every(n=>Number.isSafeInteger(n)&&n>0)
+const maxHeader=1024*1024,maxBytes=64*1024*1024
+
+export function modelInfo({building,parts}){
+  if(!validLot(building.lotCells))throw Error('Invalid lot size')
+  const {width,depth}=building.lotCells
+  let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity,height=0,triangles=0
+  for(const {indices,positions:p,tile,uv} of parts){
+    if(!triple(indices.length)||!triple(p.length))throw Error('Incomplete triangles')
+    if(tile&&(!(uv instanceof Float32Array)||uv.length!==p.length/3*2||!uv.every(Number.isFinite)))
+      throw Error('Invalid texture coordinates')
+    triangles+=indices.length/3
+    for(const j of indices){
+      const i=j*3
+      if(!Number.isFinite(p[i])||!Number.isFinite(p[i+1])||!Number.isFinite(p[i+2]))
+        throw Error('Invalid building vertex')
+      if(p[i+1]<-.01)continue
+      x0=Math.min(x0,p[i]);x1=Math.max(x1,p[i]);height=Math.max(height,p[i+1])
+      z0=Math.min(z0,p[i+2]);z1=Math.max(z1,p[i+2])
+    }
+  }
+  if(height<.1||x1<=x0||z1<=z0)throw Error('No building volume')
+  const round=v=>Math.round(v*10)/10
+  return {triangles,heightM:round(height),widthM:round(x1-x0),depthM:round(z1-z0),
+    frontGapM:round(depth*4-z1),rearGapM:round(depth*4+z0),
+    overhangM:round(Math.max(0,-width*4-x0,x1-width*4,-depth*4-z0,z1-depth*4))}
+}
+
+// A small private wire format. Only geometry needed to inspect the shape
+// and a checked identity cross the loopback connection.
+export function packModel({building,parts},ref){
+  if(parts.some(p=>!(p.positions instanceof Float32Array)||!(p.indices instanceof Uint32Array)))
+    throw Error('Invalid model buffers')
+  modelInfo({building,parts})
+  const tiles=[...new Set(parts.map(p=>p.tile).filter(Boolean))]
+  const tileSize=tiles[0]?.byteLength===128*128*4?128:512
+  if(tiles.length>32||tiles.some(t=>!(t instanceof Uint8Array)||t.byteLength!==tileSize*tileSize*4))
+    throw Error('Mixed or invalid model texture sizes')
+  const {width,depth}=building.lotCells
+  const meta=new TextEncoder().encode(JSON.stringify({name:building.name,lotCells:{width,depth},
+    assetId:ref?.assetId,packageId:ref?.packageId,version:ref?.version,
+    sizes:parts.map(p=>[p.positions.length,p.indices.length,tiles.indexOf(p.tile)]),tiles:tiles.length,tileSize}))
+  let offset=4+Math.ceil(meta.length/4)*4
+  const arrays=[...tiles,...parts.flatMap(p=>p.tile?[p.positions,p.indices,p.uv]:[p.positions,p.indices])]
+  const size=offset+arrays.reduce((n,a)=>n+a.byteLength,0)
+  if(meta.length>maxHeader||size>maxBytes)throw Error('Model exceeds the preview limit')
+  const out=new Uint8Array(size)
+  new DataView(out.buffer).setUint32(0,meta.length,true)
+  out.set(meta,4)
+  for(const a of arrays){
+    out.set(new Uint8Array(a.buffer,a.byteOffset,a.byteLength),offset)
+    offset+=a.byteLength
+  }
+  return out
+}
+export function unpackModel(data,ref){
+  // A corrupt or stale response leaves the lot available for a schematic preview.
+  if(!(data instanceof ArrayBuffer)||data.byteLength<4||data.byteLength>maxBytes)return null
+  try{return decode(data,ref)}catch{return null}
+}
+function decode(data,ref){
+  const n=new DataView(data).getUint32(0,true)
+  if(!n||n>maxHeader||n>data.byteLength-4)return null
+  const header=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(data,4,n)))
+  const {name,lotCells,sizes,tiles=0,tileSize=512}=header
+  // Older local companions only sent the name and lot dimensions.
+  for(const key of ['assetId','packageId','version']){
+    if(header[key]!==undefined&&String(header[key])!==String(ref[key]))return null
+  }
+  if(typeof name!=='string'||!name||!validLot(lotCells)||!Array.isArray(sizes)||!sizes.length)return null
+  if(![128,512].includes(tileSize)||!Number.isInteger(tiles)||tiles<0||tiles>32)return null
+  if(name!==ref.assetName||lotCells.width!==ref.lotCells.width||lotCells.depth!==ref.lotCells.depth)return null
+  let offset=4+Math.ceil(n/4)*4
+  let bytes=offset+tiles*tileSize*tileSize*4
+  for(const size of sizes){
+    if(!Array.isArray(size)||size.length!==3)return null
+    const [a,b,id]=size
+    if(!triple(a)||!triple(b)||!Number.isInteger(id)||id< -1||id>=tiles)return null
+    bytes+=4*(a+b+(id<0?0:2*a/3))
+  }
+  if(bytes!==data.byteLength)return null
+  const pages=Array.from({length:tiles},()=>{
+    const page=new Uint8Array(data,offset,tileSize*tileSize*4)
+    offset+=page.length
+    return page
+  })
+  const parts=sizes.map(([a,b,id])=>{
+    const positions=new Float32Array(data,offset,a),indices=new Uint32Array(data,offset+4*a,b)
+    offset+=4*(a+b)
+    if(pages[id]){
+      const uv=new Float32Array(data,offset,2*a/3)
+      offset+=uv.byteLength
+      return {positions,indices,tile:pages[id],uv}
+    }
+    return {positions,indices}
+  })
+  const model={building:{name,lotCells},parts}
+  return {...model,info:modelInfo(model)}
+}
+
+const clay=[[.89,.58,.43],[.97,.84,.65],[.80,.49,.39],[.72,.75,.72]]
+const finishes=[[.33,.52,.59],[.42,.49,.55]]
+export function modelFaces(model,visit,index=0){
+  for(const [k,part] of model.parts.entries()){
+    const {indices,positions:p}=part
+    const base=k?finishes[Math.min(1,k-1)]:clay[index%clay.length]
+    for(let j=0;j<indices.length;j+=3){
+      const a=indices[j]*3,b=indices[j+1]*3,c=indices[j+2]*3
+      const ux=p[b]-p[a],uy=p[b+1]-p[a+1],uz=p[b+2]-p[a+2]
+      const vx=p[c]-p[a],vy=p[c+1]-p[a+1],vz=p[c+2]-p[a+2]
+      const x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx
+      const len=Math.sqrt(x*x+y*y+z*z)
+      if(len<1e-8||Math.max(p[a+1],p[b+1],p[c+1])<0)continue
+      const light=.46+.54*Math.max(0,(.48*x+.72*y+.5*z)/len)
+      const tone=k===0&&Math.abs(y)>.8*len?(p[a+1]>model.info.heightM-.45?[1,.96,.85]:[.48,.55,.58]):base
+      const lit=.58+.51*Math.max(0,(.48*x+.72*y+.5*z)/len)
+      visit(p,a,b,c,[tone[0]*light,tone[1]*light,tone[2]*light],part,lit)
+    }
+  }
+}
+export function lotTransform(lot,ground){
+  const [a,b]=lot.outline,dx=(b[0]-a[0])/lot.spanM,dy=(b[1]-a[1])/lot.spanM
+  return (p,i)=>[lot.center[0]+dx*p[i]+dy*p[i+2],lot.center[1]+dy*p[i]-dx*p[i+2],ground+Math.max(0,p[i+1])]
+}
+
+// Union of projected above-ground triangles clipped to the parcel. Sampling
+// scanlines retains holes and setbacks. This is not a foundation or collider.
+export function roofMask(model){
+  const {width,depth}=model.building.lotCells
+  const n=160,mask=new Uint8Array(n*n)
+  const sx=n/(8*width),sy=n/(8*depth)
+  let budget=2000000
+  for(const {positions:p,indices} of model.parts){
+    for(let j=0;j<indices.length;j+=3){
+      const a=3*indices[j],b=3*indices[j+1],c=3*indices[j+2]
+      if(Math.max(p[a+1],p[b+1],p[c+1])<.1)continue
+      const ax=n/2+sx*p[a],ay=n/2-sy*p[a+2]
+      const bx=n/2+sx*p[b],by=n/2-sy*p[b+2]
+      const cx=n/2+sx*p[c],cy=n/2-sy*p[c+2]
+      const lo=Math.max(0,Math.ceil(Math.min(ay,by,cy)-.5))
+      const hi=Math.min(n,Math.ceil(Math.max(ay,by,cy)-.5))
+      for(let y=lo;y<hi;y++){
+        if(--budget<0)return null
+        const v=y+.5
+        let left=Infinity,right=-Infinity
+        function edge(u,h,x,k){
+          if((v<h)===(v<k))return
+          const t=u+(x-u)*(v-h)/(k-h)
+          left=Math.min(left,t);right=Math.max(right,t)
+        }
+        edge(ax,ay,bx,by);edge(bx,by,cx,cy);edge(cx,cy,ax,ay)
+        const start=Math.max(0,Math.ceil(left-.5)),end=Math.min(n,Math.ceil(right-.5))
+        if(end>start)mask.fill(1,y*n+start,y*n+end)
+      }
+    }
+  }
+  return {mask,n,percent:Math.round(100*mask.reduce((a,v)=>a+v,0)/(n*n))}
+}

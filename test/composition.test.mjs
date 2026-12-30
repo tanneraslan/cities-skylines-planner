@@ -1,0 +1,98 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {composeRow} from '../src/composition.mjs'
+
+const lot=(assetId,offsetM=0,side=1)=>({
+  item:{assetRef:{assetId}},spanM:8,depthM:8,offsetM,
+  center:[offsetM+4,4*side],
+  outline:side>0?[[offsetM,0],[offsetM+8,0]]:[[offsetM+8,0],[offsetM,0]]
+})
+
+// Each panel is a pair of triangles, with independently set ends for a
+// sloping street wall or one spanning only part of the lot.
+function wall(x0=-4,x1=4,z0=4,z1=z0,y0=0,y1=12){
+  return {positions:new Float32Array([x0,y0,z0,x1,y0,z1,x1,y1,z1,x0,y1,z0]),
+    indices:new Uint32Array([0,1,2,0,2,3])}
+}
+function model(parts=[wall()],heightM=12){
+  return {parts,info:{heightM}}
+}
+const pair=[lot('A'),lot('B',8)]
+
+test('two fully aligned buildings earn the full downtown continuity score',()=>{
+  const result=composeRow(pair,new Map([['A',model()],['B',model()]]))
+  assert.equal(result.score,100)
+  assert.equal(result.wallPercent,100)
+  assert.equal(result.largestGapM,0)
+  assert.equal(result.maxHeightStepM,0)
+  assert.deepEqual(result.lots[0],{lot:1,setbackM:0,wallPercent:100,heightM:12})
+  assert.ok(!JSON.stringify(result).includes('positions'))
+})
+
+test('an awning and a low step do not fill a deep recess at street level',()=>{
+  const recess=model([wall(-4,-2),wall(2,4),wall(-2,2,0),wall(-4,4,4,4,2,3),wall(-4,4,4,4,0,1)])
+  const result=composeRow(pair,new Map([['A',recess],['B',model()]]))
+  assert.equal(result.wallPercent,75)
+  assert.equal(result.largestGapM,4)
+  assert.equal(result.lots[0].wallPercent,50)
+  assert.match(result.reasons[0],/4 m break at lot 1/)
+  assert.ok(result.score<100)
+})
+
+test('setbacks come from a mesh slice, not from a roof edge or the nominal lot',()=>{
+  const slant=model([wall(-4,4,4,0)])
+  const result=composeRow(pair,new Map([['A',slant],['B',model([wall(-4,4,0)])]]))
+  assert.equal(result.lots[0].setbackM,2)
+  assert.equal(result.lots[0].wallPercent,50)
+  assert.equal(result.lots[1].setbackM,4)
+  assert.match(result.reasons[0],/Lot 2.*4 m back/)
+  assert.equal(result.wallPercent,25)
+  assert.equal(result.largestGapM,12)
+})
+
+test('mirroring the street changes which ends of two asymmetric buildings meet',()=>{
+  const models=new Map([['A',model([wall(-4,2)])],['B',model([wall(-2,4)])]])
+  const right=composeRow(pair,models)
+  const left=composeRow([lot('A',0,-1),lot('B',8,-1)],models)
+  assert.equal(right.wallPercent,75)
+  assert.equal(left.wallPercent,75)
+  assert.equal(right.largestGapM,4)
+  assert.equal(left.largestGapM,2)
+  assert.ok(left.score>right.score)
+})
+
+test('internal open space counts, with outer frontage excluded',()=>{
+  const result=composeRow([lot('A',8),lot('B',24)],new Map([['A',model()],['B',model()]]))
+  assert.equal(result.wallPercent,67)
+  assert.equal(result.largestGapM,8)
+  assert.match(result.reasons[0],/between lots 1 and 2/)
+  assert.equal(result.score,65)
+})
+
+test('an exact adjacent repeat and a large change of height have independent penalties',()=>{
+  const models=new Map([['A',model()],['B',model([wall(-4,4,4,4,0,30)],30)]])
+  const result=composeRow([lot('A'),lot('A',8),lot('B',16)],models)
+  assert.equal(result.repeatedPairs,1)
+  assert.equal(result.maxHeightStepM,18)
+  assert.equal(result.score,80)
+  assert.match(result.reasons[0],/Lots 2 and 3.*18 m/)
+  assert.match(result.reasons[1],/Lots 1 and 2 repeat/)
+})
+
+test('missing and elevated geometry stay unknown, never inferred from schematic boxes',()=>{
+  const models=new Map([['A',model()],['B',model([wall(-4,4,4,4,3)])]])
+  const result=composeRow([...pair,lot('C',16),lot('A',24)],models)
+  assert.equal(result.total,4)
+  assert.equal(result.measured,2)
+  assert.equal(result.score,null)
+  assert.equal(result.wallPercent,null)
+  assert.equal(result.largestGapM,null)
+  assert.equal(result.lots[1].wallPercent,null)
+  assert.equal(result.lots[2].heightM,null)
+  assert.match(result.reasons[0],/2 of 4/)
+  assert.equal(composeRow([],models).score,null)
+  const single=composeRow([lot('A')],models)
+  assert.equal(single.wallPercent,100)
+  assert.equal(single.score,null)
+  assert.equal(single.maxHeightStepM,null)
+})

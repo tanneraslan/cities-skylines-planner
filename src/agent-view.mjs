@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { crc32, deflateSync } from 'node:zlib'
+import {png} from './png.mjs'
 import { readFileSync,writeFileSync,renameSync,statSync } from 'node:fs'
 import {dataRoot} from './base.mjs'
 
@@ -23,21 +23,6 @@ const view=version.extend({
 })
 const stored=view.extend({city:z.string(),demo:z.boolean(),created:z.string(),id:z.string().uuid(),png:z.string().max(9000000)})
 const incoming=view.extend({rgba:z.string().max(8800000)})
-const word=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b}
-function chunk(name,data){
-  const bytes=Buffer.concat([Buffer.from(name),data])
-  return Buffer.concat([word(data.length),bytes,word(crc32(bytes))])
-}
-// Encode only pixels, without accepting image metadata, filenames or compressed input.
-function png(width,height,rgba){
-  const raw=Buffer.from(rgba,'base64')
-  if(raw.length!==width*height*4)throw Error('The map preview is incomplete. Try sharing again.')
-  const stride=width*4,rows=Buffer.alloc((stride+1)*height)
-  for(let i=0;i<height;i++)raw.copy(rows,1+i*(stride+1),i*stride,(i+1)*stride)
-  const header=Buffer.concat([word(width),word(height),Buffer.from([8,6,0,0,0])])
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
-    chunk('IDAT',deflateSync(rows,{level:3})),chunk('IEND',Buffer.alloc(0))]).toString('base64')
-}
 function owner(m){return {city:m.cityName,demo:!!m.demo}}
 function replace(data){
   const temp=path+'.'+randomUUID()+'.tmp'

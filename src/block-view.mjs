@@ -1,0 +1,163 @@
+// Generate the two inspection views inside the local MCP process. No browser,
+// texture files, external service or persistent copy of the models is needed.
+import {modelFaces,modelInfo,roofMask,lotTransform} from './building-model.mjs'
+import {png} from './png.mjs'
+import {composeRow} from './composition.mjs'
+import {fittedTransform} from './lot-fit.mjs'
+
+export async function blockView(lots,read,fit){
+  if(!lots.length)return null
+  if(typeof read!=='function')throw TypeError('A building model reader is required.')
+  const [a,b]=lots[0].outline
+  const dx=(b[0]-a[0])/lots[0].spanM,dy=(b[1]-a[1])/lots[0].spanM
+  const row=[],cache=new Map()
+  let triangles=0
+  for(const [index,lot] of lots.entries()){
+    const ref=lot.item.assetRef
+    const key=JSON.stringify([ref.packageId,ref.version,ref.assetId,ref.assetName,lot.spanM,lot.depthM])
+    let model=cache.get(key)
+    if(model===undefined){
+      try{
+        const data=await read(ref)
+        if(data&&data.building.name===ref.assetName&&data.building.lotCells.width*8===lot.spanM&&
+            data.building.lotCells.depth*8===lot.depthM)model={...data,info:modelInfo(data)}
+      }catch{}
+      cache.set(key,model??null)
+    }
+    if(model){
+      if(triangles+model.info.triangles>420000)model=null
+      else triangles+=model.info.triangles
+    }
+    const study=fit?.lots[index]
+    const local=([u,v])=>[-(u-a[0])*dx-(v-a[1])*dy,(u-a[0])*dy-(v-a[1])*dx]
+    const [x]=local(lot.center)
+    const footprint=study?.adjusted?study.outline.map(local):[
+      [x+lot.spanM/2,0],[x-lot.spanM/2,0],[x-lot.spanM/2,-lot.depthM],[x+lot.spanM/2,-lot.depthM]]
+    const transform=study?.adjusted?fittedTransform(lot,study.outline,0):lotTransform(lot,0)
+    const warp=(p,i)=>local(transform(p,i))
+    row.push({index,x,footprint,model,warp})
+  }
+  const details=row.slice().sort((a,b)=>a.x-b.x).map(({index,model})=>({lot:index+1,
+    geometry:model?{...model.info,baseColor:model.parts.some(p=>p.tile),projectedLotPercent:roofMask(model)?.percent??null}:null}))
+  return {details,png:render(row),composition:composeRow(lots,row.map(v=>v.model))}
+}
+
+function render(row){
+  const W=1152,H=832,half=H/2
+  const buf=Buffer.alloc(W*H*4),depth=new Float32Array(W*H).fill(-Infinity)
+  const corners=row.flatMap(v=>v.footprint)
+  const left=Math.min(...corners.map(p=>p[0])),right=Math.max(...corners.map(p=>p[0]))
+  const back=Math.max(...corners.map(p=>-p[1])),high=Math.max(1,...row.map(v=>v.model?.info.heightM||0))
+  const scale=Math.min((W-70)/(right-left),(half-70)/Math.max(back,high+.16*back))
+  const origin=W/2-scale*(left+right)/2
+  const floor=(half+(high+.16*back)*scale)/2,front=half*1.5+back*scale/2
+  function rect(x,y,w,h,rgb){
+    for(let v=Math.max(0,Math.round(y));v<Math.min(H,Math.round(y+h));v++)
+      for(let u=Math.max(0,Math.round(x));u<Math.min(W,Math.round(x+w));u++)buf.writeUInt32BE(rgb,(v*W+u)*4)
+  }
+  rect(0,0,W,half,0xe6eff1ff);rect(0,half,W,half,0xf7f5edff)
+  rect(0,half-1,W,2,0xb2c4c2ff)
+  rect(0,floor,W,9,0xabbabaff);rect(0,front,W,9,0xabbabaff)
+  // Draw every parcel before the buildings so a neighboring lot cannot erase
+  // a projecting roof. Fit studies use the same four corners as the mesh.
+  for(const {footprint,model} of row){
+    const quad=footprint.map(([x,z])=>[origin+x*scale,front+z*scale])
+    const top=Math.round(Math.min(...quad.map(p=>p[1])))
+    for(let y=top;y<Math.round(front);y++){
+      const v=y+.5
+      let lo=Infinity,hi=-Infinity
+      for(let j=0;j<4;j++){
+        const [x0,y0]=quad[j],[x1,y1]=quad[(j+1)%4]
+        if((v<y0)===(v<y1))continue
+        const x=x0+(x1-x0)*(v-y0)/(y1-y0)
+        lo=Math.min(lo,x);hi=Math.max(hi,x)
+      }
+      if(lo>=hi)continue
+      rect(lo,y,hi-lo,1,0x55756eff)
+      if(y>top)rect(lo+1,y,hi-lo-2,1,model?0xcfddceff:0xdad9d5ff)
+    }
+    const edge=quad[1][0],width=quad[0][0]-edge
+    for(const y of [front,floor])rect(edge+1,y,width-2,4,model?0xf3a13dff:0x8a9092ff)
+  }
+  const triangle=raster(W,H,buf,depth,half,75000000)
+  for(const {model,index,warp} of row){
+    if(!model)continue
+    function project(p,i,top,uv){
+      const h=Math.max(0,p[i+1]),[u,z]=warp(p,i)
+      const l=i/3*2
+      return [origin+u*scale,top?front+z*scale:floor+(.16*z-h)*scale,top?h:z+.16*h,uv?.[l],uv?.[l+1]]
+    }
+    modelFaces(model,(p,a,b,c,tone,{tile,uv},light)=>{
+      triangle(project(p,a,false,uv),project(p,b,false,uv),project(p,c,false,uv),tone,false,tile,light)
+      triangle(project(p,a,true,uv),project(p,b,true,uv),project(p,c,true,uv),tone,true,tile,light)
+    },index)
+  }
+  return finish(W,H,buf,depth)
+}
+
+function raster(W,H,buf,depth,half,budget){
+  // Barycentric z-buffer. Limit total work even for overlapping huge faces.
+  function triangle(a,b,c,tone,overhead,tile,light){
+    const x0=Math.max(0,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(W-1,Math.floor(Math.max(a[0],b[0],c[0])))
+    const y0=Math.max(overhead?half:0,Math.ceil(Math.min(a[1],b[1],c[1]))),y1=Math.min(overhead?H-1:half-1,Math.floor(Math.max(a[1],b[1],c[1])))
+    const u=b[0]-a[0],v=b[1]-a[1],p=c[0]-a[0],q=c[1]-a[1],det=u*q-p*v
+    if(Math.abs(det)<1e-6||x1<x0||y1<y0)return
+    budget-=(x1-x0+1)*(y1-y0+1)
+    if(budget<0)throw Error('This block is too complex for a picture. Try fewer buildings.')
+    // Both detail tiers use square power-of-two RGBA pages. Repeat negative UVs too.
+    const size=tile?Math.sqrt(tile.byteLength/4):0
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const r=((x-a[0])*q-(y-a[1])*p)/det,s=((y-a[1])*u-(x-a[0])*v)/det
+      if(r<0||s<0||r+s>1)continue
+      const k=y*W+x,z=a[2]+r*(b[2]-a[2])+s*(c[2]-a[2])
+      if(z<depth[k])continue
+      depth[k]=z
+      if(tile){
+        const tx=Math.floor((a[3]+r*(b[3]-a[3])+s*(c[3]-a[3]))*size)&(size-1)
+        const ty=Math.floor((a[4]+r*(b[4]-a[4])+s*(c[4]-a[4]))*size)&(size-1)
+        const ptr=(ty*size+tx)*4
+        for(let j=0;j<3;j++)buf[4*k+j]=Math.min(255,Math.round((tile[ptr+j]*.92+17)*light))
+      }else for(let j=0;j<3;j++)buf[4*k+j]=Math.round(tone[j]*255)
+    }
+  }
+  return triangle
+}
+
+function finish(W,H,buf,depth){
+  // Trace depth breaks to distinguish adjacent wings and roof steps.
+  for(let i=W;i<depth.length-W;i++){
+    if(!Number.isFinite(depth[i]))continue
+    if(depth[i]-Math.min(depth[i-1],depth[i+1],depth[i-W],depth[i+W])>.38)
+      for(let k=0;k<3;k++)buf[i*4+k]*=.68
+  }
+  return png(W,H,buf)
+}
+
+// An on-demand three-quarter silhouette for items with no local artwork.
+// Share the block renderer's triangle budget and camera-independent lighting.
+// Frame actual geometry, so the view is useful even for deep or odd lots.
+export function studyThumbnail(data){
+  const model={...data,info:modelInfo(data)}
+  if(model.info.triangles>50000)return null
+  const W=176,H=152,buf=Buffer.alloc(W*H*4),depth=new Float32Array(W*H).fill(-Infinity)
+  let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity
+  const c=Math.cos(.55),s=Math.sin(.55)
+  function project(p,i){
+    const x=-p[i]*c+p[i+2]*s,z=p[i]*s+p[i+2]*c,h=Math.max(0,p[i+1])
+    return [x,.5*z-h*.866,.866*z+h*.5]
+  }
+  for(const part of model.parts)for(const j of part.indices){
+    const [x,y]=project(part.positions,j*3)
+    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+  }
+  const scale=Math.min((W-18)/(r-l),(H-18)/(b-t))
+  if(!Number.isFinite(scale))return null
+  function point(p,i){
+    const [x,y,z]=project(p,i)
+    return [W*.5+(x-.5*(l+r))*scale,H*.5+(y-.5*(t+b))*scale,z]
+  }
+  const draw=raster(W,H,buf,depth,H,2500000)
+  modelFaces(model,(p,a,b,c,tone)=>draw(point(p,a),point(p,b),point(p,c),tone,false))
+  for(let i=0;i<depth.length;i++)if(Number.isFinite(depth[i]))buf[i*4+3]=255
+  return {mimeType:'image/png',bytes:Buffer.from(finish(W,H,buf,depth),'base64')}
+}

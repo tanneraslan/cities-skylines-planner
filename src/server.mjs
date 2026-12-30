@@ -22,6 +22,8 @@ function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
   if(path==='/guide')return join(root,'web','guide.html')
   if(path==='/renderer.mjs')return join(root,'web','renderer.mjs')
+  if(path==='/building-model.mjs')return join(root,'src','building-model.mjs')
+  if(path==='/composition.mjs'||path==='/lot-fit.mjs')return join(root,'src',path.slice(1))
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
   if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
