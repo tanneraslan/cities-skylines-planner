@@ -1,3 +1,4 @@
+import {pinDetails,pinLayer} from './pins.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildingForm,buildingResults} from './explore.mjs'
 import {auditForm} from './audit.mjs'
@@ -54,7 +55,7 @@ export function sidebar(s){
   $('[data-action="redo"]').disabled=!s.plan.redo
   const el=$('#contents'),top=el.scrollTop
   if(s.tab==='Layers'){
-    el.innerHTML=(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
+    el.innerHTML=pinLayer(s,all)+(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
     layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='power'||k==='pipe'?s.city.observed[k]:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
       '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
       (s.layers.zoneGrid&&!s.blockPick?'<button class="line" data-action="layer-zoneSnap" aria-pressed="'+s.layers.zoneSnap+'">Snap to corners'+icon(s.layers.zoneSnap?'check':'square')+'</button>'+
@@ -70,7 +71,7 @@ export function sidebar(s){
     el.innerHTML=serviceTab(s)
   }else if(s.tab==='Plans'){
     const older=all.filter(f=>f.status==='review'&&f.snapshot!==s.city.id).length
-    el.innerHTML=(older?b('updates-0','refresh-cw','Check '+older+' older proposal'+(older===1?'':'s'),'tile review'):'')+'<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
+    el.innerHTML=pinLayer(s,all)+(older?b('updates-0','refresh-cw','Check '+older+' older proposal'+(older===1?'':'s'),'tile review'):'')+'<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
     drawings(s)
   }else{
     el.innerHTML='<h3>Local playset</h3><div class="row assetTabs">'+b('packages',null,'Packages',s.byBuilding?'':'active')+b('byBuilding',null,'Buildings',s.byBuilding?'active':'')+'</div>'+(s.byBuilding?buildingForm(s):'<form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>')
@@ -214,7 +215,7 @@ function groupPanel(f,s){
 export function inspect(f,s){
   const review=f.status==='review',draft=f.status==='draft',route=!!f.cubics,old=f.snapshot!==s.city.id
   panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
-    groupPanel(f,s)+
+    (f.assetRef?pinDetails(f,s):'')+groupPanel(f,s)+
     (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
     (f.transport?itinerary(f):'')+
     (old?'<div class="notice">Older save. Recheck against this map without moving your drawing.</div>'+

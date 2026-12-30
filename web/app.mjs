@@ -1,11 +1,12 @@
-import {memberRef} from '/asset-pin.mjs'
+import {pinHover} from './pins.mjs'
+import {memberRef,footprint} from '/asset-pin.mjs'
 import {setupCamera} from './camera.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildScene} from '/scene.mjs'
 import {navigate,zoomButtons} from './controls.mjs'
 import {pointer,wheelZoom} from './canvas.mjs'
 import {createSession} from '/session.mjs'
-import {api,saveJson,showImage,rememberView,savedView} from './host.mjs'
+import {api,copyText,saveJson,showImage,rememberView,savedView} from './host.mjs'
 import {sample,inside,featureBounds,extents} from '/spatial.mjs'
 import {makeMap,moveHandle,display} from './map.mjs'
 import {regionPanel,findMembers} from './explore.mjs'
@@ -18,6 +19,9 @@ const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],fil
 const map=makeMap(canvas,s)
 const camera=setupCamera(s,map,{remember,toast})
 Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
+const hover=pinHover(s,map)
+s.clearHover=hover.clear
+s.layers.buildings=true
 let busy=false,timer,drag=null,preset=null,loading=false
 function toast(message,ms=4300){
   clearTimeout(timer);$('#toast').textContent=message;$('#toast').hidden=false
@@ -68,12 +72,14 @@ function refresh(){
   else $('#inspector').hidden=true
 }
 function reveal(f){
+  if(f.assetRef)s.layers.buildings=true
   s.layers[f.status]=true
   if(f.author==='legacy')s.layers[f.category==='former'?'former':'legacy']=true
   if(f.transport){s.layers.lines=true;s.layers['type_'+f.transport.type]=true;if(f.transport.cargo)s.layers.cargo=true;s.isolate=null}
   if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
 }
 function choose(id,locate=false){
+  hover.clear()
   s.gridHit=null
   s.vertical=null
   $('#vertical').hidden=true
@@ -93,6 +99,17 @@ function choose(id,locate=false){
     }
   }
   refresh()
+}
+function fitPins(groupId){
+  const pins=s.plan.features.filter(f=>display(f)&&f.assetRef&&(!groupId||f.group?.id===groupId))
+  if(!pins.length)return toast('No active building pins in this study.')
+  pins.forEach(reveal)
+  if(s.orbiting)s.projection.revealPlans()
+  choose(null)
+  if(innerWidth<721)document.body.classList.add('fold')
+  const pad=Math.max(1.28,1/(1-Math.min(.55,184/canvas.clientHeight)))
+  map.fit(extents(pins.flatMap(f=>footprint(f)??f.points)),pad)
+  if(s.orbiting)s.projection.framePins(pins)
 }
 async function openCity(){
   loading=true
@@ -123,7 +140,7 @@ async function poll(){
       const prev=s.plan,newPlan=await session.drawings(s.city)
       if(prev!==s.plan||busy||s.buffer||s.ink.length||s.vertical||newPlan.snapshot!==s.city.id)return
       s.audit=s.topo=s.region=null
-      s.plan=newPlan
+      hover.clear();s.plan=newPlan
       const newReview=s.plan.features.some(f=>f.status==='review'&&!prev.features.some(a=>a.id===f.id))
       if(newReview)toast('New proposal. Open Plans to review it.')
       if(s.tab==='Assets'||document.activeElement===$('#filter')){
@@ -172,6 +189,16 @@ function download(doc){saveJson(s.city.cityName.replace(/[^a-z0-9]+/gi,'-')+'.pl
 async function handle(action){
   if(!s.city||busy||loading)return
   const f=selected(),[type,key,j]=action.split('-')
+  hover.clear()
+  if(action==='fitPins'){
+    if(s.buffer||s.vertical||s.ink.length)return toast('Finish your drawing first.')
+    return fitPins()
+  }
+  if(f?.assetRef&&action==='copyAsset'){
+    const a=f.assetRef
+    await copyText(JSON.stringify({packageId:a.packageId,version:a.version,assetId:a.assetId}))
+    return toast('Copied package, version and member IDs.')
+  }
   if(type==='updates'){
     if(s.buffer||s.vertical||s.ink.length)return toast('Finish the drawing before checking proposals.')
     const request=s.updatesRequest=Symbol()
@@ -395,7 +422,7 @@ $('#toggle').onclick=()=>document.body.classList.toggle('fold')
 $('#commands').innerHTML=button('undo','undo-2','','','Undo')+button('redo','redo-2','','','Redo')+button('agent','message-square','Agent view')+button('import','upload','Import')+button('export','download','Export')+button('overlay','layers','Overlay','', 'Export accepted plans as transparent PNG')
 $('#zoom').innerHTML=zoomButtons
 $('#contents').oninput=e=>{
-  if(e.target.id==='opacity'){s.opacity=Number(e.target.value);map.redraw();remember()}
+  if(e.target.id==='opacity'){hover.clear();s.opacity=Number(e.target.value);map.redraw();remember()}
   if(e.target.id==='filter'){s.filter=e.target.value;drawings(s)}
 }
 $('#contents').onsubmit=e=>{e.preventDefault();run(e.target.id==='memberSearch'?findMembers(s,api):search())}
@@ -477,9 +504,10 @@ function gridTarget(q,e){
 function clearGridHit(){
   if(s.gridHit){s.gridHit=null;map.redraw()}
 }
-canvas.onpointerleave=clearGridHit
+canvas.onpointerleave=()=>{hover.clear();clearGridHit()}
 canvas.addEventListener('wheel',clearGridHit)
 canvas.onpointerdown=e=>{
+  hover.clear()
   clearGridHit()
   if(!s.city||busy||drag)return
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey
@@ -490,6 +518,7 @@ canvas.onpointerdown=e=>{
 canvas.onpointermove=e=>{
   if(!s.city)return
   const p=pos(e),raw=map.world(p),hit=!drag&&gridTarget(raw,e)
+  if(!drag&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
   if(hit||s.gridHit){s.gridHit=hit;map.redraw()}
   const q=hit||raw,ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
@@ -527,6 +556,7 @@ canvas.onpointerup=e=>{
       refresh();return
     }
     const hit=map.hit(p)
+    if(hit.feature?.assetRef&&innerWidth<721)document.body.classList.add('fold')
     choose(hit.feature?.id)
     if(hit.route||hit.group||hit.place&&!hit.place.feature){
       s.route=hit.route;s.group=hit.group;s.place=hit.place;refresh()

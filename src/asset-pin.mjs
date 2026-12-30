@@ -20,6 +20,17 @@ export function footprint({points:[[x,y]],assetRef:ref}){
   return [[x+a[0],y+a[1]],[x+b[0],y+b[1]],[x-a[0],y-a[1]],[x-b[0],y-b[1]]]
 }
 
+// One envelope for the renderer and its picking ray. A roof here is an
+// estimate. Missing lot dimensions get a marker, never a parcel boundary.
+export function pinEnvelope(city,pin,zoom){
+  const [x,y]=pin.points[0]
+  const ground=(sample(city,'terrain',x,y)??city.seaLevel)+(sample(city,'water',x,y)||0)
+  const outline=footprint(pin)
+  if(outline)return {outline,base:ground-2,top:ground+2+(namedFloors(pin.assetRef.assetName)??2)*3.5}
+  const r=Math.max(1.4,Math.min(36,3/zoom))
+  return {outline:[[x-r,y-r],[x+r,y-r],[x+r,y+r],[x-r,y+r]],base:ground,top:ground+2+r*5}
+}
+
 export function validFrontage(ref){
   if(!ref.frontageOffsetM)return true
   if(!ref.lotCells||ref.frontageOffsetM.length!==2)return false

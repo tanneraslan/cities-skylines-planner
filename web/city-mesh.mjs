@@ -3,7 +3,7 @@
 import {sample,intersects} from '/spatial.mjs'
 import {styles} from './network.mjs'
 import {lotOutline} from '/transit.mjs'
-import {footprint,namedFloors} from '/asset-pin.mjs'
+import {pinEnvelope} from '/asset-pin.mjs'
 import {colors} from '/scene.mjs'
 import {lotTransform,modelFaces} from '/building-model.mjs'
 import {fittedTransform} from '/lot-fit.mjs'
@@ -203,7 +203,7 @@ export function visiblePlans(s,{solo=false,showInk=true}={}){
     if(solo&&original.id!==s.selection)continue
     if(['declined','archived'].includes(original.status))continue
     if(working?!working.has(original.id):!l[original.status]||original.author==='legacy'&&!l[original.category==='former'?'former':'legacy'])continue
-    if(original.kind==='pin'&&original.assetRef?.lotCells&&l.buildings===false)continue
+    if(original.kind==='pin'&&original.assetRef&&l.buildings===false)continue
     if(original.service&&(!l.facilities||l['svc_'+original.service]===false))continue
     const f=working&&s.studioTrimmed?.get(original.id)||original
     if(f.id===s.selection)selected=f
@@ -229,11 +229,10 @@ export function planMesh(s,zoom,options={}){
     const active=s.selection===f.id
     const color=rgb(s.studioColors?.get(f.id)||(active?'#006858':f.status==='review'?(f.mode==='bridge'?'#6137b5':'#006967'):colors[f.kind]||'#b93d66'))
     if(f.kind==='pin'){
-      const p=point(f.points[0]),outline=footprint(f)
-      if(outline){
-        m.box(outline,p[2]-4,p[2]+(namedFloors(f.assetRef.assetName)??2)*3.5,active?color:[.95,.83,.57])
-        ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,p[2]+7.3]),Math.min(3,width),color)
-      }else m.box([[-1,-1],[1,-1],[1,1],[-1,1]].map(d=>offset(p,d,width,p[2])),p[2]-2,p[2]+width*5,color)
+      const {outline,base,top}=pinEnvelope(city,f,zoom)
+      m.box(outline,base,top,active||!f.assetRef?.lotCells?color:[.95,.83,.57])
+      if(f.assetRef?.frontageOffsetM)
+        ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,top+.3]),Math.min(3,width),[1,.7,.17])
       continue
     }
     const lines=f.cubics?.length?f.cubics.map(c=>path(c,10)): [f.kind==='area'?[...f.points,f.points[0]]:f.points]

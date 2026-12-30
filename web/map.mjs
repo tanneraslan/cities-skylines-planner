@@ -1,3 +1,6 @@
+import {drawBuildingPins} from './pins.mjs'
+import {pickPin} from './pin-picking.mjs'
+import {footprint} from '/asset-pin.mjs'
 import {prepareNetwork,paintNetwork,hitDeck} from './network.mjs'
 import {drawPath,areaAnchor} from './canvas.mjs'
 import {paintGuide} from './overlay.mjs'
@@ -54,6 +57,7 @@ function relief(city,layers){
 }
 export function makeMap(canvas,state){
   const ctx=canvas.getContext('2d'),cam={x:0,y:0,z:1}
+  let pinHits=[]
   let network,decks=[]
   let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[],serviceHits=[],lots=[],lotHits=[]
   const world=([x,y])=>state.orbiting?state.projection.view().world([x,y]):[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
@@ -116,7 +120,7 @@ export function makeMap(canvas,state){
   }
   function redraw(){state.drawModel?.();if(!pending){pending=true;requestAnimationFrame(draw)}}
   function path(f){return drawPath(f,screen)}
-  function pan(dx,dy){cam.x-=dx/cam.z;cam.y-=dy/cam.z;redraw()}
+  function pan(dx,dy){state.clearHover?.();cam.x-=dx/cam.z;cam.y-=dy/cam.z;redraw()}
   function stroke(p,color,width,dash=[]){
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke(p)
   }
@@ -168,7 +172,13 @@ export function makeMap(canvas,state){
     }
     if(l.lots)for(const lot of lots)if(intersects(box,lot.bounds))lotHits.push({path:path(lot.feature),place:lot.place})
     const features=projection.plans()
-    for(const f of features)if(f.kind!=='transit')hitList.push([f,path(f)])
+    const pins=[]
+    for(const f of features){
+      if(f.assetRef){
+        pins.push(buffer?.id===f.id?buffer:f)
+      }else if(f.kind!=='transit')hitList.push([f,path(f)])
+    }
+    if(buffer?.assetRef&&!buffer.id)pins.push(buffer)
     if(l.zoning&&city.zoning&&z>.2)for(const {points,zone} of zoningRuns(city.zoning)){
       if(l['zone_'+zone.kind]===false||!intersects(box,extents(points)))continue
       ctx.fillStyle=(zoneColors[zone.kind]||zoneColors.other)+'66';ctx.fill(path({points,kind:'area'}))
@@ -190,6 +200,7 @@ export function makeMap(canvas,state){
       for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
     }
     cells.paint(ctx,state,screen,box,z,w,h)
+    pinHits=drawBuildingPins(ctx,state,screen,pins)
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
   }
   function draw(){
@@ -198,6 +209,7 @@ export function makeMap(canvas,state){
     const {city,layers:l,plan,selection,buffer}=state,b=city.bounds,z=cam.z
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h)
     ctx.lineJoin='round';ctx.lineCap='round'
+    pinHits=[]
     if(state.orbiting)return overlay3D(z)
     const box=[...world([-30,-30]),...world([w+30,h+30])]
     raster??=relief(city,l)
@@ -258,12 +270,18 @@ export function makeMap(canvas,state){
       drawScale(z)
       return
     }
-    const items=plan.features.filter(f=>f.kind!=='transit'&&display(f)&&l[f.status]&&(!f.service||l.facilities&&l['svc_'+f.service]!==false)&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&intersects(box,featureBounds(f)))
+    const inView=f=>intersects(box,f.assetRef?.lotCells?extents(footprint(f)):featureBounds(f))
+    const pins=[]
+    const items=plan.features.filter(f=>f.kind!=='transit'&&display(f)&&l[f.status]&&(!f.service||l.facilities&&l['svc_'+f.service]!==false)&&(f.author!=='legacy'||l[f.category==='former'?'former':'legacy'])&&inView(f))
     hitList=[]
     ctx.globalAlpha=state.opacity
     for(let f of [...items.filter(s=>s.id!==selection),...items.filter(s=>s.id===selection)]){
       const sel=f.id===selection
       if(buffer&&sel)f=buffer
+      if(f.assetRef){
+        if(l.buildings!==false)pins.push(f)
+        continue
+      }
       const p=path(f),col=f.category==='former'?'#79655a':colors[f.status==='review'?'review':f.kind]
       if(f.kind==='area'||f.kind==='pin'){ctx.fillStyle=col+(f.kind==='pin'?'':'33');ctx.fill(p)}
       if(sel)stroke(p,'#ffffffdd',8)
@@ -283,6 +301,8 @@ export function makeMap(canvas,state){
     ctx.globalAlpha=1
     serviceHits=drawServices(ctx,state,screen,z,w,h,redraw)
     inspection(z,buffer)
+    if(buffer?.assetRef&&!buffer.id)pins.push(buffer)
+    pinHits=drawBuildingPins(ctx,state,screen,pins)
     const pts=state.ink
     if(pts.length){
       const p=path({kind:state.tool,points:pts})
@@ -345,7 +365,17 @@ export function makeMap(canvas,state){
     ctx.restore()
     return hit
   }
+  function pinsInRect(x,y,w,h){
+    return pinHits.filter(p=>p.x>=x-16&&p.x<=x+w+16&&p.y>=y-16&&p.y<=y+h+16).length
+  }
+  function hitPin(p){
+    if(state.buffer||state.layers.buildings===false||!state.opacity)return
+    if(state.orbiting&&!state.projection.showInk)return
+    return pickPin(pinHits,p,state.orbiting?state.projection.view():null)
+  }
   function hit(p){
+    const marker=hitPin(p)
+    if(marker)return {feature:marker.pin}
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.lineWidth=15;ctx.setLineDash([])
     const hit=serviceHits.slice().reverse().find(i=>i.path?ctx.isPointInStroke(i.path,...p):dist(p,[i.x,i.y])<11)
     const f=hitList.slice().reverse().find(([f,path])=>ctx.isPointInStroke(path,...p)||f.kind==='area'&&ctx.isPointInPath(path,...p))
@@ -361,5 +391,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,get network(){return network},redraw,fit,zoom,pan,world,screen,viewBounds,hit,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
+  return {init,cam,get network(){return network},redraw,fit,zoom,pan,world,screen,viewBounds,hit,hitPin,pinsInRect,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
 }

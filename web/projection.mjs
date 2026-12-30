@@ -39,7 +39,11 @@ export function projection({x,y,z,h,yaw,tilt,perspective,width,height},ground){
     }
     return best
   }
-  return {screen,world,pick,at}
+  function inFront([u,v],alt){
+    const depth=D-((c*(v-y)-s*(u-x))*b+(alt-h)*a)
+    return depth>=(P?Math.max(.5,D*.01):0)&&depth<=6*D+1000
+  }
+  return {screen,world,pick,at,inFront}
 }
 
 // An oblique view has no linear pixel-to-ground scale. Sample all four sides

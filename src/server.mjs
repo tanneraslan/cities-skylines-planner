@@ -28,7 +28,7 @@ function staticFile(path){
   if(path==='/building-filters.mjs'||path==='/building-filters.css'||path==='/lot-drawing.mjs')return join(root,'web',path.slice(1))
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
-  if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(app|map|overlay|ui|style|pins|pin-picking|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
   if(/^\/(scene|world-guide|asset-pin|rail-trace|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile|topology))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }

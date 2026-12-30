@@ -1,5 +1,6 @@
 import {projection,groundBounds} from './projection.mjs'
 import {sample} from '/spatial.mjs'
+import {pinEnvelope} from '/asset-pin.mjs'
 import {baseMesh,planMesh,massMesh,visiblePlans} from './city-mesh.mjs'
 import {api} from './host.mjs'
 import {unpackModel,roofMask,modelKey} from '/building-model.mjs'
@@ -210,6 +211,7 @@ export function setupCamera(s,map,{remember,toast}){
     }catch(e){close();toast(e.message,8500)}
   }
   function close(){
+    s.clearHover?.()
     s.orbiting=false
     queue.clear();entries=[];scoreKey=null
     engine?.buildings.clear()
@@ -238,6 +240,7 @@ export function setupCamera(s,map,{remember,toast}){
   }
   trigger.onclick=open
   bar.onclick=e=>{
+    s.clearHover?.()
     const op=e.target.closest('button')?.dataset.orbit
     if(op==='flat')return close()
     if(op==='roof'){perspective=false;tilt=0}
@@ -258,13 +261,14 @@ export function setupCamera(s,map,{remember,toast}){
     if(op==='isolate'){solo=!solo;showInk=true}
     controls();map.redraw()
   }
-  pitch.oninput=()=>{tilt=Number(pitch.value);map.redraw()}
+  pitch.oninput=()=>{s.clearHover?.();tilt=Number(pitch.value);map.redraw()}
   function pan(dx,dy){
     const a=yaw*rad,v=dy/Math.max(.18,Math.cos(tilt*rad)),b=s.city.bounds
     cam.x=clamp(cam.x-(Math.cos(a)*dx-Math.sin(a)*v)/cam.z,b.minX,b.maxX)
     cam.y=clamp(cam.y-(Math.sin(a)*dx+Math.cos(a)*v)/cam.z,-b.maxZ,-b.minZ)
   }
   function orbit(dx,dy){
+    s.clearHover?.()
     yaw-=dx*.36;tilt=clamp(tilt+dy*.28,0,73);map.redraw()
   }
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();engine=null;close();baseKey=null;toast('Graphics paused. Reopen 3D to try again.')})
@@ -273,7 +277,23 @@ export function setupCamera(s,map,{remember,toast}){
     if(active())bar.parentElement.style.setProperty('--camera-height',bar.offsetHeight+'px')
   }).observe(bar)
   s.drawModel=redraw
-  s.projection={view,pan,orbit,bounds,capture,deckPath,plans:()=>visiblePlans(s,{solo,showInk}),
+  // A ground rectangle can fit while a tower roof is above the viewport.
+  // Keep the chosen projection and pitch, backing out only as far as needed.
+  function framePins(pins){
+    const volumes=pins.map(pin=>pinEnvelope(s.city,pin,cam.z))
+    for(let pass=0;pass<24&&cam.z>.018;pass++){
+      const v=view(),margin=Math.min(95,v.height*.15,v.width*.15)
+      const outside=({outline,top,base})=>outline.some(p=>[base,top].some(alt=>{
+        const [x,y]=v.screen(p,alt)
+        return !v.inFront(p,alt)||x<margin||y<margin||x>v.width-margin||y>v.height-margin
+      }))
+      if(!volumes.some(outside))break
+      cam.z=Math.max(.018,cam.z*.78)
+    }
+    map.redraw()
+  }
+  s.projection={view,pan,orbit,bounds,capture,deckPath,framePins,plans:()=>visiblePlans(s,{solo,showInk}),
+    revealPlans(){showInk=true;solo=false;controls()},
     pick:p=>view().pick(p,entries),get showInk(){return showInk},get solo(){return solo}}
   return {active,close,open}
 }

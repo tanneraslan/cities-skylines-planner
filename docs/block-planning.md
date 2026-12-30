@@ -30,6 +30,10 @@ Merge the returned `nextShuffle` into the same geometry and preference inputs. I
 
 ## Review
 
+Use **Fit building pins** in Layers or Plans to frame the full parcels. In the flat view, zoom in and select anywhere inside a drawn parcel. In perspective or orthographic view, point at a roof or facade to inspect the corresponding pin. The gold edge marks proposed frontage only where a direction was supplied. Heights are schematic and parcel bounds describe the declared lot. Verify the actual structure in game.
+
+Use **Copy IDs** in the inspector for the exact package, version and member identity. Hiding the building pin layer also removes these targets from map selection.
+
 Rectangular lots work without extensions. A registered Unsquare adapter can check distorted lots along a convex boundary. Inspect `fitMode` and the warnings. Adjusted shapes are preview only. Road and track checks use saved centerlines. Verify access, grade, water and any corner requirement in game.
 
 `plan_block` reads the catalog and returns a preview. Only after the player requests proposals should an agent send the returned `submission` to its designated review tool. If absent, resolve the flagged sites first. Approval in the planner does not place game objects.
