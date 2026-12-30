@@ -39,7 +39,7 @@ function strip(o){
   const far=o.setback+8*o.depth
   return [shift(o.start,o.setback),shift(o.end,o.setback),shift(o.end,far),shift(o.start,far)]
 }
-export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
+export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,updateHistory}){
   if(s.ink.length||s.buffer||s.naming||s.vertical||s.tool!=='pan')return toast('Finish editing or switch to Select first.')
   let area=feature?.kind==='area'?feature:null
   const edge=feature?.kind==='roads'?feature:null
@@ -98,6 +98,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   Object.assign(model,draftHandlers(model,map,{finish:detect,inside:p=>inside(s.city,p),
     notify:text=>status.textContent=text,ready:n=>{
+      updateHistory()
       button('finish').disabled=n<3;button('undo').disabled=n===0
       if(model.drawing==='polygon')el('[data-draft] p').textContent=n===0?'Click around a block, including its street edges.':
         n+' corners · '+(n<3?'Keep tracing the site.':'Click the first point or press Enter to finish.')
@@ -388,6 +389,37 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   const changed=()=>s.plan.revision!==revision||s.city.id!==snapshot
   const current=id=>generation===id&&panel.isConnected&&!changed()
+  // Store only inverse transforms. Rebuild the proposal through the solver
+  // so the current locks, selections and placement checks always apply.
+  const past=[],future=[]
+  let historyRow=null
+  function historyControls(){
+    model.positionHistory={undo:!requesting&&past.length,redo:!requesting&&future.length}
+    updateHistory()
+  }
+  function clearHistory(){
+    historyRow=null
+    past.length=future.length=0
+    historyControls()
+  }
+  function setPin(lot,pinned){
+    lot.pinned=pinned
+    // An explicit pin choice supersedes automatic pinning by previous moves.
+    const index=historyRow?.lots.indexOf(lot)
+    if(index>=0)for(const entry of [...past,...future])if(entry.index===index)entry.pinned=pinned
+  }
+  model.history=(redo=false)=>{
+    if(model.drawing){
+      if(!redo&&!requesting)model.undo()
+      return
+    }
+    if(!model.report)return
+    const stack=redo?future:past
+    if(!stack.length||historyRow!==model.report||historyRow!==zone()?.row||requesting||building||
+      model.dragHint||zone().dirty||panel.hidden)return
+    if(result.querySelector('.lotFit[open]'))toast('Close the shape study to change positions.')
+    else find(false,false,false,{...stack.at(-1),replay:stack})
+  }
   document.body.classList.add('blocking')
   if(innerWidth<=720)document.body.classList.add('fold')
   function close(){
@@ -431,9 +463,11 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   function cancel(){
     generation++;requesting=false
+    historyControls()
     search.disabled=false;button('all').textContent='Fill all zones'
   }
   function clear(){
+    clearHistory()
     stopArt?.()
     actions.classList.remove('on-map')
     actions.style.visibility=''
@@ -451,6 +485,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     source.textContent=sourceLabel()
     el('[data-selection]').hidden=true
     Object.assign(model,{drawing:tool==='draw'?null:tool,draft:[],cursor:null,zones:[],active:-1,start:null,end:null,site:null})
+    updateHistory()
     el('[data-sites]').hidden=form.hidden=true
     el('[data-draft]').hidden=false
     el('[data-draft] .row').hidden=tool!=='polygon'
@@ -526,6 +561,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   function dirty(preserveStyle=false){
     if(!zone())return
+    clearHistory()
     if(preserveStyle!==true)custom=true
     for(const z of model.zones)z.dirty=true
     if(manual)manual.dirty=true
@@ -599,6 +635,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       if(!zones.some(z=>z.preferred))model.preferred=model.orientationIndex=undefined
       orient.value=String(model.orientationIndex??'')
       Object.assign(model,{site:points,draft:[],drawing:null,cursor:null,zones,active:-1,start:null,end:null})
+      updateHistory()
       manual=null
       el('[data-draft]').hidden=true
       el('[data-sites]').hidden=false
@@ -731,6 +768,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     if(changed()){status.textContent='Map changed. Reopen the site.';return}
     const id=++generation
     requesting=true;search.disabled=true
+    historyControls()
     if(all)button('all').textContent='Stop'
     const reroll=all&&model.zones.every(z=>z.row)
     const queue=only?rows().filter(z=>z.row?.lots.some(l=>l.selected&&!l.pinned)):all?[zone(),...model.zones.filter(z=>z!==zone())]:[zone()]
@@ -752,10 +790,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
         if(!current(id)||r.snapshot!==snapshot||r.revision!==revision)break
         if(edit){
           const old=z.row.lots
-          if(r.lots.length!==old.length||r.lots.some((l,i)=>l.assetId!==old[i].assetId||l.offsetM!==old[i].offsetM))
+          if(r.lots.length!==old.length||r.lots.some((l,i)=>l.assetId!==old[i].assetId||l.version!==old[i].version||l.offsetM!==old[i].offsetM))
             throw Error('Street changed. Reopen the row before moving buildings.')
           for(const [i,l] of r.lots.entries()){
-            l.pinned=i===edit.index?!!edit.pose:old[i].pinned
+            l.pinned=i===edit.index?(edit.pinned??!!edit.pose):old[i].pinned
             l.selected=old[i].selected
           }
         }
@@ -766,6 +804,15 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
           if(l.selected&&!l.pinned){total++;if(old.assetId!==l.assetId)replaced++}
         }
         if(edit||only)r.nextShuffle=rowShuffle(r.lots,{snapshot,revision,variant:r.variant})
+        if(edit){
+          const {index,replay}=edit,old=z.row.lots[index]
+          if(replay)replay.pop()
+          else future.length=0
+          const destination=replay===past?future:past
+          destination.push({index,pose:old.pose??null,pinned:!!old.pinned})
+          if(destination.length>40)destination.shift()
+          historyRow=r
+        }else clearHistory()
         z.row=r;z.dirty=false
         if(z===zone()){
           model.options=data.options
@@ -786,6 +833,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     else if(all)status.textContent=model.zones.reduce((n,z)=>n+(z.row?.lots.length||0),0)+' lots across '+model.zones.filter(z=>z.row?.lots.length).length+' of '+queue.length+' zones. '+(failed?failed+' failed. '+reason:'Select a zone on the map.')
     else if(failed){status.textContent=reason;if(edit)toast(reason)}
     requesting=false;search.disabled=false
+    historyControls()
     if(edit)map.redraw()
     button('all').textContent=model.zones.every(z=>z.row)?'Shuffle all':'Fill all zones'
     if(!all&&shuffle&&model.report?.lots.every(l=>l.pinned)&&model.report?.lots.length)status.textContent='All buildings pinned. Unpin one to change it.'
@@ -857,13 +905,13 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     if(op==='reroll')return find(true,false,true)
     if(op==='deselect'||op==='pinSelection'){
       const selected=selectedLots(),pin=!selected.every(l=>l.pinned)
-      for(const l of selected)if(op==='deselect')l.selected=false;else l.pinned=pin
+      for(const l of selected)if(op==='deselect')l.selected=false;else setPin(l,pin)
       return selection()
     }
     if(op==='again'||op==='all')return find(op==='again',op==='all')
     if(op==='pin'){
       const article=e.target.closest('article'),lot=model.report.lots[+article.dataset.lot]
-      lot.pinned=!lot.pinned
+      setPin(lot,!lot.pinned)
       return selection()
     }
     if(op==='swap'){
@@ -871,6 +919,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       const r=model.report
       const {alternatives,...old}=r.lots[i]
       if(old.pinned||old.lockedFields?.length)return
+      clearHistory()
       const [next,...others]=alternatives
       r.lots[i]={...next,selected:old.selected,pinned:false,alternatives:[...others,old]}
       if(r.action?.op==='proposeGroup')r.action.items[i]=next.item

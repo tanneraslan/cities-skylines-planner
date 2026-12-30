@@ -5,11 +5,16 @@ import {png} from './png.mjs'
 import {composeRow} from './composition.mjs'
 import {fittedTransform} from './lot-fit.mjs'
 
-export async function blockView(lots,read,fit){
+export async function blockView(lots,read,fit,placement){
   if(!lots.length)return null
   if(typeof read!=='function')throw TypeError('A building model reader is required.')
-  const [a,b]=lots[0].outline
-  const dx=(b[0]-a[0])/lots[0].spanM,dy=(b[1]-a[1])/lots[0].spanM
+  // Keep the camera on the selected street even when the first building
+  // turns to face a cross street. Back points into the block on either side.
+  const reference=lots.find(l=>!l.pose)??lots[0]
+  const [a,b]=reference.outline
+  const [x0,y0]=placement?.origin??a
+  const [nx,ny]=placement?.back??[(a[1]-b[1])/reference.spanM,(b[0]-a[0])/reference.spanM]
+  const local=([u,v])=>[(v-y0)*nx-(u-x0)*ny,-(u-x0)*nx-(v-y0)*ny]
   const row=[],cache=new Map()
   let triangles=0
   for(const [index,lot] of lots.entries()){
@@ -29,10 +34,8 @@ export async function blockView(lots,read,fit){
       else triangles+=model.info.triangles
     }
     const study=fit?.lots[index]
-    const local=([u,v])=>[-(u-a[0])*dx-(v-a[1])*dy,(u-a[0])*dy-(v-a[1])*dx]
     const [x]=local(lot.center)
-    const footprint=study?.adjusted?study.outline.map(local):[
-      [x+lot.spanM/2,0],[x-lot.spanM/2,0],[x-lot.spanM/2,-lot.depthM],[x+lot.spanM/2,-lot.depthM]]
+    const footprint=(study?.adjusted?study.outline:lot.outline).map(local)
     const transform=study?.adjusted?fittedTransform(lot,study.outline,0):lotTransform(lot,0)
     const warp=(p,i)=>local(transform(p,i))
     row.push({index,x,footprint,model,warp})
@@ -47,10 +50,11 @@ function render(row){
   const buf=Buffer.alloc(W*H*4),depth=new Float32Array(W*H).fill(-Infinity)
   const corners=row.flatMap(v=>v.footprint)
   const left=Math.min(...corners.map(p=>p[0])),right=Math.max(...corners.map(p=>p[0]))
-  const back=Math.max(...corners.map(p=>-p[1])),high=Math.max(1,...row.map(v=>v.model?.info.heightM||0))
+  const near=Math.max(0,...corners.map(p=>p[1])),far=Math.min(0,...corners.map(p=>p[1]))
+  const back=near-far,high=Math.max(1,...row.map(v=>v.model?.info.heightM||0))
   const scale=Math.min((W-70)/(right-left),(half-70)/Math.max(back,high+.16*back))
   const origin=W/2-scale*(left+right)/2
-  const floor=(half+(high+.16*back)*scale)/2,front=half*1.5+back*scale/2
+  const floor=(half+(high-.16*(far+near))*scale)/2,front=half*1.5-(far+near)*scale/2
   function rect(x,y,w,h,rgb){
     for(let v=Math.max(0,Math.round(y));v<Math.min(H,Math.round(y+h));v++)
       for(let u=Math.max(0,Math.round(x));u<Math.min(W,Math.round(x+w));u++)buf.writeUInt32BE(rgb,(v*W+u)*4)
@@ -63,7 +67,8 @@ function render(row){
   for(const {footprint,model} of row){
     const quad=footprint.map(([x,z])=>[origin+x*scale,front+z*scale])
     const top=Math.round(Math.min(...quad.map(p=>p[1])))
-    for(let y=top;y<Math.round(front);y++){
+    const bottom=Math.round(Math.max(...quad.map(p=>p[1])))
+    for(let y=top;y<bottom;y++){
       const v=y+.5
       let lo=Infinity,hi=-Infinity
       for(let j=0;j<4;j++){
@@ -76,8 +81,15 @@ function render(row){
       rect(lo,y,hi-lo,1,0x55756eff)
       if(y>top)rect(lo+1,y,hi-lo-2,1,model?0xcfddceff:0xdad9d5ff)
     }
-    const edge=quad[1][0],width=quad[0][0]-edge
-    for(const y of [front,floor])rect(edge+1,y,width-2,4,model?0xf3a13dff:0x8a9092ff)
+  }
+  // Mark actual front edges after the parcel fills. A rotated edge can be
+  // vertical in plan view or run opposite to the rest of the row.
+  for(const {footprint:[[x,z],[u,v]],model} of row){
+    const steps=Math.ceil(Math.hypot(u-x,v-z)*scale)
+    for(let i=1;i<steps;i++){
+      const px=origin+(x+(u-x)*i/steps)*scale,pz=(z+(v-z)*i/steps)*scale
+      for(const y of [front+pz,floor+.16*pz])rect(px-1,y-1,3,4,model?0xf3a13dff:0x8a9092ff)
+    }
   }
   const triangle=raster(W,H,buf,depth,half,75000000)
   for(const {model,index,warp} of row){

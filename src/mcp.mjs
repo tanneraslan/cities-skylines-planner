@@ -143,10 +143,10 @@ register('plan_block','Generate an infill row. Services and untagged signatures 
       report.fit=unsquare&&lots.length?await extensions.get('unsquare').fitRow({lots:lots.map(({outline,spanM,depthM})=>({outline,spanM,depthM})),...settings}):fitLots(lots,settings)
     }
     if(includeImage&&lots.length&&!m.demo){
-      const view=await blockView(lots,readBuildingModel,report.fit)
+      const view=await blockView(lots,readBuildingModel,report.fit,report.placement)
       report[picture]=view.png
       report.visualReview={leftToRight:view.details,downtownContinuity:view.composition,
-        key:'Street view above, roofs below. Gold marks original frontage. Gray empty lots lack a model. Base color where available, otherwise study colors. No game tints, props or terrain. Measures and downtown score use original geometry. Verify access and collisions separately.'+
+        key:'Street view above, roofs below. Gray lines mark the setback reference. Gold and gray marks follow the lot fronts. Gray lots lack a model. Base color where available, otherwise study colors. No game tints, props or terrain. Street continuity uses original geometry and is unscored after manual moves or rotations. Verify access and collisions separately.'+
           (polygon||options.polygon?' Shape preview only. Blocked buildings retain original shapes.':'')}
     }
     if(readManifest().id!==m.id||store.revision(m)!==plan.revision)throw Error('Plan changed. Repeat the block preview.')

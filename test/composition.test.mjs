@@ -19,6 +19,20 @@ function model(parts=[wall()],heightM=12){
 }
 const pair=[lot('A'),lot('B',8)]
 
+test('a moved building keeps its height but cannot earn the old street-wall score',()=>{
+  const pose={center:[16,10],bearing:0}
+  const edited=[pair[0],{...pair[1],pose,center:pose.center,outline:[[12,6],[20,6]]}]
+  const models=new Map([['A',model()],['B',model()]])
+  const result=composeRow(edited,models)
+  assert.deepEqual(result,composeRow(edited,[...models.values()]))
+  assert.equal(result.score,null)
+  assert.equal(result.largestGapM,null)
+  assert.equal(result.wallPercent,null)
+  assert.equal(result.lots[1].heightM,12)
+  assert.equal(result.lots[1].setbackM,null)
+  assert.match(result.reasons[0],/move or rotation/)
+})
+
 test('two fully aligned buildings earn the full downtown continuity score',()=>{
   const result=composeRow(pair,new Map([['A',model()],['B',model()]]))
   assert.equal(result.score,100)

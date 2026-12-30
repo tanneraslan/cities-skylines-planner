@@ -18,6 +18,58 @@ export function simplifyTrace(points,tolerance,project=p=>p){
   return points.filter((_,i)=>keep.has(i))
 }
 
+// Match the simple perimeter accepted by the site's region query. A point
+// along an edge is fine, but reversing along that edge creates an overlap.
+const eps=1e-7
+const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+const areaM2=points=>Math.abs(points.reduce((sum,p,i)=>sum+cross(points[0],p,points[(i+1)%points.length]),0))/2
+function doublesBack(a,b,c){
+  return Math.abs(cross(a,b,c))<eps&&(a[0]-b[0])*(c[0]-b[0])+(a[1]-b[1])*(c[1]-b[1])>0
+}
+function sideProblem(points,i){
+  const n=points.length,prev=(i+n-1)%n,next=(i+1)%n
+  const a=points[i],b=points[next]
+  if(dist(a,b)<=eps)return 'Keep corners apart.'
+  if(doublesBack(points[prev],a,b)||doublesBack(a,b,points[(next+1)%n]))return 'Avoid doubling back over an edge.'
+  const left=Math.min(a[0],b[0]),right=Math.max(a[0],b[0]),top=Math.min(a[1],b[1]),bottom=Math.max(a[1],b[1])
+  for(let j=0;j<n;j++){
+    if(j===prev||j===i||j===next)continue
+    const c=points[j],d=points[(j+1)%n]
+    if(Math.max(c[0],d[0])<left||Math.min(c[0],d[0])>right||
+       Math.max(c[1],d[1])<top||Math.min(c[1],d[1])>bottom)continue
+    if(cross(a,b,c)*cross(a,b,d)<=0&&cross(c,d,a)*cross(c,d,b)<=0)return 'Edges cross or touch. Move a corner.'
+  }
+  return null
+}
+const smallArea='Enclose at least 1 m².'
+export function boundaryProblem(points){
+  if(points.length<3)return 'Add at least three corners to enclose a site.'
+  if(points.some(p=>!Number.isFinite(p?.[0])||!Number.isFinite(p?.[1])))return 'Keep the site inside the map.'
+  for(let i=0;i<points.length;i++){
+    const error=sideProblem(points,i)
+    if(error)return error
+  }
+  return areaM2(points)<1?smallArea:null
+}
+
+// While dragging only the two incident edges change. Check these in linear
+// time and validate the whole perimeter once on release. When drawing, the
+// closing side is tentative, so its warning must never block another click.
+const metres=n=>Number(n.toFixed(1))+' m'
+const areaFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:0})
+export function boundaryReading(points,index){
+  const n=points.length,i=index??n-1,point=points[i]
+  if(n<2||!point)return null
+  const prev=(i+n-1)%n,first=dist(points[prev],point)
+  if(n===2)return {point,label:metres(first),invalid:first<=eps}
+  const second=dist(point,points[(i+1)%n]),area=areaM2(points)
+  const incoming=sideProblem(points,prev),outgoing=sideProblem(points,i)
+  const error=incoming||(outgoing&&index==null?'Closing edge conflicts. Keep drawing.':outgoing)||(area<1?smallArea:null)
+  const lengths=metres(first)+' · '+(index==null?'Close ':'')+metres(second)
+  const label=error||lengths+' · '+areaFormat.format(area)+' m² · '+(area/4046.8564224).toFixed(area<40?3:2)+' ac'
+  return {point,label,invalid:!!error}
+}
+
 export function draftHandlers(model,map,{finish,notify,ready,inside}){
   const draft=()=>model.draft
   // Even a foreshortened 8 m grid square must remain drawable.
@@ -26,8 +78,9 @@ export function draftHandlers(model,map,{finish,notify,ready,inside}){
     if(!model.drawing)return
     const pts=draft().slice()
     if(pts.length>3&&near(pts[0],pts.at(-1)))pts.pop()
-    if(pts.length<3)return notify('Add at least three corners to enclose a site.')
     if(pts.length>512)return notify('Trace a simpler outline, or zoom in and work on one block.')
+    const error=boundaryProblem(pts)
+    if(error)return notify(error)
     model.cursor=null
     finish(pts)
   }
@@ -101,7 +154,7 @@ export function boundaryGesture(s,map,p,button,{inside,notify,update}){
   if(!hit||button===2&&!hit.vertex)return
   const {index,vertex}=hit,original=points.slice()
   const current=()=>boundaryTarget(s)===points
-  let active=false,held=false
+  let active=false,held=false,outside=false
   const changed=()=>{
     if(s.blockPick?.drawing==='polygon')s.blockPick.cursor=null
     update()
@@ -118,31 +171,49 @@ export function boundaryGesture(s,map,p,button,{inside,notify,update}){
     if(!(t>0&&t<1))return
     points.splice(index,0,[a[0]+dx*t,a[1]+dy*t])
     active=true
+    s.boundaryFeedback=boundaryReading(points,index)
     changed()
   },320)
   return {
     move(pixel,q){
-      if(!current()){clearTimeout(timer);return true}
+      if(!current()){clearTimeout(timer);s.boundaryFeedback=null;return true}
       if(!active&&dist(pixel,p)<4)return true
       clearTimeout(timer)
       if(button===2||!vertex&&!active)return false
       active=true
-      if(inside(q)){points[index]=q;changed()}
+      outside=!inside(q)
+      if(!outside)points[index]=q
+      s.boundaryFeedback=outside?{point:points[index],label:'Stay inside the map.',invalid:true}:boundaryReading(points,index)
+      changed()
       return true
     },
     end(cancel=false){
       clearTimeout(timer)
+      s.boundaryFeedback=null
       if(!current())return true
       if(cancel){
         if(active){points.splice(0,points.length,...original);changed()}
         return true
       }
       if(button===2){
-        if(s.buffer&&points.length<=3)notify('An area needs at least three corners.')
+        const next=points.slice()
+        next.splice(index,1)
+        const error=next.length>=3?boundaryProblem(next):s.buffer?'An area needs at least three corners.':null
+        if(error)notify(error)
         else{points.splice(index,1);changed()}
         return true
       }
-      if(active||held)return true
+      if(active){
+        const error=outside?'Stay inside the map.':points.length>=3?boundaryProblem(points):
+          points.length===2&&dist(...points)<=eps?'Keep corners apart.':null
+        if(error){
+          points.splice(0,points.length,...original)
+          notify(error)
+        }
+        changed()
+        return true
+      }
+      if(held)return true
       // Short taps still go to the sketch tool. It checks world distance as
       // well as pixels so adjacent grid corners survive foreshortening.
       return !!s.buffer&&vertex
@@ -156,7 +227,7 @@ export function mapHint(s,map,p,world,inRing){
     const hit=boundaryHit(points,p,map.screen)
     if(!hit)return
     if(!hit.vertex)return 'Hold to insert a corner'
-    const close=!hit.index&&s.blockPick?.drawing==='polygon'&&points.length>=3
+    const close=!hit.index&&!s.buffer&&points.length>=3&&(s.blockPick?.drawing==='polygon'||s.tool==='area')
     return (close?'Click to finish · ':'')+'Drag to move · Right-click to remove'
   }
   const b=s.blockPick

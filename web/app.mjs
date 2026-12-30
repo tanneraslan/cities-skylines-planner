@@ -15,8 +15,8 @@ import {regionPanel,findMembers} from './explore.mjs'
 import {showAudit} from './audit.mjs'
 import {stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
-import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,readEnds,connectionList,editPanel,basePanel,gradePanel} from './ui.mjs'
-import {boundaryGesture,mapHint} from './lot-drawing.mjs'
+import {$,button,tools,toolbar,historyControls,sidebar,results,drawings,updateDialog,inspect,related,readEnds,connectionList,editPanel,basePanel,gradePanel} from './ui.mjs'
+import {boundaryGesture,boundaryHit,boundaryProblem,boundaryTarget,mapHint} from './lot-drawing.mjs'
 import {pinBearing,pinDrag} from './pin-picking.mjs'
 import {contains as ringContains} from '/records.mjs'
 const canvas=$('#map')
@@ -86,6 +86,7 @@ function reveal(f){
   if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
 }
 function choose(id,locate=false){
+  s.areaCursor=s.boundaryFeedback=null
   hover.clear()
   s.alignment=s.routePreview=null
   s.routeRedo=[]
@@ -212,6 +213,11 @@ function finish(){
   if(s.tool==='measure'){choose(null);return}
   if(s.alignment?.handles.length)return toast('Set the end of the curve or undo the last handle.')
   if(s.ink.length<(s.tool==='area'?3:s.tool==='pin'?1:2))return toast('Add more points first.')
+  if(s.tool==='area'){
+    const problem=boundaryProblem(s.ink)
+    if(problem)return toast(problem)
+    s.areaCursor=null
+  }
   s.buffer={assetRef:preset?.assetRef,kind:s.tool,points:s.ink,name:preset?.name||tools[s.tool][1]+' '+(s.plan.features.length+1),note:preset?.note||'',mode:'ground'}
   if(s.alignment){
     s.buffer.cubics=structuredClone(s.alignment.cubics)
@@ -230,6 +236,10 @@ function save(){
   }
   if(!f.id)return send({op:'create',assetRef:f.assetRef,kind:f.kind,points:f.points,cubics:f.cubics,...common})
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
+  if(f.kind==='area'&&delta.points){
+    const problem=boundaryProblem(delta.points)
+    if(problem)return toast(problem)
+  }
   if(f.assetRef?.lotCells&&JSON.stringify(f.assetRef.frontageOffsetM)!==JSON.stringify(selected().assetRef?.frontageOffsetM)){
     delta.assetRef=f.assetRef
     delta.points=f.points
@@ -242,13 +252,14 @@ async function handle(action){
   const f=selected(),[type,key,j]=action.split('-')
   if(s.blockPick&&action==='drawLots')return s.blockPick.pause()
   if(s.blockPick&&action==='planBlock')return
-  if(s.blockPick&&['tool','select','cancel','undo','redo'].includes(type))s.blockPick.pause()
+  if(s.blockPick&&(type==='undo'||type==='redo'))return s.blockPick.history(type==='redo')
+  if(s.blockPick&&['tool','select','cancel'].includes(type))s.blockPick.pause()
   if(s.parkedLots&&action==='drawLots')return s.parkedLots.resume()
   if(s.parkedLots&&action==='planBlock')return toast('Resume Lots and close the current study before starting another.')
   hover.clear()
   if(action==='planBlock'||action==='drawLots'){
     if(!s.ink.length&&!s.buffer&&!s.vertical&&s.tool!=='pan')switchTool('pan')
-    return openBlock(s,action==='drawLots'?null:f||s.base,{map,choose,send,toast,refresh,unsquare:plugins.unsquare})
+    return openBlock(s,action==='drawLots'?null:f||s.base,{map,choose,send,toast,refresh,unsquare:plugins.unsquare,updateHistory:()=>historyControls(s)})
   }
   if(action==='fitPins'){
     if(s.buffer||s.vertical||s.ink.length)return toast('Finish your drawing first.')
@@ -365,7 +376,7 @@ async function handle(action){
     }
     return
   }
-  if(action==='back'){s.ink.pop();toolbar(s);map.redraw();return}
+  if(action==='back'||s.tool==='area'&&action==='undo'){s.ink.pop();toolbar(s);map.redraw();return}
   if(s.ink.length)return toast('Finish the drawing or press Esc.')
   if(type==='tool')return switchTool(key)
   if(action==='import')return $('#file').click()
@@ -609,7 +620,8 @@ function inspectPoint(e,p,raw){
   },160)
 }
 function clearPreview(){
-  if(s.routePreview){s.routePreview=null;map.redraw()}
+  if(s.blockPick?.cursor){s.blockPick.cursor=null;map.redraw()}
+  if(s.routePreview||s.areaCursor){s.routePreview=s.areaCursor=null;map.redraw()}
 }
 canvas.onpointerleave=()=>{hover.clear();clearGridHit();clearHint();clearPreview()}
 canvas.addEventListener('wheel',()=>{clearGridHit();clearHint();clearPreview()})
@@ -685,7 +697,15 @@ canvas.onpointermove=e=>{
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
   if(!drag&&!s.blockPick&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
   if(!drag&&s.alignment){s.routePreview=routeStep(p,q,e);map.redraw()}
-  else if(!drag){s.blockPick?.move(q);inspectPoint(e,p,raw)}
+  else if(!drag){
+    const points=boundaryTarget(s)
+    if(points?.length&&!s.buffer){
+      const cursor=inside(s.city,q)&&!boundaryHit(points,p,map.screen)?q:null
+      if(s.blockPick)s.blockPick.move(cursor)
+      else{s.areaCursor=cursor;map.redraw()}
+    }
+    inspectPoint(e,p,raw)
+  }
   if(!drag||drag.id!==e.pointerId)return
   if(drag.pin){drag.pin.move(p,e.shiftKey);return}
   if(drag.boundary){
@@ -753,6 +773,11 @@ canvas.onpointerup=e=>{
     return setAlignment(next)
   }
   if(!inside(s.city,q))return toast('Stay within the city boundary.')
+  if(s.tool==='area'&&s.ink.length>=3){
+    const [x,y]=s.ink[0],[u,v]=map.screen(s.ink[0])
+    const distance=Math.hypot(q[0]-x,q[1]-y)
+    if(distance<.05||distance<4&&Math.hypot(p[0]-u,p[1]-v)<10)return finish()
+  }
   const prev=s.ink.at(-1)
   if(prev&&Math.hypot(prev[0]-q[0],prev[1]-q[1])<.05)return
   s.ink.push(q);toolbar(s);map.redraw()
@@ -770,9 +795,17 @@ document.addEventListener('keydown',e=>{
     s.projection.orbit(e.key==='ArrowLeft'?-25:e.key==='ArrowRight'?25:0,e.key==='ArrowUp'?-18:e.key==='ArrowDown'?18:0)
     return
   }
+  if((s.blockPick||s.tool==='area'&&!s.buffer)&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.isComposing&&!e.target.isContentEditable&&
+     !e.target.matches('input,textarea,select')&&['y','z'].includes(e.key.toLowerCase())){
+    e.preventDefault()
+    const redo=e.shiftKey||e.key.toLowerCase()==='y'
+    if(!drag&&s.blockPick)s.blockPick.history(redo)
+    else if(!drag&&!redo)run(handle('back'))
+    return
+  }
   if(s.blockPick&&!e.target.matches('input,textarea,select,button,summary')){
     if(e.key==='Enter'){e.preventDefault();s.blockPick.finish()}
-    if(e.key==='Backspace'||(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();s.blockPick.undo()}
+    if(e.key==='Backspace'){e.preventDefault();s.blockPick.undo()}
     return
   }
   if(e.key==='Escape'){drag=null;run(handle('cancel'));return}

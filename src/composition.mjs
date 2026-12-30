@@ -65,6 +65,16 @@ function reversed(lots){
 export function composeRow(lots,models){
   const result={score:null,wallPercent:null,largestGapM:null,maxHeightStepM:null,repeatedPairs:0,
     measured:0,total:lots.length,reasons:[],lots:[]}
+  // A moved lot keeps its original shuffle address. Neither that address nor
+  // a slice in asset coordinates describes its wall along the street anymore.
+  if(lots.some(l=>l.pose)){
+    result.lots=lots.map((lot,i)=>{
+      const model=Array.isArray(models)?models[i]:models.get(idOf(lot))
+      return {lot:i+1,heightM:model?.info.heightM??null,setbackM:null,wallPercent:null}
+    })
+    result.reasons.push('Street continuity is unscored after a move or rotation. Check the frontage and gaps in the preview.')
+    return result
+  }
   const flip=reversed(lots),cache=new Map()
   let gap=0,widest=0,breakAt='',covered=0,length=0,firstRepeat,stepPair
   function addBreak(m,where){

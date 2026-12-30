@@ -1,4 +1,5 @@
 import {paintBlock} from './block.mjs'
+import {boundaryReading,boundaryTarget} from './lot-drawing.mjs'
 import {drawBuildingPins,paintReadout} from './pins.mjs'
 import {evaluate} from '/geometry/curves.mjs'
 import {terrainPreview,routeTargets} from '/route-drawing.mjs'
@@ -123,6 +124,22 @@ export function makeMap(canvas,state){
   }
   function redraw(){state.drawModel?.();if(!pending){pending=true;requestAnimationFrame(draw)}}
   function path(f){return drawPath(f,screen)}
+  function draftPath(){
+    const {ink,tool,areaCursor}=state
+    return path({kind:tool,points:areaCursor?[...ink,areaCursor]:ink})
+  }
+  function paintBoundary(){
+    const points=boundaryTarget(state)
+    if(!points?.length)return
+    const cursor=state.areaCursor??state.blockPick?.cursor
+    let reading=state.boundaryFeedback
+    if(!reading&&cursor&&dist(cursor,points[0])>.05&&dist(cursor,points.at(-1))>.05){
+      reading=boundaryReading([...points,cursor])
+    }
+    if(!reading)return
+    if(reading.invalid)stroke(path({kind:'area',points:cursor?[...points,cursor]:points}),'#c03828',2,[5,3])
+    paintReadout(ctx,screen(reading.point),reading.label,reading.invalid)
+  }
   function pan(dx,dy){state.clearHover?.();cam.x-=dx/cam.z;cam.y-=dy/cam.z;redraw()}
   function stroke(p,color,width,dash=[]){
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke(p)
@@ -293,7 +310,7 @@ export function makeMap(canvas,state){
     }
     if(state.alignment)paintRoute()
     else if(state.ink.length){
-      const p=path({kind:state.tool,points:state.ink})
+      const p=draftPath()
       stroke(p,'white',6);stroke(p,colors[state.tool]||'#294543',3)
       for(const q of state.ink)dot(q,'#204b51',4)
     }
@@ -306,6 +323,7 @@ export function makeMap(canvas,state){
     pinHits=drawBuildingPins(ctx,state,screen,pins)
     paintBlock(ctx,state,screen)
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
+    paintBoundary()
   }
   function draw(){
     pending=false
@@ -410,7 +428,7 @@ export function makeMap(canvas,state){
     const pts=state.ink
     if(state.alignment)paintRoute()
     else if(pts.length){
-      const p=path({kind:state.tool,points:pts})
+      const p=draftPath()
       stroke(p,'#ffffffe0',6);stroke(p,colors[state.tool]||'#294543',3)
       if(state.tool!=='sketch')for(const q of pts)dot(q,'#204b51',4)
     }
@@ -442,6 +460,7 @@ export function makeMap(canvas,state){
     cells.paint(ctx,state,screen,box,z,w,h)
     paintBlock(ctx,state,screen)
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
+    paintBoundary()
     drawScale(z)
   }
   function drawScale(z){

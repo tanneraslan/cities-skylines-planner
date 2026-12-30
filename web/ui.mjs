@@ -14,13 +14,17 @@ export const layers=[
   ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoneGrid','Zoning squares','#367a77'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['power','Power lines & cables','#99366a'],['pipe','Water & sewage pipes','#006885'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
-function historyControls(s){
+export function historyControls(s){
   for(const key of ['undo','redo']){
     const button=$('#commands [data-action="'+key+'"]')
     if(!button)continue
-    const available=s.alignment?(key==='undo'?s.alignment.previous:s.routeRedo.length):s.plan?.[key]
+    const lots=s.blockPick
+    const area=s.tool==='area'&&!s.buffer
+    const available=lots?(lots.drawing?key==='undo'&&lots.draft.length:lots.positionHistory?.[key]):
+      area?key==='undo'&&s.ink.length:
+      s.alignment?(key==='undo'?s.alignment.previous:s.routeRedo.length):s.plan?.[key]
     button.disabled=!available
-    button.title=(key==='undo'?'Undo':'Redo')+(s.alignment?' route click':'')
+    button.title=(key==='undo'?'Undo':'Redo')+(lots?.drawing||area?' corner':lots?' position':s.alignment?' route click':'')
     button.setAttribute('aria-label',button.title)
   }
 }
