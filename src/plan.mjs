@@ -1,3 +1,4 @@
+import {validFrontage} from './asset-pin.mjs'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { fitStroke, snapEndpoints, analyzeRoute, nearestOnChain, auditNetwork } from './geometry/index.mjs'
@@ -20,7 +21,18 @@ export const design=z.object({
   points:z.array(z.object({fraction:z.number().min(0).max(1),height:z.number().min(-2000).max(10000),transition:z.number().min(0).max(10000)})).min(2).max(100)
 })
 export const openEnds=z.array(z.enum(['start','end'])).max(2).refine(v=>new Set(v).size===v.length,'Choose distinct route ends.')
-const details={openEnds:openEnds.optional(),transport:transport.optional(),service:z.enum(Object.keys(services)).nullish(),design:design.nullish()}
+const dimension=z.number().int().min(1).max(1023)
+const label=z.string().trim().min(1).max(180)
+const offset=z.number().min(-8200).max(8200)
+const assetRef=z.strictObject({
+  packageId:z.string().regex(/^(?:pdx_mods:\d{1,16}|cs2:game)$/),version:z.string().regex(/^\d{1,16}$/),
+  assetId:z.string().regex(/^(?:pdx_mods:\d{1,16}|cs2:game):[a-f0-9]{24}$/),
+  packageName:label,assetName:label,siteNumber:z.number().int().min(1).max(999).optional(),
+  lotCells:z.strictObject({width:dimension,depth:dimension}).optional(),
+  frontageOffsetM:z.array(z.tuple([offset,offset])).length(2).optional()
+}).refine(a=>a.assetId.startsWith(a.packageId+':'),'Building member belongs to a different package.')
+  .refine(validFrontage,'Frontage must match the lot width, depth and center.')
+const details={assetRef:assetRef.optional(),openEnds:openEnds.optional(),transport:transport.optional(),service:z.enum(Object.keys(services)).nullish(),design:design.nullish()}
 export const mode=z.enum(['ground','bridge','tunnel'])
 const id=z.string().min(1).max(128)
 export const common={...details,name:z.string().trim().min(1).max(120),note:z.string().max(6000).default(''),mode:mode.default('ground')}
@@ -37,6 +49,7 @@ const when=()=>new Date().toISOString()
 const isLine=k=>k==='road'||k==='rail'
 const minPoints=k=>k==='area'?3:k==='pin'?1:2
 export function validateShape(city,f){
+  if(f.assetRef&&f.kind!=='pin')throw Error('Only pins can reference buildings.')
   if(f.openEnds?.length&&!isLine(f.kind))throw Error('Only roads and rails can have intentional stubs.')
   if(f.design&&!isLine(f.kind))throw Error('Vertical controls require a road or railway.')
   if(f.service&&f.kind!=='pin')throw Error('Only site pins have a service category.')
@@ -122,6 +135,8 @@ export function propose(city,features,input,author){
   const f={id:randomUUID(),status:'review',name:a.name,kind:a.kind,mode:a.mode??(a.kind===source?.kind?source.mode:'ground'),points:raw,note:a.note,author,reason:a.reason,when:when(),snapshot:city.id,sourceId:a.sourceId}
   if(a.kind==='transit')f.transport=a.transport??source?.transport
   if(a.kind==='pin')f.service=a.service??source?.service
+  if(a.assetRef)f.assetRef=a.assetRef
+  else if(a.kind==='pin'&&source?.assetRef)f.assetRef=structuredClone(source.assetRef)
   if(line){
     const intent=a.openEnds??(a.kind===source?.kind?source.openEnds:undefined)
     if(intent?.length)f.openEnds=intent.slice()
@@ -187,6 +202,13 @@ export function reviewUpdates(city,state,offset=0){
 
 function proposeGroup(city,features,action,author){
   const {title,items}=groupSchema.parse(action)
+  const study=items.every(a=>a.kind==='pin'&&a.assetRef?.siteNumber&&!a.sourceId)
+  if(study){
+    if(new Set(items.map(a=>a.assetRef.siteNumber)).size!==items.length)throw Error('Use unique building site numbers.')
+    if(items.some(a=>features.some(f=>!['declined','archived'].includes(f.status)&&f.assetRef?.assetId===a.assetRef.assetId&&a.points?.[0]&&
+      Math.hypot(...f.points[0].map((x,i)=>x-a.points[0][i]))<.05)))
+      throw Error('This study overlaps existing building pins. Check Plans before importing again.')
+  }
   const sources=items.map(item=>item.sourceId).filter(Boolean)
   if(new Set(sources).size!==sources.length)throw Error('Each source can be replaced only once per group.')
   // Never offer to tie one proposal to a route another member will retire.

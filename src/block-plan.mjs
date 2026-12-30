@@ -1,0 +1,647 @@
+// Straight property frontage in [east,south] metres. A planner proposal can be
+// reviewed and moved; this module never edits the workspace or places buildings.
+import {z} from 'zod'
+import {point,proposalSchema} from './plan.mjs'
+import {searchBuildingPool} from './building-search.mjs'
+import {buildingFilters,buildingMix} from './asset-tags.mjs'
+import {rankInfill,infillPin,assetFamily as family} from './palette.mjs'
+import {boundary,fitLots} from './lot-fit.mjs'
+import {verifiedFit} from './row-fit.mjs'
+import {rowShuffle} from './row-state.mjs'
+import {footprint,namedFloors} from './asset-pin.mjs'
+import {inside,extents,intersects} from './spatial.mjs'
+import {lotOutline} from './transit.mjs'
+import {siteCheck} from './site-check.mjs'
+
+const offset=z.number().int().min(0).max(8184).multipleOf(8)
+const slot=z.strictObject({assetId:z.string().min(1).max(128),offsetM:offset,version:z.string().regex(/^\d{1,16}$/).optional()})
+// Derive each lock from a member in the local catalog. The client supplies
+// only an identity and a list of properties, never unverified asset metadata.
+const properties={
+  package:a=>a.packageId,
+  group:a=>a.facets?.groupId,
+  use:a=>a.facets?.rowUse,
+  zone:a=>a.facets?.zoneName,
+  density:a=>a.facets?.density,
+  frontage:a=>a.facets?.access||a.facets?.position,
+  size:a=>a.lotCells&&a.lotCells.width+'x'+a.lotCells.depth
+}
+const propertyNames=Object.keys(properties)
+const lock=slot.extend({fields:z.array(z.enum(propertyNames)).min(1).max(propertyNames.length)})
+export const blockOptions=z.strictObject({
+  snapshot:z.string().min(1).max(160).optional(),revision:z.int().nonnegative().optional(),
+  start:point,end:point,side:z.enum(['left','right']),
+  depth:z.number().int().min(1).max(1023),
+  setback:z.number().min(0).max(1000).default(0),
+  title:z.string().trim().min(1).max(120).default('Block frontage'),
+  maxCount:z.number().int().min(1).max(12).default(12),
+  use:z.enum(['any','commercial','residential','office','industrial','mixed']).default('any'),
+  mix:buildingMix.optional(),
+  maxFloors:z.number().int().min(1).max(180).optional(),
+  variant:z.number().int().min(0).max(9999).default(0),
+  filters:buildingFilters.optional(),
+  pinned:z.array(slot).max(12).default([]),
+  locks:z.array(lock).max(12).default([]),
+  selectionOnly:z.boolean().default(false),
+  selectedOffsets:z.array(offset).min(1).max(12).optional(),
+  previous:z.array(slot).max(12).default([]),
+  nearby:z.array(z.string().min(1).max(128)).max(128).default([]),
+  polygon:z.array(point).min(3).max(512).optional(),
+  shape:z.strictObject({
+    maxDistortionPercent:z.number().min(0).max(25).optional(),
+    clearanceM:z.number().min(0).max(4).optional(),
+    overflowM:z.number().min(0).max(4).optional()
+  }).optional(),
+  character:z.string().trim().max(120).default(''),
+  query:z.string().trim().max(100).default('')
+})
+const CELL=8,EPS=1e-6
+const round=x=>Math.round(x*100)/100
+const ancillary=a=>/(?:__(?:upgrade|subbuilding|yard)[a-z]?\d*|_ext(?:ension)?\d+)$/i.test(a.name)
+
+// A label is a clue only. Match whole words, including camel-cased mod names,
+// so "Storey", "Storehouse" or "Workshop" cannot become a shop.
+const tokens=text=>text.replace(/([A-Z]+)([A-Z][a-z])/g,'$1 $2')
+  .replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().replace(/[^a-z]+/g,' ').trim()
+const retail=/\b(retail|shops?|stores?|storefronts?|shopfronts?|supermarkets?|grocer(?:y|ies)|pharmac(?:y|ies))\b/
+const uses={
+  mixed:/\bmixed\b/,
+  commercial:/\b(commercial|restaurants?|cafes?|baker(?:y|ies))\b/,
+  residential:/\b(residential|apartments?|condos?|condominiums?|housing|townhouses?|rowhouses?|bungalows?|duplex(?:es)?)\b/,
+  office:/\boffices?\b/,
+  industrial:/\b(industrial|warehouses?|manufacturing|factor(?:y|ies)|foundr(?:y|ies))\b/
+}
+const matchesUse=(words,use)=>uses[use].test(words)||use==='commercial'&&retail.test(words)
+const uncertain=/\b(no|not|non|without|former|ex|unconfirmed|unverified|unknown|unclear|unlikely|possible|possibly|converted|maybe|might|could|fake|decorative)\b/
+function evidence(asset,requested,wantsRetail){
+  const name=tokens(asset.name)
+  const review=['asset-preview','in-game'].includes(asset.reviewScope)&&asset.reviewConfidence!=='low'
+    ?(asset.reviewUses??[]).filter(s=>!s.includes('?')).map(tokens).filter(s=>!uncertain.test(s)).join(' '):''
+  const label=uncertain.test(name)?'':name
+  // The asset picker resolves player and zone overrides. A mixed-use shop
+  // named after its residential template must not re-enter a housing row.
+  const facets=asset.facets
+  const source=use=>{
+    if(facets?.rowUse&&facets.rowUse!==use)return null
+    if(facets?.manualTags?.some(t=>t.toLowerCase()===use))return 'player tag'
+    if(facets?.rowUse===use)return facets.zoneHint?'shared zone hint':'asset metadata'
+    return matchesUse(label,use)?'prefab name':matchesUse(review,use)?'asset review':
+      facets?.uses?.includes(use)?'asset metadata':null
+  }
+  const use=requested&&source(requested)?requested:Object.keys(uses).find(source)
+  const useEvidence=use?use[0].toUpperCase()+use.slice(1)+' cue · '+source(use):'Use unknown'
+  const warning=requested&&!source(requested)
+    ?'No '+requested+' evidence.'+(wantsRetail?' Check ground-floor retail.':'')
+    :wantsRetail&&!retail.test(label+' '+review)?'Check ground-floor retail. No storefront evidence.':null
+  return {useEvidence,warning,supports:!requested||!!source(requested)}
+}
+
+function swaps(choices,choice,row,reservation){
+  const available=choices.filter(c=>c.span===choice.span&&c.back===choice.back&&(!reservation||reservation.matches(c.a)))
+  const ids=new Set(row.map(l=>l.choice.a.assetId))
+  const families=new Set(row.map(l=>l.choice.family))
+  const out=[]
+  for(const diverse of [true,false])for(const c of available){
+    if(ids.has(c.a.assetId)||diverse&&families.has(c.family))continue
+    ids.add(c.a.assetId)
+    families.add(c.family)
+    out.push(c)
+    if(out.length===3)return out
+  }
+  return out
+}
+
+function varied(choices,variant){
+  if(!variant)return choices
+  // A deterministic tie breaker with enough room to mix widths and depths,
+  // but smaller than the reward for matching a character term.
+  let seed=variant
+  return choices.map(c=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    return {...c,score:c.score+seed/2**31}
+  }).sort((a,b)=>b.score-a.score)
+}
+
+function anchors(p){
+  const byOffset=new Map()
+  const selected=p.selectedOffsets&&new Set(p.selectedOffsets)
+  if(selected&&selected.size!==p.selectedOffsets.length)throw Error('Select each lot only once.')
+  if(p.selectionOnly){
+    if(!p.previous.length)throw Error('Select buildings from an existing row first.')
+    for(const slot of p.previous){
+      if(byOffset.has(slot.offsetM))throw Error('Each selected lot needs a distinct offset.')
+      byOffset.set(slot.offsetM,{...slot,held:!!selected&&!selected.has(slot.offsetM)})
+    }
+    if(selected)for(const at of selected)if(!byOffset.has(at))throw Error('A selected lot is missing from the previous row.')
+  }
+  for(const slot of [...p.pinned,...p.locks]){
+    const existing=byOffset.get(slot.offsetM)
+    if(p.selectionOnly&&existing?.assetId!==slot.assetId)
+      throw Error('A locked lot is missing from the previous row. Reopen the row.')
+    if(existing&&(existing.assetId!==slot.assetId||(slot.fields?existing.fields:existing.pinned)))
+      throw Error('Pinned lots overlap. Keep only one building in each space.')
+    const entry=existing??{...slot}
+    if(slot.version&&entry.version&&slot.version!==entry.version)throw Error('Conflicting building versions. Reopen the row.')
+    if(slot.version)entry.version=slot.version
+    if(slot.fields)entry.fields=[...new Set(slot.fields)]
+    else entry.pinned=true
+    byOffset.set(slot.offsetM,entry)
+  }
+  if(byOffset.size>p.maxCount)throw Error('Increase the lot limit or unpin a building.')
+  if(selected&&[...selected].every(at=>byOffset.get(at).pinned))throw Error('All selected buildings are pinned. Unpin one first.')
+  return [...byOffset.values()]
+}
+
+function frame(city,plan,input,canWarp=false){
+  const p=blockOptions.parse(input)
+  if(plan.snapshot!==city.id||p.snapshot!==undefined&&p.snapshot!==city.id||
+      p.revision!==undefined&&p.revision!==plan.revision)throw Error('Map changed. Reopen the block.')
+  if(p.selectedOffsets)p.selectionOnly=true
+  const [x,y]=p.start,[u,v]=p.end,length=Math.hypot(u-x,v-y)
+  if(length<CELL-EPS||length>1023*CELL+EPS)throw Error('Draw a frontage between 8 and 8,184 metres.')
+  if(!inside(city,p.start)||!inside(city,p.end))throw Error('Keep the frontage inside the map.')
+  const dx=(u-x)/length,dy=(v-y)/length,sign=p.side==='right'?1:-1
+  const nx=-dy*sign,ny=dx*sign
+  const bearing=(Math.atan2(-nx,ny)*180/Math.PI+360)%360
+  const at=(s,t)=>[x+s*dx+(p.setback+t)*nx,y+s*dy+(p.setback+t)*ny]
+  const local=([a,b])=>[(a-x)*dx+(b-y)*dy,(a-x)*nx+(b-y)*ny-p.setback]
+  const shape={maxDistortionPercent:p.shape?.maxDistortionPercent??12,clearanceM:p.shape?.clearanceM??0,overflowM:p.shape?.overflowM??2}
+  const warp=Boolean(canWarp&&p.polygon&&shape.maxDistortionPercent)
+  // A 31 m street edge can take a 32 m end lot only with a verified cage.
+  const width=warp?Math.ceil((length-EPS)/CELL):Math.floor((length+EPS)/CELL)
+  if(!p.polygon&&p.shape)throw Error('Supply a zone boundary before changing the shape limits.')
+  if(p.polygon)boundary(p.polygon.map(local),0)
+  return {...p,length,bearing,width,at,local,warp,shape,anchors:anchors(p)}
+}
+
+// Clip occupied footprints in the street's own axes. Touching a shared party
+// wall is permitted. Rectangular cells behind a conflict cannot front the road.
+function clip(poly,axis,value,side){
+  if(!poly.length)return []
+  const out=[]
+  let prev=poly.at(-1)
+  for(const q of poly){
+    const a=(prev[axis]-value)*side,b=(q[axis]-value)*side
+    if((a<0)!==(b<0))out.push(q.map((v,i)=>prev[i]+(v-prev[i])*a/(a-b)))
+    if(b>=0)out.push(q)
+    prev=q
+  }
+  return out
+}
+function space(city,plan,p){
+  const {at,width,depth,local}=p
+  const strip=[at(0,0),at(width*CELL,0),at(width*CELL,depth*CELL),at(0,depth*CELL)]
+  const box=extents(strip),available=new Array(width).fill(depth)
+  const obstructions=new Set()
+  function reserve(points,label){
+    if(!intersects(box,extents(points)))return
+    const localPoly=points.map(local)
+    const [l,,r,b]=extents(localPoly)
+    if(b<=EPS||r<=EPS||l>=width*CELL-EPS)return
+    const poly=clip(localPoly,1,0,1)
+    let blocked=false
+    for(let i=Math.max(0,Math.floor((l+EPS)/CELL));i<Math.min(width,Math.ceil((r-EPS)/CELL));i++){
+      const slice=clip(clip(poly,0,i*CELL,1),0,(i+1)*CELL,-1)
+      if(!slice.length)continue
+      const cells=Math.max(0,Math.floor((Math.min(...slice.map(q=>q[1]))+EPS)/CELL))
+      if(cells<depth)blocked=true
+      available[i]=Math.min(available[i],cells)
+    }
+    if(blocked)obstructions.add(label)
+  }
+  for(const f of plan.features){
+    if(f.kind!=='pin'||!f.assetRef?.lotCells||['declined','archived'].includes(f.status))continue
+    reserve(footprint(f),'planned lots')
+  }
+  for(const place of city.places??[]){
+    const outline=lotOutline(place)
+    if(outline)reserve(outline,'saved buildings')
+    else if(place.kind==='building'&&place.pos){
+      // Keep a mapped building's anchor free when no reliable size is known.
+      const [s,t]=local([place.pos[0],-place.pos[2]])
+      if(s>=0&&s<width*CELL&&t>=0&&t<depth*CELL){
+        const i=Math.floor(s/CELL)
+        available[i]=Math.min(available[i],Math.floor(t/CELL))
+        obstructions.add('buildings with unknown footprints')
+      }
+    }
+  }
+  const survey=siteCheck(city,{kind:'area',points:strip})
+  for(const hit of survey?.overlaps??[]){
+    for(const line of hit.paths)for(let i=1;i<line.length;i++){
+      const a=local(line[i-1]),b=local(line[i])
+      const label=hit.kind==='roads'?'roads':'tracks'
+      // A centerline exactly on a cell boundary can still cross wider lots.
+      if(Math.abs(a[0]-b[0])<=EPS&&Math.abs(a[0]/CELL-Math.round(a[0]/CELL))<EPS){
+        const j=Math.round(a[0]/CELL)
+        if(j>0&&j<width){
+          available[j]=Math.min(available[j],Math.floor((Math.min(a[1],b[1])+EPS)/CELL))
+          obstructions.add(label)
+        }
+      }else reserve([line[i-1],line[i]],label)
+    }
+  }
+  return {available,obstructions:[...obstructions]}
+}
+
+// Work in street coordinates, including on the left side of an angled road.
+// Each lot gets the whole selected depth as a parcel. Shallower buildings
+// sit on the same building line and leave space behind them.
+function frontage(p){
+  const depth=p.depth*CELL
+  const raw=p.polygon?.map(p.local)??[[0,0],[p.length,0],[p.length,depth],[0,depth]]
+  function slice(poly,start,end){
+    return clip(clip(poly,0,start,1),0,end,-1)
+      .filter(([x,y],i,a)=>Math.hypot(x-a.at(i-1)[0],y-a.at(i-1)[1])>EPS)
+  }
+  const poly=slice(clip(clip(raw,1,0,1),1,depth,-1),0,p.length)
+  if(poly.length<3)throw Error('The building line misses this zone. Flip the frontage or reduce the setback.')
+  const planes=boundary(poly,p.shape.clearanceM)
+  const world=([x,y])=>p.at(x,y)
+  const plot=(from,to)=>slice(poly,from,to).map(world)
+  // Cheap rectangle checks for interior lots. Evaluate clipped corners only
+  // near the boundary, then send the winning row to Unsquare as one batch.
+  const cache=new Map()
+  const assess=(i,{span,back})=>{
+    const key=i+':'+span+':'+back
+    if(cache.has(key))return cache.get(key)
+    const w=span*CELL,d=back*CELL,x=i*CELL
+    const limit=p.shape.maxDistortionPercent/100
+    let cost=0
+    for(const {a,b,c} of planes){
+      const outside=c-a*x-Math.min(0,a*w)-Math.min(0,b*d)
+      if(outside<=EPS)continue
+      if(!p.warp||outside>limit*Math.hypot(w*a,d*b)+EPS){
+        cost=Infinity
+        break
+      }
+      cost=1
+    }
+    if(cost===1){
+      const lot={spanM:w,depthM:d,outline:[[x,0],[x+w,0],[x+w,d],[x,d]]}
+      const [trial]=fitLots([lot],{...p.shape,polygon:poly,overflowM:0}).lots
+      cost=trial.blocked?Infinity:trial.distortionPercent*.12
+    }
+    cache.set(key,cost)
+    return cost
+  }
+  return {assess,plot,polygon:poly.map(world)}
+}
+
+// Filter before the per-size shortlist. A rare building that satisfies all
+// locks may be far below the top twelve buildings for its size.
+function shortlist(ranked,p,mix,matches){
+  const groups=new Map()
+  for(const c of ranked){
+    if(c.pinnedOnly||matches&&!matches(c.a))continue
+    const key=[c.span,c.back,c.a.facets?.position,...mix.map(m=>m.key(c.a))].join(':')
+    if(!groups.has(key))groups.set(key,[])
+    const pool=groups.get(key)
+    if(pool.length<=p.maxCount&&!pool.some(v=>v.family===c.family))pool.push(c)
+  }
+  return [...groups.values()]
+}
+
+function reservations(ranked,eligible,p,mix){
+  const locked=new Map()
+  for(const {assetId,version,offsetM,pinned=false,held=false,fields=[]} of p.anchors){
+    const start=offsetM/CELL,source=eligible.find(a=>a.assetId===assetId)
+    if(source&&version&&version!==String(source.version))throw Error('The building at '+offsetM+' m changed version. Reopen the row.')
+    const required=new Set(fields)
+    if(p.selectionOnly)required.add('size')
+    const fixedSize=pinned||required.has('size')
+    if(!source||start>=p.width||fixedSize&&start+source.lotCells?.width>p.width)
+      throw Error('A pinned building no longer fits or is unavailable. Unpin it before reshuffling.')
+    const checks=[...required].map(field=>{
+      const read=properties[field],value=read(source)
+      if(!value||value==='unknown')throw Error('The building at '+offsetM+' m has no known '+field+'. Remove that lock and try again.')
+      return a=>read(a)===value
+    })
+    const matches=a=>checks.every(check=>check(a))
+    // A targeted reroll means "replace this one". Search all matching
+    // members before deduplicating families so another level of the same
+    // design remains available if it is the only workable replacement.
+    const pools=pinned||held?[]:shortlist(ranked,p,mix,a=>(!p.selectionOnly||a.assetId!==assetId)&&matches(a))
+    if(!pools.length){
+      // If changed filters exclude a locked property, retain only its exact
+      // original member. It must still pass the shape and obstruction checks.
+      const original=ranked.find(c=>c.a.assetId===assetId)
+      if(!original)throw Error('No match for the locked lot at '+offsetM+' m. Check its dimensions and filters.')
+      pools.push([original])
+    }
+    locked.set(start,{pinned,held,fields,matches,pools})
+  }
+  return locked
+}
+
+const slotKey=(i,c)=>i+':'+c.span+':'+c.back
+// Keep a separate best path per cell and lot count. Forced transitions at
+// pinned offsets mean other widths can change freely on *both* sides.
+function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectanglesOnly=false){
+  const groups=p.selectionOnly?[]:shortlist(ranked,p,mix)
+  const prior=new Map(p.previous.map(l=>[l.offsetM,l.assetId]))
+  const priorFamily=new Map()
+  if(prior.size){
+    const families=new Map(ranked.map(c=>[c.a.assetId,c.family]))
+    for(const [offset,id] of prior)priorFamily.set(offset,families.get(id))
+  }
+  const states=Array.from({length:p.width+1},()=>[])
+  states[0][0]={score:0,covered:0,lots:[]}
+  // A fractional tail from tracing a street should not force a larger,
+  // distorted site over a row of clean rectangular lots.
+  const coverageKey=v=>p.length-v<.5?p.length:v
+  const compare=(a,b)=>coverageKey(a.covered)-coverageKey(b.covered)||a.score-b.score
+  const better=(a,b)=>!b||compare(a,b)>0
+  const room=new Uint16Array(p.width+1)
+  for(let i=0;i<p.width;i++){
+    if(!states[i].length)continue
+    const reservation=locked.get(i),offset=i*CELL
+    if(p.selectionOnly&&!reservation){
+      states[i+1]=states[i]
+      continue
+    }
+    room[0]=p.depth
+    for(let w=1;w<=p.width-i;w++){
+      const j=i+w-1
+      room[w]=w>1&&locked.has(j)?0:Math.min(room[w-1],Math.max(0,available[j]))
+    }
+    const options=[]
+    for(const pool of reservation?.pools??groups){
+      const c=pool[0],{span,back}=c
+      if(i+span>p.width||room[span]<back||rejected.has(slotKey(i,c)))continue
+      const cost=zone.assess(i,c)
+      if(!Number.isFinite(cost)||rectanglesOnly&&!reservation&&cost>0)continue
+      const end=!i||i+span===p.width
+      const position=c.a.facets?.position
+      const frontage=position==='corner'?(end?1:-2):position==='center'&&!end ? .5 : 0
+      const coverage=Math.min(span*CELL,p.length-offset)
+      // The single-site finder rewards the widest candidate. For a street
+      // we already measure coverage across the entire row, so remove that
+      // bonus and prefer several doors over a single campus on a tie.
+      const scale=p.maxCount===1?0:span/p.width+Math.min(2,Math.abs(span-3)*.18)
+      options.push({pool,span,coverage,weight:frontage-cost-scale})
+    }
+    for(const prev of states[i]){
+      if(!prev)continue
+      const n=prev.lots.length
+      if(!reservation&&better(prev,states[i+1][n]))states[i+1][n]=prev
+      if(n===p.maxCount)continue
+      // Score the *change* in squared error. A constant per-match reward
+      // would bias the solver toward as many one-cell parcels as possible.
+      const goals=mix.map(m=>{
+        const count=new Map(m.history)
+        for(const l of prev.lots){
+          const k=m.key(l.choice.a)
+          if(m.share.has(k))count.set(k,(count.get(k)??0)+1)
+        }
+        const need=new Map()
+        let base=-1
+        for(const [k,t] of m.share){
+          const d=t*(m.count+n)-(count.get(k)??0)
+          base+=d*d-(d+t)**2
+          need.set(k,d+t)
+        }
+        return a=>Math.max(-2,Math.min(2,base+2*(need.get(m.key(a))??0)))
+      })
+      for(const {pool,span,coverage,weight} of options){
+        let choice,best=-Infinity
+        for(const c of pool){
+          const used=prev.lots.some(l=>l.choice.family===c.family)
+          const adjacent=prev.lots.at(-1)?.choice.family===c.family
+          const same=priorFamily.get(offset)===c.family
+          const value=c.score-Number(used)*4-Number(adjacent)*4-(prior.get(offset)===c.a.assetId?6:same?4:0)
+          if(value>best){best=value;choice=c}
+          if(!used&&!same)break
+        }
+        const next=states[i+span]
+        let balance=0
+        for(const change of goals)balance+=change(choice.a)
+        const path={score:prev.score+coverage*(weight+best)+balance*100,covered:prev.covered+coverage}
+        if(better(path,next[n+1]))
+          next[n+1]={...path,lots:[...prev.lots,{offset,choice,pinned:!!reservation?.pinned}]}
+      }
+    }
+  }
+  const winner=states[p.width].filter(Boolean).sort((a,b)=>compare(b,a))[0]
+  if(!winner)throw Error('A pinned lot conflicts with the available space. Unpin it or restore the earlier dimensions.')
+  return winner.lots
+}
+
+function prepare(city,plan,input,matches,canWarp){
+  const p=frame(city,plan,input,canWarp)
+  const zone=frontage(p)
+  const {bearing}=p
+  const words=tokens(p.character+' '+p.query)
+  const requested=p.use==='any'?Object.keys(uses).find(use=>matchesUse(words,use)):p.use
+  const wantsRetail=retail.test(words)
+  const keep=new Set(p.anchors.map(l=>l.assetId))
+  const fixedFamilies=new Set(matches.filter(a=>p.anchors.some(slot=>(slot.pinned||slot.held)&&slot.assetId===a.assetId)).map(family))
+  const nearby=new Set(p.nearby)
+  const neighbors=new Set(matches.filter(a=>nearby.has(a.assetId)).map(family))
+  const mix=[]
+  // Carry deficits across streets. Repeated nearby IDs count separately.
+  function targets(weights,key){
+    const entries=Object.entries(weights??{})
+    if(!entries.length)return
+    const total=entries.reduce((n,[,weight])=>n+weight,0)
+    const share=new Map(entries.map(([id,w])=>[id,w/total]))
+    const ids=new Map(matches.filter(a=>nearby.has(a.assetId)).map(a=>[a.assetId,key(a)]))
+    const history=new Map()
+    let count=0
+    for(const id of p.nearby){
+      const k=ids.get(id)
+      if(share.has(k)){history.set(k,(history.get(k)??0)+1);count++}
+    }
+    mix.push({share,key,history,count})
+  }
+  targets(p.mix?.uses,a=>a.facets?.rowUse)
+  targets(p.mix?.collections,a=>a.packageId)
+  // A player can pick an entire collection alongside individual groups. Count
+  // each building once, against its specific group if chosen, else its pack.
+  targets(p.mix?.groups,a=>a.facets?.groupId&&Object.hasOwn(p.mix.groups,a.facets.groupId)?a.facets.groupId:a.packageId)
+  const eligible=matches.filter(a=>!ancillary(a)&&a.facets?.rowEligible!==false)
+  const fits=rankInfill(eligible,plan.features,{...p,angle:bearing})
+  const choices=fits.flatMap(c=>{
+    const cues=evidence(c.a,requested,wantsRetail)
+    const pinnedOnly=!!(c.a.pinnedOnly||mix.some(m=>!m.share.has(m.key(c.a)))||p.maxFloors&&(namedFloors(c.a.name)??Infinity)>p.maxFloors||p.use!=='any'&&!cues.supports)
+    if(pinnedOnly&&!keep.has(c.a.assetId))return []
+    const pin=infillPin({...c,bearing})
+    if(!proposalSchema.safeParse({...pin,kind:'pin',points:[p.start],reason:'Frontage'}).success)return []
+    // Style hits may describe a converted building. Keep them separate from
+    // the use cue, but suppress misleading substring matches such as storey.
+    const hits=c.hits.filter(h=>!retail.test(h)||retail.test(tokens(c.a.name+' '+(c.a.reviewExcerpt??''))))
+    const group=family(c.a)
+    const rowBonus=p.maxCount>1&&c.a.facets?.uses?.length?1.1:0
+    const penalty=(fixedFamilies.has(group)?4:neighbors.has(group)?2.5:0)+(c.a.facets?.access==='All'?2:0)
+    return [{...c,hits,...cues,pinnedOnly,family:group,score:c.score+rowBonus-penalty-5*(c.hits.length-hits.length)-(cues.supports?0:4)}]
+  }).sort((a,b)=>b.score-a.score)
+  const {available,obstructions}=space(city,plan,p)
+  const ranked=varied(choices,p.variant)
+  const locked=reservations(ranked,eligible,p,mix)
+  return {p,city,plan,matches:eligible,zone,fits,ranked,locked,available,obstructions,mix,manualOnly:matches.length-eligible.length}
+}
+
+function whyOpen({p,fits,matches,available,obstructions,manualOnly,mix}){
+  if(obstructions.length&&!available.some(d=>d>0))
+    return 'The building line is blocked by '+obstructions.join(', ')+'. Try the opposite side or move it farther from the street.'
+  if(!matches.length)return manualOnly?'This selection contains only manual assets. Choose another collection or tag a custom building as infill in the finder.':'No enabled assets match these collection or tag filters. Clear a filter or check the active playset.'
+  if(!fits.length){
+    const lots=matches.map(a=>a.lotCells).filter(Boolean)
+    const depths=lots.filter(l=>l.width<=p.width).map(l=>l.depth)
+    const widths=lots.filter(l=>l.depth<=p.depth).map(l=>l.width)
+    if(depths.length)return 'This row is '+p.depth+' cells deep. Try a depth of '+Math.min(...depths)+' cells or more.'
+    if(widths.length)return 'The narrowest match needs '+(Math.min(...widths)*CELL)+' m of frontage. Try a longer edge.'
+    return 'Try a longer or deeper frontage or clear a collection filter.'
+  }
+  if(p.maxFloors)return 'No matching asset explicitly names a floor count within your limit. Drop the limit to include unknown heights.'
+  if(p.use!=='any')return 'No fitting candidates with '+p.use+' evidence. Try any use.'
+  if(mix.length)return 'No eligible buildings fit this mix. Add another type or collection.'
+  return 'Check the selected package or choose a different building type.'
+}
+
+function assemble(context,row,fit=null){
+  const {city,plan,p,ranked,zone,obstructions}=context
+  const {bearing,at}=p
+  const warnings=[]
+  let blocked=false
+  const choices=ranked.filter(c=>!c.pinnedOnly)
+  const gaps=[],lots=[]
+  let cursor=0
+  if(!choices.length&&!row.length)warnings.push(whyOpen(context))
+  else if(!row.length)warnings.push(obstructions.length?
+    'No continuous space remains between '+obstructions.join(', ')+'. Try a different street edge or reduce the depth.':
+    'No rectangular footprint fits the clear part of this zone. Try a shallower row or a longer edge.')
+  if(obstructions.length)warnings.push('Left room for '+obstructions.join(', ')+'. Check actual clearances in game.')
+  const editable=l=>!l.pinned&&!context.locked.get(l.offset/CELL)?.held
+  if(row.some(l=>editable(l)&&l.choice.pinnedOnly))warnings.push('A property lock has no matches under the current filters. Kept the original building.')
+  if(p.selectionOnly){
+    const kept=row.filter(l=>editable(l)&&!l.choice.pinnedOnly&&p.previous.some(old=>old.offsetM===l.offset&&old.assetId===l.choice.a.assetId))
+    if(kept.length)warnings.push('No other building fits the selection at '+kept.map(l=>l.offset+' m').join(', ')+'. Try fewer locks or broader filters.')
+  }
+  for(const [ids,key,label] of [
+    [p.filters?.collections,a=>a.packageId,a=>a?.packageName],
+    [p.filters?.groups,a=>a.facets?.groupId,a=>a?.facets?.groupName]
+  ])for(const id of ids??[]){
+    if(choices.some(c=>key(c.a)===id))continue
+    const members=context.matches.filter(a=>key(a)===id)
+    const depth=Math.min(...members.filter(a=>a.lotCells?.width<=p.width).map(a=>a.lotCells.depth))
+    const name=label(members[0])??id
+    if(Number.isFinite(depth)&&depth>p.depth)warnings.push(name+' needs at least '+depth+' cells of depth. This edge has '+p.depth+'.')
+    else warnings.push('No matching infill from '+name+' on this edge.')
+  }
+  for(const type of Object.keys(p.mix?.uses??{})){
+    if(!choices.some(c=>c.a.facets?.rowUse===type))warnings.push('No '+type+' matches for this edge and selection.')
+  }
+  if(p.query&&choices.length&&!choices.some(c=>c.a.matchBoost>0))
+    warnings.push('No text match. Showing buildings that fit the lot and selected filters.')
+  if(!p.selectionOnly&&p.previous.length&&row.length===p.previous.length&&row.every(l=>p.previous.some(v=>v.offsetM===l.offset&&v.assetId===l.choice.a.assetId)))
+    warnings.push(row.every(l=>l.pinned)?'All buildings are pinned. Unpin one to try another row.':'No different row ranked higher. Try a broader selection or another shuffle.')
+  const gap=to=>{
+    if(to-cursor>EPS)gaps.push({offsetM:cursor,lengthM:round(to-cursor)})
+  }
+  function makeLot(offset,choice,index,alternative){
+    const {span,back,hits,a}=choice
+    const center=at(offset+span*CELL/2,back*CELL/2)
+    // Keep full precision. Rounding a diagonal bearing to 0.1° can push a
+    // building over a shared lot line, particularly on deep industrial lots.
+    const pin=infillPin({...choice,bearing})
+    pin.note=pin.note.replace(bearing+'°',round(bearing)%360+'°')
+    pin.assetRef.siteNumber=index+1
+    const item={...pin,kind:'pin',points:[center],reason:'Fits '+span+' × '+back+' cells along this frontage. Check facade, street access and setbacks.'}
+    const outline=footprint(item),site=siteCheck(city,item),notes=[]
+    if(!outline.every(q=>inside(city,q))){notes.push('Outside the map.');blocked=true}
+    if(site?.overlaps?.length){notes.push('Road or rail centerline inside the lot.');blocked=true}
+    if(site?.terrain?.wet){notes.push('Water on this site.');blocked=true}
+    if(!site?.terrain||site.terrain.unknown)notes.push('Ground unverified.')
+    else if(site.terrain.relief>2)notes.push(round(site.terrain.relief)+' m elevation change.')
+    if(site?.frontage?.distanceM==null)notes.push('No saved road within 64 m in front.')
+    const access=a.facets?.access
+    if(access&&access!=='Front')notes.push('Check street access · '+access.replace(/([a-z])([A-Z])/g,'$1 $2')+'.')
+    else if(a.facets?.position==='corner'&&offset>EPS&&offset+span*CELL<p.length-EPS)
+      notes.push('Interior lot. Check corner access.')
+    if(a.nameCollision||a.saveEvidence?.status==='conflicting')notes.push('Ambiguous asset name. Verify the package.')
+    if(choice.repeats.length||row.some((l,i)=>(alternative?i!==index:i<index)&&l.choice.family===choice.family))notes.push('Design repeated.')
+    if(choice.warning)notes.push(choice.warning)
+    if(!hits.length&&p.character)notes.push('Size match only. Check character.')
+    if(plan.features.some(f=>!['declined','archived'].includes(f.status)&&f.assetRef?.assetId===a.assetId&&Math.hypot(...f.points[0].map((x,i)=>x-center[i]))<.05)){
+      if(alternative)return null
+      notes.push('Existing pin at this point.');blocked=true
+    }
+    item.note+=' '+choice.useEvidence+'.'
+    if(notes.length)item.note+=' '+notes.join(' ')
+    const front=(fit?.lots[index].outline??outline).slice(0,2).map(q=>p.local(q)[0])
+    const plot=zone.plot(Math.min(...front),Math.max(...front))
+    return {name:a.name,displayName:pin.name,packageName:a.packageName,version:a.version,namedFloors:namedFloors(a.name),center,outline,plot,offsetM:offset,spanM:span*CELL,depthM:back*CELL,hits,warnings:notes,useEvidence:choice.useEvidence,
+      assetId:a.assetId,facets:a.facets,manualTags:a.facets?.manualTags??[],pinned:row[index].pinned,
+      lockedFields:context.locked.get(offset/CELL)?.fields??[],
+      reviewScope:a.reviewScope??null,confidence:a.reviewConfidence??null,placementVerified:false,item}
+  }
+  for(const [index,{offset,choice}] of row.entries()){
+    const lot=makeLot(offset,choice,index,false)
+    const front=(fit?.lots[index].outline??lot.outline).slice(0,2).map(q=>p.local(q)[0])
+    gap(Math.max(0,Math.min(...front)))
+    cursor=Math.min(p.length,Math.max(...front))
+    lot.alternatives=swaps(choices,choice,row,context.locked.get(offset/CELL)).map(c=>makeLot(offset,c,index,true)).filter(Boolean)
+    lots.push(lot)
+  }
+  gap(p.length)
+  if(blocked)warnings.push('Resolve flagged sites before sending the row for review.')
+  const items=lots.map(l=>l.item)
+  const action=blocked||!lots.length||fit?.adjustedCount||fit?.blockedCount?null:lots.length===1?{op:'propose',...items[0]}:{op:'proposeGroup',title:p.title,items}
+  return {snapshot:city.id,revision:plan.revision,title:p.title,variant:p.variant,use:p.use,lengthM:round(p.length),bearing:round(bearing)%360,
+    nextShuffle:lots.length?rowShuffle(lots,{snapshot:city.id,revision:plan.revision,variant:p.variant}):null,
+    fitMode:fit?'unsquare':p.polygon?'rectangular':'none',fit,
+    gapM:round(gaps.reduce((sum,g)=>sum+g.lengthM,0)),gaps,matched:choices.length,warnings,lots,action}
+}
+
+export function planBlock(city,plan,input,matches){
+  const context=prepare(city,plan,input,matches,false)
+  return assemble(context,arrange(context))
+}
+
+function nominalLots(p,row){
+  return row.map(({offset,choice})=>{
+    const spanM=choice.span*CELL,depthM=choice.back*CELL
+    const center=p.at(offset+spanM/2,depthM/2)
+    const {assetRef}=infillPin({...choice,bearing:p.bearing})
+    return {outline:footprint({points:[center],assetRef}),spanM,depthM}
+  })
+}
+
+export async function previewBlock(city,plan,input,matches,fitRow){
+  if(!fitRow||!input.polygon)return planBlock(city,plan,input,matches)
+  const context=prepare(city,plan,input,matches,true)
+  const {p,zone,obstructions}=context
+  const rejected=new Set()
+  // A rounded corner can fall outside the original boundary even when the
+  // continuous fit succeeded. Try a different width/depth before leaving a gap.
+  for(let attempt=0;attempt<3;attempt++){
+    const row=arrange(context,rejected,attempt===2)
+    if(!row.length)return assemble(context,row)
+    const options={...p.shape,polygon:zone.polygon,lots:nominalLots(p,row)}
+    const last=row.at(-1)
+    const tail=p.length-last.offset-last.choice.span*CELL
+    if(obstructions.length||attempt===2||tail>=0&&tail<.5&&input.shape?.overflowM==null)options.overflowM=0
+    const fit=await verifiedFit(fitRow,options)
+    if(!fit.blockedCount)return assemble(context,row,fit)
+    for(const [i,lot] of fit.lots.entries()){
+      if(!lot.blocked)continue
+      const {offset,choice,pinned}=row[i]
+      if(pinned)throw Error('A pinned building cannot pass the shape check. Unpin it or restore its previous limits.')
+      rejected.add(slotKey(offset/CELL,choice))
+    }
+  }
+  throw Error('The shape check could not confirm this row. Reduce the depth or use another edge.')
+}
+
+export async function searchBlock(city,plan,options,fitRow){
+  const {query,filters,anchors}=frame(city,plan,options,!!fitRow)
+  const {matches,places,snapshot,warnings}=await searchBuildingPool({
+    query,filters,match:'prefer',keepIds:anchors.map(l=>l.assetId),width:1023,depth:1023,fit:'within',rotate:false
+  })
+  if(snapshot!==city.id)throw Error('The map changed. Reopen the block.')
+  const result=await previewBlock({...city,places},plan,options,matches,fitRow)
+  result.inventoryWarnings=warnings
+  if(!places)result.warnings.push('Saved building footprints unavailable.')
+  return result
+}

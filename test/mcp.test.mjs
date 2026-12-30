@@ -162,6 +162,10 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   await reject('search_buildings',{query:'Roundhouse'},/city snapshot/i)
   await reject('building_facets',{},/city snapshot/i)
   await reject('search_buildings',{filters:{infill:true,use:'mixed'}},/city snapshot/i)
+  const edge={start:[0,0],end:[64,0],side:'right',depth:4}
+  await reject('plan_block',{...edge,selectedOffsets:[0]},/existing row/i)
+  await reject('plan_block',{...edge,snapshot:'earlier'},/Map changed/i)
+  await reject('plan_block',{...edge,filters:{use:'mixed'}},/city snapshot/i)
   assert.equal((await read('planner_context')).sharedView.selection,sourceId)
   assert.equal((await read('planner_context')).sharedView.png,undefined)
   assert.throws(()=>share({...view,rgba:'abcd'}))

@@ -1,3 +1,4 @@
+import {memberRef} from '/asset-pin.mjs'
 import {setupCamera} from './camera.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildScene} from '/scene.mjs'
@@ -157,13 +158,13 @@ function finish(){
   if(s.buffer||s.tool==='pan')return
   if(s.tool==='measure'){choose(null);return}
   if(s.ink.length<(s.tool==='area'?3:s.tool==='pin'?1:2))return toast('Add more points first.')
-  s.buffer={kind:s.tool,points:s.ink,name:preset?.name||tools[s.tool][1]+' '+(s.plan.features.length+1),note:preset?.note||'',mode:'ground'}
+  s.buffer={assetRef:preset?.assetRef,kind:s.tool,points:s.ink,name:preset?.name||tools[s.tool][1]+' '+(s.plan.features.length+1),note:preset?.note||'',mode:'ground'}
   refresh();$('#name').focus();$('#name').select()
 }
 function save(){
   const f=s.buffer,common={name:$('#name').value,note:$('#note').value,mode:$('#mode')?.value||'ground',...readFields(f)}
   if(['road','rail'].includes(f.kind))common.openEnds=readEnds()
-  if(!f.id)return send({op:'create',kind:f.kind,points:f.points,...common})
+  if(!f.id)return send({op:'create',assetRef:f.assetRef,kind:f.kind,points:f.points,...common})
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
   return send({op:'edit',id:f.id,...common,...delta})
 }
@@ -196,7 +197,7 @@ async function handle(action){
     const a=s.members.matches[Number(key)]
     switchTool('pin')
     const label=a.facets?.displayName||a.name
-    preset={name:label.slice(0,120),note:a.packageName+' · '+a.packageId+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+(label!==a.name?' · '+a.name:'')+'. Confirm placement and access in game.'}
+    preset={assetRef:memberRef(a),name:label.slice(0,120),note:a.packageName+' · '+a.packageId+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+(label!==a.name?' · '+a.name:'')+'. Confirm placement and access in game.'}
     return
   }
   if(action==='surveyView'||action==='survey'){
@@ -381,7 +382,7 @@ async function handle(action){
   }
   if(type==='asset'){
     const p=s.inventory.packages[key],a=p.assets[j]
-    switchTool('pin');preset={name:a.name.slice(0,120),note:p.name+' · '+p.id+' · '+p.status+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+'. Verify in-game availability and access.'}
+    switchTool('pin');preset={assetRef:memberRef(a,p),name:a.name.slice(0,120),note:p.name+' · '+p.id+' · '+p.status+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+'. Verify in-game availability and access.'}
   }
 }
 function run(p){Promise.resolve(p).catch(e=>toast(e.message))}

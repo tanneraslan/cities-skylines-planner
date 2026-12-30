@@ -51,6 +51,14 @@ test('HTTP frontage preview is read-only and rejects stale cities and edits',asy
   assert.equal(estimated.zones[0].evidence,'boundary')
   assert.equal((await request('saved',{snapshot:'other'})).status,409)
   assert.equal((await request('saved',{revision:6})).status,409)
+  const {start,end,side,depth,polygon}=result.zones[0]
+  const row=extra=>fetch(url.replace('lot-zones','block-plan'),{method:'POST',headers,
+    body:JSON.stringify({snapshot,revision,options:{start,end,side,depth,polygon},...extra})})
+  assert.equal((await row({revision:6})).status,409)
+  assert.equal((await row({snapshot:'other'})).status,409)
+  const unavailable=await row({unsquare:false})
+  assert.equal(unavailable.status,400)
+  assert.match((await unavailable.json()).error,/city snapshot/i)
   assert.deepEqual(plan,{snapshot,revision,features:[]})
 })
 

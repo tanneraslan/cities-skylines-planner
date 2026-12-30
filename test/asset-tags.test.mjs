@@ -7,6 +7,7 @@ import {readBuildingHeader} from '../tools/inventory/prefabs.mjs'
 import {findBuildings} from '../src/building-search.mjs'
 import {assetKey,facetsFor} from '../src/asset-tags.mjs'
 import {readTags,writeTags} from '../src/asset-tag-store.mjs'
+import {rankInfill} from '../src/palette.mjs'
 
 const building=(name,access)=>({id:name,type:'BuildingPrefab',name,lotCells:{width:3,depth:4},access})
 const pkg=(id,name,assets)=>({id,name,assets,version:'1',status:'enabled',enabled:true,installed:true,
@@ -72,6 +73,12 @@ test('do not infer building use from a package name or negative description, or 
   assert.equal(data('NA_ResidentialLowRent_L1').density,'unknown')
   assert.equal(data('NA_Mixed_L5').density,'unknown')
   assert.equal(facetsFor(pack,corner,null,['center']).position,'corner')
+})
+
+test('show different buildings before identical level variants on a tie',()=>{
+  const matches=['Block_L1','Block_L2','Terrace_L2'].map(name=>({...building(name),packageId:'p',assetId:name}))
+  const choices=rankInfill(matches,[],{width:3,depth:4})
+  assert.deepEqual(choices.map(c=>c.a.name),['Block_L1','Terrace_L2','Block_L2'])
 })
 
 test('tags survive a reopen, are version-specific and reject stale edits',t=>{

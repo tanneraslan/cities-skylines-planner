@@ -1,0 +1,37 @@
+# From a street edge to a row of buildings
+
+Use the companion on a loaded city. An unsaved polygon is enough. This workflow previews a street at a time and leaves the city and game untouched.
+
+1. Call [lot_zones](frontage-detection.md) and choose a returned frontage. Inspect the evidence and the map before trusting a road estimate.
+2. Call [building_facets](building-search.md) for the current playset. Choose specific group IDs or entire package IDs. Mix groups from several packs with `filters.groups` and `filters.collections`.
+3. Call `plan_block` over MCP. Copy `start`, `end`, `side`, `depth` and `polygon` from the zone. Include the snapshot and revision returned by the frontage check. An example with an illustrative manual property line follows.
+
+```json
+{
+  "start": [0, 0], "end": [96, 0], "side": "right", "depth": 4,
+  "polygon": [[0, 0], [96, 0], [96, 32], [0, 32]],
+  "character": "brick storefront",
+  "mix": {"uses": {"mixed": 3, "commercial": 1}}
+}
+```
+
+The directed line uses east and south metres. Depth is in 8 m cells. Setback uses metres. Each row holds up to 12 buildings. A row can contain different widths and shallower buildings. Check each lot's `plot` against its nominal building `outline`. The first two points of each outline indicate the proposed front.
+
+Only eligible infill participates. Use and collection weights are relative targets among the specified choices. To balance neighboring streets, supply up to 128 nearby asset IDs in `nearby`, once per existing lot. For a weighted blend of groups and whole packs use `mix.groups` with IDs from either list. A specific group takes priority when its entire pack is also selected. A strict `use` or floor cap can leave gaps. The floor cap requires a stated count in the prefab name.
+
+## Keep the right things when shuffling
+
+Merge the returned `nextShuffle` into the same geometry and preference inputs. It carries the next variant, snapshot, revision, previous addresses, pins and property locks. Start each new shuffle with that latest state. Leave out any temporary selection from the previous request.
+
+- To replace just one building, pass `selectedOffsets` containing its exact `offsetM` from the last result. For several buildings pass all their offsets. The geometry of the other lots, existing gaps and every lot's dimensions stay fixed. Neighbors are free to change on the next full shuffle.
+- To keep a building across shuffles, copy its entry from `previous` into `pinned`.
+- To keep some traits and allow other changes, copy the same entry into `locks` and add `fields`, for example `["package","density","frontage"]`. Supported fields are `package`, `group`, `zone`, `use`, `density`, `frontage` and `size`. A full shuffle can change a partially locked building's size unless you lock it too.
+- If a package version or the plan changed, reopen the block. Check warnings for unmatched locks and sites with no alternative.
+
+## Review
+
+Rectangular lots work without extensions. A registered Unsquare adapter can check distorted lots along a convex boundary. Inspect `fitMode` and the warnings. Adjusted shapes are preview only. Road and track checks use saved centerlines. Verify access, grade, water and any corner requirement in game.
+
+`plan_block` reads the catalog and returns a preview. Only after the player requests proposals should an agent send the returned `submission` to its designated review tool. If absent, resolve the flagged sites first. Approval in the planner does not place game objects.
+
+For clients, POST to `/api/block-plan` using JSON with `snapshot`, `revision` and `options`, plus `X-Planner: 1`. Put the row inputs inside `options`. A stale request returns HTTP 409. The response includes the proposed planner action for separate review, with no automatic save.
