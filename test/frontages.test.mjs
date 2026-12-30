@@ -4,6 +4,7 @@ import {detectFrontages} from '../src/frontages.mjs'
 import {zoneOptions} from '../src/lot-zones.mjs'
 import {selection} from '../src/region.mjs'
 import {siteCheck} from '../src/site-check.mjs'
+import {planBlock} from '../src/block-plan.mjs'
 
 const city={bounds:{minX:-1000,maxX:1000,minZ:-1000,maxZ:1000},network:[]}
 const plan={features:[]}
@@ -27,6 +28,30 @@ function verify(points,network,zones){
     for(const other of zones.slice(0,i))assert.equal(claim.overlaps(other.polygon),false)
   }
 }
+
+test('a tight cul-de-sac creates buildable lots facing the bulb instead of a street on the rear boundary',()=>{
+  const r=28,k=.55228475*r
+  const arcs=[[[0,-r],[k,-r],[r,-k],[r,0]],[[r,0],[r,k],[k,r],[0,r]]]
+  const network=arcs.map(a=>({kind:'roads',prefab:'Small Road',pts:a.flatMap(([x,y])=>[x,0,-y])}))
+  const points=[[0,-90],[90,-90],[90,90],[0,90],[0,22],[22,22],[22,-22],[0,-22]]
+  const {zones}=detect(points,network,3)
+  verify(points,network,zones)
+  assert.equal(zones.length,4)
+  const house={name:'Detached home',lotCells:{width:2,depth:2},assetId:'pdx_mods:10:000000000000000000000001',
+    packageId:'pdx_mods:10',packageName:'Test',version:'1'}
+  const bearings=new Set()
+  for(const {source,start,end,side,depth,polygon} of zones){
+    assert.equal(source,'road')
+    const row=planBlock({...city,id:'test',network},{...plan,revision:0,snapshot:'test'},
+      {start,end,side,depth,polygon,setback:5},[house])
+    assert.equal(row.lots.length,1)
+    const {outline,center}=row.lots[0]
+    assert(outline.every(p=>Math.hypot(...p)>r+8+4.5))
+    assert(Math.hypot(...outline[0])<Math.hypot(...center))
+    bearings.add(row.bearing)
+  }
+  assert.equal(bearings.size,4)
+})
 
 test('street edge is offset once, two sides are independently selectable and crossings do not double claim corners',()=>{
   const points=rectangle(-80,-60,80,60),network=[east,south]

@@ -15,6 +15,8 @@ import {showAudit} from './audit.mjs'
 import {stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,readEnds,connectionList,editPanel,basePanel,gradePanel} from './ui.mjs'
+import {boundaryGesture,mapHint} from './lot-drawing.mjs'
+import {contains as ringContains} from '/records.mjs'
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoneGrid:false,zoneSnap:true,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
@@ -526,15 +528,41 @@ function gridTarget(q,e){
 function clearGridHit(){
   if(s.gridHit){s.gridHit=null;map.redraw()}
 }
-canvas.onpointerleave=()=>{hover.clear();clearGridHit()}
-canvas.addEventListener('wheel',clearGridHit)
+const hint=document.createElement('div')
+hint.className='map-hint';hint.hidden=true;document.body.append(hint)
+let hintTimer
+function clearHint(){clearTimeout(hintTimer);hint.hidden=true}
+function inspectPoint(e,p,raw){
+  clearHint()
+  if(e.pointerType==='touch'||busy)return
+  const {clientX:x,clientY:y}=e
+  hintTimer=setTimeout(()=>{
+    if(!s.city||drag||busy)return
+    const text=mapHint(s,map,p,raw,ringContains)
+    if(!text)return
+    hint.textContent=text;hint.hidden=false
+    hint.style.left=Math.max(6,Math.min(innerWidth-hint.offsetWidth-6,x+16))+'px'
+    hint.style.top=(y+hint.offsetHeight+24>innerHeight?y-hint.offsetHeight-12:y+16)+'px'
+  },160)
+}
+canvas.onpointerleave=()=>{hover.clear();clearGridHit();clearHint()}
+canvas.addEventListener('wheel',()=>{clearGridHit();clearHint()})
+window.addEventListener('blur',clearHint)
+document.addEventListener('keydown',clearHint)
 canvas.onpointerdown=e=>{
-  hover.clear()
+  hover.clear();clearHint()
   clearGridHit()
   if(!s.city||busy||drag)return
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey&&!s.blockPick?.report
   canvas.setPointerCapture(e.pointerId)
   drag={id:e.pointerId,start:p,last:p,handle:!pan&&s.buffer?map.handle(p):null,pan}
+  if(!e.shiftKey)drag.boundary=boundaryGesture(s,map,p,e.button,{
+    inside:v=>inside(s.city,v),notify:toast,
+    update:()=>{
+      if(s.blockPick)s.blockPick.boundaryChanged()
+      else{if(!s.buffer)toolbar(s);map.redraw()}
+    }
+  })
   if(!pan&&s.blockPick?.brushStart(q))drag.lasso=true
   if(!s.buffer&&!pan&&s.tool==='sketch'&&inside(s.city,q)){s.ink=[q];drag.draw=true}
 }
@@ -545,8 +573,12 @@ canvas.onpointermove=e=>{
   const q=hit||raw,ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
   if(!drag&&!s.blockPick&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
-  if(!drag)s.blockPick?.move(q)
+  if(!drag){s.blockPick?.move(q);inspectPoint(e,p,raw)}
   if(!drag||drag.id!==e.pointerId)return
+  if(drag.boundary){
+    if(drag.boundary.move(p,gridTarget(raw,e)||raw))return
+    drag.boundary=null
+  }
   const dx=p[0]-drag.last[0],dy=p[1]-drag.last[1]
   if(drag.lasso){
     if(Math.hypot(dx,dy)<4)return
@@ -564,10 +596,11 @@ canvas.onpointermove=e=>{
   }
   drag.last=p;map.redraw()
 }
-canvas.onpointercancel=()=>{if(drag?.draw)s.ink=[];if(drag?.lasso)s.blockPick?.brushCancel();drag=null;map.redraw()}
+canvas.onpointercancel=()=>{drag?.boundary?.end(true);if(drag?.draw)s.ink=[];if(drag?.lasso)s.blockPick?.brushCancel();drag=null;map.redraw()}
 canvas.onpointerup=e=>{
   if(!drag||drag.id!==e.pointerId)return
   const d=drag;drag=null;remember()
+  if(d.boundary?.end())return
   const p=pos(e),raw=map.world(p),q=gridTarget(raw,e)||raw
   if(d.lasso){s.blockPick?.brushEnd(q);return}
   if(d.draw){if(s.ink.length>1)finish();else s.ink=[];return}
@@ -603,6 +636,7 @@ canvas.onpointerup=e=>{
 canvas.ondblclick=()=>{if(s.blockPick)return s.blockPick.finish();if(s.ink.length>1)finish()}
 document.addEventListener('keydown',e=>{
   if($('#handoff').open||$('#updates').open)return
+  if(drag?.boundary&&e.key==='Escape'){drag.boundary.end(true);drag=null;return}
   if(s.blockPick&&e.key==='Escape'){drag=null;s.blockPick.pause();return}
   if(camera.active()&&e.key==='Escape'&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.selection){camera.close();return}
   if(camera.active()&&e.key.startsWith('Arrow')&&e.target===canvas){

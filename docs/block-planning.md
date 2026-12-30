@@ -17,6 +17,16 @@ Use the companion on a loaded city. An unsaved polygon is enough. This workflow 
 
 The directed line uses east and south metres. Depth is in 8 m cells. Setback uses metres. Each row holds up to 12 buildings. A row can contain different widths and shallower buildings. Check each lot's `plot` against its nominal building `outline`. The first two points of each outline indicate the proposed front.
 
+## Shape a street
+
+In **Lots**, drag a corner, hold an edge to add a corner, or right-click a corner to remove it. Escape during a drag restores the previous outline. These gestures work while sketching a lot polygon or editing a plan area. Finish the outline to detect streets. Hover over a proposed building to see its name, source, lot dimensions and pin state.
+
+**Gap** (`spacingM`) reserves space between neighboring game lots in half-metre increments. Zero allows adjacent lots to touch. **Setback** (`setback`) measures from the selected edge to the front of the game lot. A building can have additional yard space inside its lot. An estimated street edge may differ from the curb. Leave enough depth for the front yard when drawing a polygon.
+
+Try zero gap for an attached street, then try a narrow detached home with 2.5 m between lots and 3.5 m of setback. These values are examples. A five-metre setback on a curved street needs room for both the house and the yard. Automatic street detection uses short straight frontages around a bend. Check driveways and the remaining wedges between lots.
+
+The US references cover different design questions. [Philadelphia’s rowhouse manual](https://phila.gov/media/20190521124726/Philadelphia_Rowhouse_Manual.pdf) describes shared party walls. [New Orleans’ design guidelines](https://nola.gov/nola/media/VCC/Documents/Design%20Guidelines/VCC-Design-Guidelines_Compressed.pdf#page=24) illustrate the relationship between shotgun houses and long narrow lots. [Milwaukee’s neighborhood house standards](https://city.milwaukee.gov/ImageLibrary/Groups/cityDCD/realestate/CommercialBldgsforSale/Neighborhood-House-Design-Stds-Rev-July-3-2024.pdf) suggest looking at adjacent setbacks and usable side yards. [Gwinnett County’s diagrams](https://www.gwinnettcounty.gov/static/upload/pnd/Code/udo-illustrations-amended-oct-2025.pdf#page=10) distinguish frontage on a cul-de-sac from width at the setback. The planner currently checks straight strips. A curved setback can create more usable width than these estimates show.
+
 Only eligible infill participates. Use and collection weights are relative targets among the specified choices. To balance neighboring streets, supply up to 128 nearby asset IDs in `nearby`, once per existing lot. For a weighted blend of groups and whole packs use `mix.groups` with IDs from either list. A specific group takes priority when its entire pack is also selected. A strict `use` or floor cap can leave gaps. The floor cap requires a stated count in the prefab name.
 
 ## Keep the right things when shuffling

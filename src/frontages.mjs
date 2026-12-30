@@ -130,6 +130,34 @@ function halfWidth(e){
 function barrier(points,center){
   return {points,box:extents(points),center}
 }
+
+// The obstacle needs short chords to follow a bend closely. On a cul-de-sac
+// those same chords can all be narrower than a single lot. Group neighboring
+// chords for frontage only, keeping each side outside its own curb envelope.
+function curvedRows(pieces,fields,rows){
+  const visit=(lo,hi)=>{
+    const first=pieces[lo],last=pieces[hi-1]
+    const f=frame(first.f.start,last.f.end)
+    if(!f&&hi-lo===1)return
+    let left=0,right=0,bend=0
+    if(f)for(let i=lo;i<hi;i++){
+      const {f:part,strip}=pieces[i]
+      bend=Math.max(bend,Math.abs(f.local(part.end)[1]))
+      for(const point of strip){
+        const [,v]=f.local(point)
+        left=Math.min(left,v);right=Math.max(right,v)
+      }
+    }
+    if(hi-lo>1&&(!f||f.length>24||bend>3)){
+      const mid=Math.floor((lo+hi)/2)
+      visit(lo,mid);visit(mid,hi)
+    }else if(f.length>=CELL){
+      rows.push({...frame(f.at(0,right),f.at(f.length,right)),...fields},
+        {...frame(f.at(f.length,left),f.at(0,left)),...fields})
+    }
+  }
+  if(pieces.length)visit(0,pieces.length)
+}
 function readRoads(city,plan,site,occupied){
   const titles=new Map(),rows=[]
   for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
@@ -145,17 +173,25 @@ function readRoads(city,plan,site,occupied){
     })
     const through=e.kind==='rails'||elevated||/highway|motorway|freeway|ramp|bridge|tunnel/i.test(e.prefab)||
       ['mainline','ramp'].includes(title?.role)
+    const fields={name:title?.title||e.prefab||'Road',source:'road',segmentId:key}
+    let pieces=[]
+    const flush=()=>{
+      if(pieces.some(p=>p.f.length<CELL))curvedRows(pieces,fields,rows)
+      else for(const {f,width} of pieces)
+        rows.push({...frame(f.at(0,width),f.at(f.length,width)),...fields},
+          {...frame(f.at(f.length,-width),f.at(0,-width)),...fields})
+      pieces=[]
+    }
     chords(curve,(f,bend)=>{
-      if(!intersects(box,extents([f.start,f.end])))return
+      if(!intersects(box,extents([f.start,f.end]))){flush();return}
       const width=halfWidth(e)+bend
       const strip=r=>[f.at(0,-r),f.at(f.length,-r),f.at(f.length,r),f.at(0,r)]
-      occupied.push(barrier(strip(width),e.kind==='roads'?strip(.4):null))
+      const curb=strip(width)
+      occupied.push(barrier(curb,e.kind==='roads'?strip(.4):null))
       if(occupied.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
-      if(through||f.length<CELL)return
-      const fields={name:title?.title||e.prefab||'Road',source:'road',segmentId:key}
-      rows.push({...frame(f.at(0,width),f.at(f.length,width)),...fields},
-        {...frame(f.at(f.length,-width),f.at(0,-width)),...fields})
+      if(!through)pieces.push({f,width,strip:curb})
     })
+    flush()
   }
   return rows
 }

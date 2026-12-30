@@ -80,3 +80,4 @@
 .blocking :is(#inspector,#zoom,#buildingTip,#hint){display:none!important}
 .blocking #map{cursor:crosshair!important}
 @media(max-width:740px){.frontage{top:auto;bottom:4px;max-height:44%;width:calc(100% - 12px);right:6px}}
+.map-hint{position:fixed;z-index:20;pointer-events:none;max-width:min(315px,80vw);padding:7px 11px;background:#103938f2;color:white;border:1px solid #ffffff38;border-radius:7px;font:500 13px/1.45 "Segoe UI",sans-serif;box-shadow:0 3px 12px #10252930;overflow-wrap:anywhere}

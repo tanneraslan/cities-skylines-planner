@@ -13,7 +13,7 @@ import {inside,extents,intersects} from './spatial.mjs'
 import {lotOutline} from './transit.mjs'
 import {siteCheck} from './site-check.mjs'
 
-const offset=z.number().int().min(0).max(8184).multipleOf(8)
+const offset=z.number().min(0).max(8184).multipleOf(.5)
 const slot=z.strictObject({assetId:z.string().min(1).max(128),offsetM:offset,version:z.string().regex(/^\d{1,16}$/).optional()})
 // Derive each lock from a member in the local catalog. The client supplies
 // only an identity and a list of properties, never unverified asset metadata.
@@ -33,6 +33,7 @@ export const blockOptions=z.strictObject({
   start:point,end:point,side:z.enum(['left','right']),
   depth:z.number().int().min(1).max(1023),
   setback:z.number().min(0).max(1000).default(0),
+  spacingM:z.number().min(0).max(100).multipleOf(.5).default(0),
   title:z.string().trim().min(1).max(120).default('Block frontage'),
   maxCount:z.number().int().min(1).max(12).default(12),
   use:z.enum(['any','commercial','residential','office','industrial','mixed']).default('any'),
@@ -157,6 +158,8 @@ function frame(city,plan,input,canWarp=false){
   if(plan.snapshot!==city.id||p.snapshot!==undefined&&p.snapshot!==city.id||
       p.revision!==undefined&&p.revision!==plan.revision)throw Error('Map changed. Reopen the block.')
   if(p.selectedOffsets)p.selectionOnly=true
+  if(!(p.spacingM%CELL)&&[...p.pinned,...p.locks,...p.previous].some(l=>l.offsetM%CELL))
+    throw Error('Restore the spacing or unpin off-grid buildings before joining the lots.')
   const [x,y]=p.start,[u,v]=p.end,length=Math.hypot(u-x,v-y)
   if(length<CELL-EPS||length>1023*CELL+EPS)throw Error('Draw a frontage between 8 and 8,184 metres.')
   if(!inside(city,p.start)||!inside(city,p.end))throw Error('Keep the frontage inside the map.')
@@ -171,7 +174,11 @@ function frame(city,plan,input,canWarp=false){
   const width=warp?Math.ceil((length-EPS)/CELL):Math.floor((length+EPS)/CELL)
   if(!p.polygon&&p.shape)throw Error('Supply a zone boundary before changing the shape limits.')
   if(p.polygon)boundary(p.polygon.map(local),0)
-  return {...p,length,bearing,width,at,local,warp,shape,anchors:anchors(p)}
+  // Resolve addresses and obstructions on the same grid. Building dimensions
+  // stay in whole game cells, even when a yard shifts the next address.
+  const step=p.spacingM%CELL ? .5 : CELL
+  const slots=warp?width*CELL/step:Math.floor((length+EPS)/step)
+  return {...p,length,bearing,width,at,local,warp,shape,step,slots,anchors:anchors(p)}
 }
 
 // Clip occupied footprints in the street's own axes. Touching a shared party
@@ -189,19 +196,19 @@ function clip(poly,axis,value,side){
   return out
 }
 function space(city,plan,p){
-  const {at,width,depth,local}=p
-  const strip=[at(0,0),at(width*CELL,0),at(width*CELL,depth*CELL),at(0,depth*CELL)]
-  const box=extents(strip),available=new Array(width).fill(depth)
+  const {at,slots,step,depth,local}=p
+  const strip=[at(0,0),at(slots*step,0),at(slots*step,depth*CELL),at(0,depth*CELL)]
+  const box=extents(strip),available=new Array(slots).fill(depth)
   const obstructions=new Set()
   function reserve(points,label){
     if(!intersects(box,extents(points)))return
     const localPoly=points.map(local)
     const [l,,r,b]=extents(localPoly)
-    if(b<=EPS||r<=EPS||l>=width*CELL-EPS)return
+    if(b<=EPS||r<=EPS||l>=slots*step-EPS)return
     const poly=clip(localPoly,1,0,1)
     let blocked=false
-    for(let i=Math.max(0,Math.floor((l+EPS)/CELL));i<Math.min(width,Math.ceil((r-EPS)/CELL));i++){
-      const slice=clip(clip(poly,0,i*CELL,1),0,(i+1)*CELL,-1)
+    for(let i=Math.max(0,Math.floor((l+EPS)/step));i<Math.min(slots,Math.ceil((r-EPS)/step));i++){
+      const slice=clip(clip(poly,0,i*step,1),0,(i+1)*step,-1)
       if(!slice.length)continue
       const cells=Math.max(0,Math.floor((Math.min(...slice.map(q=>q[1]))+EPS)/CELL))
       if(cells<depth)blocked=true
@@ -219,8 +226,8 @@ function space(city,plan,p){
     else if(place.kind==='building'&&place.pos){
       // Keep a mapped building's anchor free when no reliable size is known.
       const [s,t]=local([place.pos[0],-place.pos[2]])
-      if(s>=0&&s<width*CELL&&t>=0&&t<depth*CELL){
-        const i=Math.floor(s/CELL)
+      if(s>=0&&s<slots*step&&t>=0&&t<depth*CELL){
+        const i=Math.floor(s/step)
         available[i]=Math.min(available[i],Math.floor(t/CELL))
         obstructions.add('buildings with unknown footprints')
       }
@@ -232,9 +239,9 @@ function space(city,plan,p){
       const a=local(line[i-1]),b=local(line[i])
       const label=hit.kind==='roads'?'roads':'tracks'
       // A centerline exactly on a cell boundary can still cross wider lots.
-      if(Math.abs(a[0]-b[0])<=EPS&&Math.abs(a[0]/CELL-Math.round(a[0]/CELL))<EPS){
-        const j=Math.round(a[0]/CELL)
-        if(j>0&&j<width){
+      if(Math.abs(a[0]-b[0])<=EPS&&Math.abs(a[0]/step-Math.round(a[0]/step))<EPS){
+        const j=Math.round(a[0]/step)
+        if(j>0&&j<slots){
           available[j]=Math.min(available[j],Math.floor((Math.min(a[1],b[1])+EPS)/CELL))
           obstructions.add(label)
         }
@@ -310,7 +317,7 @@ function reservations(ranked,eligible,p,mix){
     const required=new Set(fields)
     if(p.selectionOnly)required.add('size')
     const fixedSize=pinned||required.has('size')
-    if(!source||start>=p.width||fixedSize&&start+source.lotCells?.width>p.width)
+    if(!source||offsetM%p.step||offsetM>=p.slots*p.step||fixedSize&&offsetM+source.lotCells?.width*CELL>p.slots*p.step)
       throw Error('A pinned building no longer fits or is unavailable. Unpin it before reshuffling.')
     const checks=[...required].map(field=>{
       const read=properties[field],value=read(source)
@@ -345,7 +352,9 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
     const families=new Map(ranked.map(c=>[c.a.assetId,c.family]))
     for(const [offset,id] of prior)priorFamily.set(offset,families.get(id))
   }
-  const states=Array.from({length:p.width+1},()=>[])
+  const {slots,step}=p,cell=CELL/step,spacing=p.spacingM/step
+  const stops=[...locked.keys()].map(i=>i*cell).sort((a,b)=>a-b)
+  const states=Array.from({length:slots+1},()=>[])
   states[0][0]={score:0,covered:0,lots:[]}
   // A fractional tail from tracing a street should not force a larger,
   // distorted site over a row of clean rectangular lots.
@@ -353,25 +362,27 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
   const compare=(a,b)=>coverageKey(a.covered)-coverageKey(b.covered)||a.score-b.score
   const better=(a,b)=>!b||compare(a,b)>0
   const room=new Uint16Array(p.width+1)
-  for(let i=0;i<p.width;i++){
-    if(!states[i].length)continue
-    const reservation=locked.get(i),offset=i*CELL
-    if(p.selectionOnly&&!reservation){
-      states[i+1]=states[i]
-      continue
-    }
+  const widest=ranked.reduce((w,c)=>Math.max(w,c.span),0)
+  for(let tick=0;tick<slots;tick++){
+    if(!states[tick].length)continue
+    const i=tick/cell,reservation=locked.get(i),offset=tick*step
+    const stop=stops.find(s=>s>tick)??slots
+    // Leave an interval before a pinned neighbor, never after the final lot.
+    const limit=stop-(stop===slots?0:spacing)
+    const skip=states[p.selectionOnly?stop:Math.min(stop,tick+cell)]
     room[0]=p.depth
-    for(let w=1;w<=p.width-i;w++){
-      const j=i+w-1
-      room[w]=w>1&&locked.has(j)?0:Math.min(room[w-1],Math.max(0,available[j]))
+    for(let w=1;w<=widest&&tick+w*cell<=limit;w++){
+      let free=room[w-1]
+      for(let j=tick+(w-1)*cell;j<tick+w*cell;j++)free=Math.min(free,Math.max(0,available[j]))
+      room[w]=free
     }
     const options=[]
     for(const pool of reservation?.pools??groups){
       const c=pool[0],{span,back}=c
-      if(i+span>p.width||room[span]<back||rejected.has(slotKey(i,c)))continue
+      if(tick+span*cell>limit||room[span]<back||rejected.has(slotKey(i,c)))continue
       const cost=zone.assess(i,c)
       if(!Number.isFinite(cost)||rectanglesOnly&&!reservation&&cost>0)continue
-      const end=!i||i+span===p.width
+      const end=!i||tick+span*cell===slots
       const position=c.a.facets?.position
       const frontage=position==='corner'?(end?1:-2):position==='center'&&!end ? .5 : 0
       const coverage=Math.min(span*CELL,p.length-offset)
@@ -381,10 +392,10 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
       const scale=p.maxCount===1?0:span/p.width+Math.min(2,Math.abs(span-3)*.18)
       options.push({pool,span,coverage,weight:frontage-cost-scale})
     }
-    for(const prev of states[i]){
+    for(const prev of states[tick]){
       if(!prev)continue
       const n=prev.lots.length
-      if(!reservation&&better(prev,states[i+1][n]))states[i+1][n]=prev
+      if(!reservation&&better(prev,skip[n]))skip[n]=prev
       if(n===p.maxCount)continue
       // Score the *change* in squared error. A constant per-match reward
       // would bias the solver toward as many one-cell parcels as possible.
@@ -413,16 +424,16 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
           if(value>best){best=value;choice=c}
           if(!used&&!same)break
         }
-        const next=states[i+span]
+        const next=states[Math.min(slots,tick+span*cell+spacing)]
         let balance=0
         for(const change of goals)balance+=change(choice.a)
-        const path={score:prev.score+coverage*(weight+best)+balance*100,covered:prev.covered+coverage}
+        const path={score:prev.score+coverage*(weight+best)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}
         if(better(path,next[n+1]))
           next[n+1]={...path,lots:[...prev.lots,{offset,choice,pinned:!!reservation?.pinned}]}
       }
     }
   }
-  const winner=states[p.width].filter(Boolean).sort((a,b)=>compare(b,a))[0]
+  const winner=states[slots].filter(Boolean).sort((a,b)=>compare(b,a))[0]
   if(!winner)throw Error('A pinned lot conflicts with the available space. Unpin it or restore the earlier dimensions.')
   return winner.lots
 }
@@ -591,7 +602,7 @@ function assemble(context,row,fit=null){
   return {snapshot:city.id,revision:plan.revision,title:p.title,variant:p.variant,use:p.use,lengthM:round(p.length),bearing:round(bearing)%360,
     nextShuffle:lots.length?rowShuffle(lots,{snapshot:city.id,revision:plan.revision,variant:p.variant}):null,
     fitMode:fit?'unsquare':p.polygon?'rectangular':'none',fit,
-    gapM:round(gaps.reduce((sum,g)=>sum+g.lengthM,0)),gaps,matched:choices.length,warnings,lots,action}
+    spacingM:p.spacingM,setback:p.setback,gapM:round(gaps.reduce((sum,g)=>sum+g.lengthM,0)),gaps,matched:choices.length,warnings,lots,action}
 }
 
 export function planBlock(city,plan,input,matches){

@@ -3,10 +3,63 @@ import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {demo} from '../src/base.mjs'
 import {lotZones} from '../src/lot-zones.mjs'
-import {draftHandlers,simplifyTrace} from '../web/lot-drawing.mjs'
+import {draftHandlers,simplifyTrace,boundaryGesture,boundaryHit,mapHint} from '../web/lot-drawing.mjs'
+import {contains} from '../src/records.mjs'
 
 const points=[[-912,788],[-888,788],[-888,812],[-912,812]]
 const snapshot=demo.manifest.id,revision=7
+
+test('a held closing edge adds a movable vertex, cancellation restores it and right-click respects triangles',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const triangle=[[0,0],[100,0],[100,100]]
+  const pts=structuredClone(triangle),s={buffer:{kind:'area',points:pts}}
+  const map={screen:([x,y])=>[2*x,y/2],world:([x,y])=>[x/2,2*y]}
+  let message
+  const edit=(p,b=0)=>boundaryGesture(s,map,p,b,{inside:()=>true,update(){},notify:m=>message=m})
+  assert.deepEqual(boundaryHit(pts,[100,25],map.screen),{index:3,vertex:false})
+  const hold=edit([100,25])
+  t.mock.timers.tick(319)
+  assert.equal(pts.length,3)
+  t.mock.timers.tick(1)
+  assert.deepEqual(pts.at(-1),[50,50])
+  assert(hold.move([80,25],[40,50]))
+  assert(hold.end())
+  assert.deepEqual(pts.at(-1),[40,50])
+  const move=edit([80,25])
+  assert(move.move([60,30],[30,60]))
+  move.end(true)
+  assert.deepEqual(pts.at(-1),[40,50])
+  edit([80,25],2).end()
+  edit([0,0],2).end()
+  assert.match(message,/three corners/)
+  assert.deepEqual(pts,triangle)
+})
+
+test('moving before a hold allows pan, right drag allows orbit and a short tap can still close a lot sketch',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const draft=[[0,0],[80,0],[80,80]]
+  const s={blockPick:{drawing:'polygon',draft}}
+  const map={screen:p=>p,world:p=>p}
+  const edit=(p,b=0)=>boundaryGesture(s,map,p,b,{inside:()=>true,update(){},notify:assert.fail})
+  assert.equal(edit([40,0]).move([50,0],[50,0]),false)
+  assert.equal(edit([0,0],2).move([10,10],[10,10]),false)
+  assert.equal(edit([0,0]).end(),false)
+  t.mock.timers.tick(400)
+  assert.equal(draft.length,3)
+  assert.match(mapHint(s,map,[40,0],[40,0],contains),/insert/)
+  edit([0,0],2).end()
+  assert.equal(draft.length,2)
+})
+
+test('lot hover uses projected roofs in 3D and fitted outlines in plan view',()=>{
+  const lot={displayName:'Corner shop',spanM:8,depthM:16,pinned:true,outline:[[0,0],[8,0],[8,16],[0,16]]}
+  const report={lots:[lot]}
+  const s={blockPick:{report,zones:[],fit:{lots:[{outline:[[0,0],[6,0],[6,16],[0,16]]}]}}}
+  assert.match(mapHint(s,{},[],[2,2],contains),/Corner shop · 8 × 16 m · Pinned/)
+  assert.equal(mapHint(s,{},[],[7,2],contains),undefined)
+  s.orbiting=true;s.projection={pick:()=>({zi:0,i:0})}
+  assert.match(mapHint(s,{},[100,100],[90,90],contains),/Pinned/)
+})
 
 test('a sketch works directly and a saved area can supply optional building preferences',()=>{
   const options={points,depth:3}

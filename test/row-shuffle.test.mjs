@@ -21,6 +21,56 @@ const asset=(i,width=4,depth=4)=>({
 const slot=({assetId,offsetM})=>({assetId,offsetM})
 const simulate=({lots,...options})=>fitLots(lots,options)
 
+test('attached homes and narrow detached houses share a street with different yards',()=>{
+  const homes=[asset(1,1,3),asset(2,1,3)]
+  const attached=planBlock(city,plan,options,homes)
+  assert.equal(attached.lots.length,12)
+  assert.equal(attached.gapM,0)
+  const narrow={...options,spacingM:2.5,setback:3.5,end:[39.5,0],polygon:rect(39.5)}
+  const row=planBlock(city,plan,narrow,homes)
+  assert.deepEqual(row.lots.map(l=>l.center),[[4,15.5],[14.5,15.5],[25,15.5],[35.5,15.5]])
+  assert.equal(row.gapM,7.5)
+  assert.equal(row.gaps.length,3)
+  assert.equal(mutate(city,[],row.action,'agent').features.length,4)
+  const shuffle=planBlock(city,plan,{...narrow,...row.nextShuffle,selectedOffsets:[10.5],pinned:[slot(row.lots[2])]},homes)
+  assert.deepEqual(shuffle.lots.map(l=>l.center),row.lots.map(l=>l.center))
+  assert.notEqual(shuffle.lots[1].assetId,row.lots[1].assetId)
+  assert.equal(shuffle.lots[2].pinned,true)
+  assert.throws(()=>planBlock(city,plan,{...narrow,pinned:[slot(row.lots[0]),slot(row.lots[1])],spacingM:3},homes),/pinned/)
+  for(const spacingM of [-1,.25,101])assert.throws(()=>planBlock(city,plan,{...options,spacingM},homes))
+})
+
+test('the solver keeps the interval before a pin and clears saved buildings across a shifted cell',()=>{
+  const homes=[asset(1,1,2)]
+  const request={...options,spacingM:2.5,pinned:[{assetId:homes[0].assetId,offsetM:31.5}]}
+  const occupied={pos:[21,0,-8],rotation:[0,0,0,1],lot:[1,2],kind:'building'}
+  const row=planBlock({...city,places:[occupied]},plan,request,homes)
+  assert(row.lots.some(l=>l.pinned&&l.offsetM===31.5))
+  for(const [i,l] of row.lots.entries()){
+    assert(l.offsetM+8<=17||l.offsetM>=25)
+    if(i)assert(l.offsetM>=row.lots[i-1].offsetM+10.5)
+  }
+})
+
+test('downtown wedges and clipped corners leave space at shallow tips on both sides',async()=>{
+  for(const edge of [[[0,0],[96,0],[0,48]],[[0,0],[96,0],[96,12],[65,32],[16,32],[0,16]]]){
+    for(const dir of [1,-1]){
+      const request={...options,side:dir===1?'right':'left',polygon:edge.map(([x,y])=>[x,y*dir]),setback:2,spacingM:1.5}
+      const row=await previewBlock(city,plan,request,[asset(1,2,2),asset(2,1,2)],simulate)
+      assert(row.lots.length>=2)
+      assert.equal(row.fit.blockedCount,0)
+      for(const [i,l] of row.lots.entries()){
+        if(i)assert(l.offsetM>=row.lots[i-1].offsetM+row.lots[i-1].spanM+1.5)
+        for(const [x,y] of row.fit.lots[i].outline){
+          assert(y*dir>=2-1e-6)
+          if(edge.length===3)assert(x+2*y*dir<=96+1e-6)
+          else assert(x+y*dir*31/20<=96+12*31/20+1e-6)
+        }
+      }
+    }
+  }
+})
+
 test('vanilla pins round-trip with their own typed package identity',()=>{
   const a={...asset(1),packageId:'cs2:game',assetId:'cs2:game:'+'a'.repeat(24),version:'1798347164123'}
   const {action}=planBlock(city,plan,{...options,maxCount:1},[a])

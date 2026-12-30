@@ -56,11 +56,12 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     '<small></small></details></div>'+
     '<form><div class="block-set"><small data-location></small>'+
     '<div class="row" data-manual><strong data-distance></strong>'+btn('flip','Flip side')+'</div>'+
-    '<div class="row"><label>Depth · cells<input type="number" required name="depth" min="1" max="128" value="4"></label>'+
-    '<label>Setback · m<input type="number" required name="setback" min="0" max="1000" step=".5" value="'+(edge?8:0)+'"></label>'+
-    '<label>Max plots<input type="number" required name="maxCount" min="1" max="12" value="12"></label></div>'+
+    '<div class="row"><label title="Lot depth in 8 m cells">Cells deep<input type="number" required name="depth" min="1" max="128" value="4"></label>'+
+    '<label title="Distance back from the selected street edge">Setback · m<input type="number" required name="setback" min="0" max="1000" step=".5" value="'+(edge?8:0)+'"></label>'+
+    '<label title="Minimum open space between lot edges. Use zero for attached lots.">Gap · m<input type="number" required name="spacingM" min="0" max="100" step=".5" value="0"></label></div>'+
     '<label>Asset search<input name="query" type="search" maxlength="100" placeholder="Name, collection or tag"></label>'+
     '<details class="lot-mix"><summary>Building mix</summary>'+
+    '<label>Max plots<input type="number" required name="maxCount" min="1" max="12" value="12"></label>'+
     '<small>Give each type a weight. Use 3 and 1 for roughly three to one. Leave all blank for any infill.</small>'+
     Object.entries(types).map(([id,name])=>'<label class="lot-weight">'+name+'<span data-pct="'+id+'"></span><input type="number" data-type="'+id+'" min="0" max="100" placeholder="0"></label>').join('')+
     '<button type="button" data-block="resetMix">Any infill</button></details>'+
@@ -285,7 +286,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   function options(z){
     const o={start:z.start,end:z.end,side:z.side,depth:z.depth||+fields.depth.value,setback:+fields.setback.value,
-      maxCount:+fields.maxCount.value,query:fields.query.value,...preferences(),
+      spacingM:+fields.spacingM.value,maxCount:+fields.maxCount.value,query:fields.query.value,...preferences(),
       title:((area?.name||z.name||'Street')+' · Frontage').slice(0,120)}
     o.polygon=z.polygon??strip(o)
     return o
@@ -422,7 +423,9 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     model.fitRevision=(model.fitRevision??0)+1
     zoneList()
     const fit=r.fit?.adjustedCount
-    status.textContent=r.lots.length+(r.lots.length===1?' lot · ':' lots · ')+format(r.lengthM-r.gapM)+' filled · '+format(r.gapM)+' open'+
+    const yards=(r.spacingM||0)*Math.max(0,r.lots.length-1)
+    status.textContent=r.lots.length+(r.lots.length===1?' lot · ':' lots · ')+format(r.lengthM-r.gapM)+' filled · '+
+      (yards?format(yards)+' spacing · ':'')+format(Math.max(0,r.gapM-yards))+' open'+
       (fit?' · '+fit+' adjusted':'')
     result.innerHTML='<div class="block-actions">'+btn('again','Shuffle street')+
       (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div><div data-composition></div>'+
