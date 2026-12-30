@@ -1,8 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {pickSurface,projection} from '../web/projection.mjs'
+import {pickSurface,projection,groundBounds} from '../web/projection.mjs'
 
 const camera={x:62,y:-122,z:2.2,h:140,width:1420,height:860}
+test('a rotated handoff includes all four ground corners and clips the horizon to the city',()=>{
+  const bounds={minX:-1000,maxX:1000,minZ:-900,maxZ:900}
+  for(const perspective of [false,true])for(const yaw of [45,90,160,270])for(const tilt of [0,45,73]){
+    const v={...camera,perspective,yaw,tilt}
+    const {world}=projection(v,()=>camera.h)
+    const [l,t,r,b]=groundBounds({...v,world},bounds)
+    assert.ok(l<camera.x&&camera.x<r&&t<camera.y&&camera.y<b)
+    assert.ok(l>=-1000&&r<=1000&&t>=-900&&b<=900)
+    for(const x of [0,v.width])for(const y of [0,v.height]){
+      const [u,w]=world([x,y])
+      if(Math.abs(u)<=1000&&Math.abs(w)<=900)assert.ok(u>=l&&u<=r&&w>=t&&w<=b)
+    }
+  }
+})
 const quad=(a,b,c,d)=>[...a,...b,...c,...c,...d,...a]
 const roof=(x,y,z,w,d)=>quad([x-w,y-d,z],[x+w,y-d,z],[x+w,y+d,z],[x-w,y+d,z])
 const wall=(x,y,w,h)=>quad([x-w,y,140],[x-w,y,140+h],[x+w,y,140+h],[x+w,y,140])

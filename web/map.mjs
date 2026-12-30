@@ -56,9 +56,9 @@ export function makeMap(canvas,state){
   const ctx=canvas.getContext('2d'),cam={x:0,y:0,z:1}
   let network,decks=[]
   let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[],serviceHits=[],lots=[],lotHits=[]
-  const world=([x,y])=>[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
+  const world=([x,y])=>state.orbiting?state.projection.view().world([x,y]):[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
+  const screen=([x,y])=>state.orbiting?state.projection.view().screen([x,y]):[(x-cam.x)*cam.z+w/2,(y-cam.y)*cam.z+h/2]
   const cells=zoningGuide({runCorners,intersects,cubicOf})
-  const screen=([x,y])=>[(x-cam.x)*cam.z+w/2,(y-cam.y)*cam.z+h/2]
   function resize(){
     w=canvas.clientWidth;h=canvas.clientHeight;dpr=Math.min(devicePixelRatio,2)
     canvas.width=w*dpr;canvas.height=h*dpr;redraw()
@@ -99,16 +99,22 @@ export function makeMap(canvas,state){
     raster=null;redraw()
   }
   function fit(box,pad=1.17,shift=false){
-    const [x0,y0,x1,y1]=box,offset=shift&&w>650?315:0
-    cam.z=clamp(Math.min((w-offset)/Math.max(x1-x0,300),h/Math.max(y1-y0,300))/pad,.018,5)
-    cam.x=(x0+x1)/2+offset/2/cam.z;cam.y=(y0+y1)/2
+    state.clearHover?.()
+    const [x0,y0,x1,y1]=box,offset=shift&&w>650?(state.blockPick?354:315):0
+    const minimum=state.blockPick?50:300
+    const size=state.orbiting?Math.hypot(x1-x0,y1-y0):0
+    cam.z=clamp(Math.min((w-offset)/Math.max(size,x1-x0,minimum),h/Math.max(size,y1-y0,minimum))/pad,.018,state.blockPick?7:5)
+    cam.x=(x0+x1)/2;cam.y=(y0+y1)/2
+    if(state.orbiting)state.projection.pan(-offset/2,0)
+    else cam.x+=offset/2/cam.z
     redraw()
   }
   function zoom(k,p=[w/2,h/2]){
-    const a=world(p);cam.z=clamp(cam.z*k,.018,7)
+    state.clearHover?.()
+    const a=world(p);cam.z=clamp(cam.z*k,.018,state.orbiting?32:7)
     const b=world(p);cam.x+=a[0]-b[0];cam.y+=a[1]-b[1];redraw()
   }
-  function redraw(){if(!pending){pending=true;requestAnimationFrame(draw)}}
+  function redraw(){state.drawModel?.();if(!pending){pending=true;requestAnimationFrame(draw)}}
   function path(f){return drawPath(f,screen)}
   function pan(dx,dy){cam.x-=dx/cam.z;cam.y-=dy/cam.z;redraw()}
   function stroke(p,color,width,dash=[]){
@@ -123,13 +129,77 @@ export function makeMap(canvas,state){
     ctx.font='600 '+size+'px "Segoe UI", sans-serif';ctx.textAlign='center';ctx.letterSpacing=space+'px'
     ctx.lineWidth=3.5;ctx.strokeStyle='#fafbf1dc';ctx.strokeText(s,x,y);ctx.fillStyle=color;ctx.fillText(s,x,y)
   }
+  function inspection(z,buffer){
+    if(state.siteOutline){
+      const p=path({kind:'area',points:state.siteOutline})
+      ctx.fillStyle='#efae3255';ctx.fill(p);stroke(p,'#3e3930',2.4,[6,3])
+    }
+    for(const n of state.topo?.junctions||[])dot(n.point,'#1a7368',4)
+    for(const n of state.topo?.issues||[])if(n.point)dot(n.point,'#d45226',5)
+    for(const c of state.topo?.intersections?.crossings||[])dot(c.point,c.status==='separated'?'#1a7368':'#ac3643',4)
+    if(state.region&&!buffer){
+      const {bounds:[x,y,r,b],terrain,access,id}=state.region
+      if(!id)stroke(path({kind:'area',points:[[x,y],[r,y],[r,b],[x,b]]}),'#125a51',2,[6,4])
+      for(const [point,text,color] of [[terrain.low,'Low','#236bac'],[terrain.high,'High','#9a4722'],[access.road?.point,'Road','#145c54'],[access.rail?.point,'Rail','#754789']]){
+        if(!point)continue
+        dot(point,color,5);label([point[0],point[1]-12/z],text,color)
+      }
+    }
+    if(state.audit&&!buffer){
+      const a=state.audit
+      for(const key of ['left','right'])if(a.samples.length>1)
+        stroke(path({points:a.samples.map(q=>q[key])}),'#184954',1.4,[5,4])
+      for(const q of a.spans)stroke(path({points:[q.from,q.to]}),q.straight&&q.complete?'#126652':'#cc3615',2)
+      for(const q of a.issues)dot(q.point,'#cc3615',5)
+    }
+  }
+  function viewBounds(){
+    return state.orbiting?state.projection.bounds():[...world([0,0]),...world([w,h])]
+  }
+  function overlay3D(z){
+    const {city,layers:l,projection,buffer}=state
+    const [x,y,r,t]=viewBounds(),margin=60/z
+    const box=[x-margin,y-margin,r+margin,t+margin]
+    decks=[];lotHits=[];hitList=[]
+    visible=edges.filter(e=>l[e.kind]&&intersects(e.bounds,box))
+    for(const edge of visible){
+      edge.path=projection.deckPath(edge)??path(edge)
+      if(edge===state.base)stroke(edge.path,'#168cb9',5)
+    }
+    if(l.lots)for(const lot of lots)if(intersects(box,lot.bounds))lotHits.push({path:path(lot.feature),place:lot.place})
+    const features=projection.plans()
+    for(const f of features)if(f.kind!=='transit')hitList.push([f,path(f)])
+    if(l.zoning&&city.zoning&&z>.2)for(const {points,zone} of zoningRuns(city.zoning)){
+      if(l['zone_'+zone.kind]===false||!intersects(box,extents(points)))continue
+      ctx.fillStyle=(zoneColors[zone.kind]||zoneColors.other)+'66';ctx.fill(path({points,kind:'area'}))
+    }
+    serviceHits=drawServices(ctx,{...state,plan:{...state.plan,features}},screen,z,w,h,redraw)
+    inspection(z,buffer)
+    if(state.trace)for(const item of state.trace.path){
+      const edge=edges[Number(item.id.slice(5))]
+      stroke(projection.deckPath(edge)??path(edge),'#167865',4)
+    }
+    if(state.ink.length){
+      const p=path({kind:state.tool,points:state.ink})
+      stroke(p,'white',6);stroke(p,colors[state.tool]||'#294543',3)
+      for(const q of state.ink)dot(q,'#204b51',4)
+    }
+    if(buffer){
+      const p=path(buffer);stroke(p,'white',6);stroke(p,'#007968',3)
+      for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
+      for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
+    }
+    cells.paint(ctx,state,screen,box,z,w,h)
+    if(state.gridHit)dot(state.gridHit,'#6744ad',5)
+  }
   function draw(){
     pending=false
     if(!state.city||!w||!h)return
     const {city,layers:l,plan,selection,buffer}=state,b=city.bounds,z=cam.z
-    const box=[...world([-30,-30]),...world([w+30,h+30])]
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h)
     ctx.lineJoin='round';ctx.lineCap='round'
+    if(state.orbiting)return overlay3D(z)
+    const box=[...world([-30,-30]),...world([w+30,h+30])]
     raster??=relief(city,l)
     ctx.drawImage(raster,...screen([b.minX,-b.maxZ]),(b.maxX-b.minX)*z,(b.maxZ-b.minZ)*z)
     if(l.districts)for(const district of city.districts){
@@ -212,28 +282,7 @@ export function makeMap(canvas,state){
     }
     ctx.globalAlpha=1
     serviceHits=drawServices(ctx,state,screen,z,w,h,redraw)
-    if(state.siteOutline){
-      const p=path({kind:'area',points:state.siteOutline})
-      ctx.fillStyle='#efae3255';ctx.fill(p);stroke(p,'#3e3930',2.4,[6,3])
-    }
-    for(const n of state.topo?.junctions||[])dot(n.point,'#1a7368',4)
-    for(const n of state.topo?.issues||[])if(n.point)dot(n.point,'#d45226',5)
-    for(const c of state.topo?.intersections?.crossings||[])dot(c.point,c.status==='separated'?'#1a7368':'#ac3643',4)
-    if(state.region&&!buffer){
-      const {bounds:[x,y,r,b],terrain,access,id}=state.region
-      if(!id)stroke(path({kind:'area',points:[[x,y],[r,y],[r,b],[x,b]]}),'#125a51',2,[6,4])
-      for(const [point,text,color] of [[terrain.low,'Low','#236bac'],[terrain.high,'High','#9a4722'],[access.road?.point,'Road','#145c54'],[access.rail?.point,'Rail','#754789']]){
-        if(!point)continue
-        dot(point,color,5);label([point[0],point[1]-12/z],text,color)
-      }
-    }
-    if(state.audit&&!buffer){
-      const a=state.audit
-      for(const key of ['left','right'])if(a.samples.length>1)
-        stroke(path({points:a.samples.map(q=>q[key])}),'#184954',1.4,[5,4])
-      for(const q of a.spans)stroke(path({points:[q.from,q.to]}),q.straight&&q.complete?'#126652':'#cc3615',2)
-      for(const q of a.issues)dot(q.point,'#cc3615',5)
-    }
+    inspection(z,buffer)
     const pts=state.ink
     if(pts.length){
       const p=path({kind:state.tool,points:pts})
@@ -312,5 +361,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,redraw,fit,zoom,pan,world,screen,hit,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
+  return {init,cam,get network(){return network},redraw,fit,zoom,pan,world,screen,viewBounds,hit,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
 }

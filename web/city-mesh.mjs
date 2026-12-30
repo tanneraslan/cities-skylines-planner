@@ -116,7 +116,7 @@ function bridge(m,points,width,color){
 export function baseMesh(s,network,box,step){
   const m=meshBuilder(),city=s.city,l=s.layers
   terrain(m,city,box,l,step)
-  const surfaces=meshBuilder()
+  const surfaces=meshBuilder(),decks=new Map()
   const inBox=([x,y])=>x>=box[0]&&x<=box[2]&&y>=box[1]&&y<=box[3]
   for(const part of [...network.parts,...network.joins]){
     if(!l[part.edge.kind]||!intersects(part.bounds,box))continue
@@ -125,6 +125,9 @@ export function baseMesh(s,network,box,step){
     const projected=pts.map(p=>ground(city,p))
     const w=Math.max(step*.28,width)
     const road=pts.map(([x,y,h])=>[x,y,h+.55])
+    // Reuse the same deck elevations and display joins for selection in 3D.
+    if(!decks.has(part.edge))decks.set(part.edge,[])
+    decks.get(part.edge).push(road)
     if(road.some((p,i)=>p[2]-projected[i]>3)){
       const shadow=road.map(([x,y,h],i)=>[x+(h-projected[i])*.32,y+(h-projected[i])*.35,projected[i]+.15])
       ribbon(m,shadow,w+1,[.53,.56,.49])
@@ -146,7 +149,7 @@ export function baseMesh(s,network,box,step){
     const h=ground(city,outline[0])
     surfaces.box(outline,h-2,h+5,[.98,.97,.92])
   }
-  return {terrain:m.result(),surfaces:surfaces.result()}
+  return {terrain:m.result(),surfaces:surfaces.result(),decks}
 }
 export function massMesh(entries){
   const m=meshBuilder(true),layers=new Map(),surfaces=[]
@@ -191,9 +194,27 @@ export function massMesh(entries){
 function mixCorner([x,y],[cx,cy],factor){
   return [cx+(x-cx)*factor,cy+(y-cy)*factor]
 }
-export function planMesh(s,zoom,{solo=false,showInk=true}={}){
-  const m=meshBuilder(),l=s.layers,city=s.city
+export function visiblePlans(s,{solo=false,showInk=true}={}){
+  if(!showInk)return []
+  const l=s.layers,items=[]
   const working=s.tab==='Projects'&&s.studioVisible
+  let selected
+  for(const original of s.plan.features){
+    if(solo&&original.id!==s.selection)continue
+    if(['declined','archived'].includes(original.status))continue
+    if(working?!working.has(original.id):!l[original.status]||original.author==='legacy'&&!l[original.category==='former'?'former':'legacy'])continue
+    if(original.kind==='pin'&&original.assetRef?.lotCells&&l.buildings===false)continue
+    if(original.service&&(!l.facilities||l['svc_'+original.service]===false))continue
+    const f=working&&s.studioTrimmed?.get(original.id)||original
+    if(f.id===s.selection)selected=f
+    else items.push(f)
+  }
+  if(selected)items.push(selected)
+  return items
+}
+
+export function planMesh(s,zoom,options={}){
+  const m=meshBuilder(),l=s.layers,city=s.city
   const terrain=p=>ground(city,p)
   const point=p=>[p[0],p[1],terrain(p)+2]
   const width=clamp(3/zoom,1.4,36)
@@ -202,22 +223,14 @@ export function planMesh(s,zoom,{solo=false,showInk=true}={}){
     const c=[0,3,6,9].map(i=>[edge.pts[i],-edge.pts[i+2],edge.pts[i+1]])
     ribbon(m,path(c,10),width,edge.kind==='power'?[.65,.13,.4]:[.05,.4,.72],[1,1,1])
   }
-  if(!showInk)return m.result()
-  // The selected movement is painted last. Isolate removes other proposals.
-  const items=s.plan.features.filter(f=>f.id!==s.selection)
-  const selected=s.plan.features.find(f=>f.id===s.selection)
-  if(selected)items.push(selected)
-  for(const original of items){
-    if(solo&&original.id!==s.selection)continue
-    if(['declined','archived'].includes(original.status))continue
-    if(working?!working.has(original.id):!l[original.status]||original.author==='legacy'&&!l[original.category==='former'?'former':'legacy'])continue
-    const f=working&&s.studioTrimmed?.get(original.id)||original
+  for(const f of visiblePlans(s,options)){
+    // Transit has its own shared service renderer in both projections.
+    if(f.kind==='transit')continue
     const active=s.selection===f.id
     const color=rgb(s.studioColors?.get(f.id)||(active?'#006858':f.status==='review'?(f.mode==='bridge'?'#6137b5':'#006967'):colors[f.kind]||'#b93d66'))
     if(f.kind==='pin'){
       const p=point(f.points[0]),outline=footprint(f)
       if(outline){
-        if(l.buildings===false)continue
         m.box(outline,p[2]-4,p[2]+(namedFloors(f.assetRef.assetName)??2)*3.5,active?color:[.95,.83,.57])
         ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,p[2]+7.3]),Math.min(3,width),color)
       }else m.box([[-1,-1],[1,-1],[1,1],[-1,1]].map(d=>offset(p,d,width,p[2])),p[2]-2,p[2]+width*5,color)

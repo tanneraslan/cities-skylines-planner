@@ -1,3 +1,4 @@
+import {setupCamera} from './camera.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildScene} from '/scene.mjs'
 import {navigate,zoomButtons} from './controls.mjs'
@@ -14,6 +15,7 @@ import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,rel
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoneGrid:false,zoneSnap:true,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
+const camera=setupCamera(s,map,{remember,toast})
 Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
 let busy=false,timer,drag=null,preset=null,loading=false
 function toast(message,ms=4300){
@@ -199,7 +201,7 @@ async function handle(action){
   if(action==='surveyView'||action==='survey'){
     if(s.ink.length||s.buffer||s.vertical)return toast('Finish the drawing before surveying.')
     const v=action==='surveyView',bounds=s.city.bounds
-    const [x,y]=map.world([0,0]),[r,t]=map.world([canvas.clientWidth,canvas.clientHeight])
+    const [x,y,r,t]=map.viewBounds()
     const bbox=[Math.max(bounds.minX,x),Math.max(-bounds.maxZ,y),Math.min(bounds.maxX,r),Math.min(-bounds.minZ,t)]
     const data=await api('region?'+new URLSearchParams(v?{bbox:bbox.join(',')}:{id:f.id}))
     if(data.snapshot!==s.city.id||data.revision!==s.plan.revision||s.buffer||s.vertical||s.ink.length||selected()!==f)return toast('Map changed. Try the survey again.')
@@ -496,6 +498,9 @@ canvas.onpointermove=e=>{
   }else if(drag.draw){
     if(ground==null||Math.hypot(dx,dy)<3||s.ink.length>=3000)return
     s.ink.push(q)
+  }else if(camera.active()&&(drag.pan||s.tool==='pan'||s.buffer)){
+    if(drag.pan)s.projection.orbit(dx,dy)
+    else s.projection.pan(dx,dy)
   }else if(drag.pan||s.tool==='pan'||s.buffer){
     map.pan(dx,dy)
   }
@@ -537,6 +542,12 @@ canvas.onpointerup=e=>{
 canvas.ondblclick=()=>{if(s.ink.length>1)finish()}
 document.addEventListener('keydown',e=>{
   if($('#handoff').open||$('#updates').open)return
+  if(camera.active()&&e.key==='Escape'&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.selection){camera.close();return}
+  if(camera.active()&&e.key.startsWith('Arrow')&&e.target===canvas){
+    e.preventDefault()
+    s.projection.orbit(e.key==='ArrowLeft'?-25:e.key==='ArrowRight'?25:0,e.key==='ArrowUp'?-18:e.key==='ArrowDown'?18:0)
+    return
+  }
   if(e.key==='Escape'){drag=null;run(handle('cancel'));return}
   if(e.target.matches('input,textarea,select'))return
   if(e.key==='Enter'&&s.ink.length&&!s.buffer)finish()

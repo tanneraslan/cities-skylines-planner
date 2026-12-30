@@ -42,6 +42,22 @@ export function projection({x,y,z,h,yaw,tilt,perspective,width,height},ground){
   return {screen,world,pick,at}
 }
 
+// An oblique view has no linear pixel-to-ground scale. Sample all four sides
+// and clip the estimate to the loaded city, including near the horizon.
+export function groundBounds({width,height,x,y,world},bounds){
+  let l=x,t=y,r=x,b=y
+  function include(u,v){
+    const [a,d]=world([u,v])
+    if(!Number.isFinite(a)||!Number.isFinite(d))return
+    l=Math.min(l,a);r=Math.max(r,a);t=Math.min(t,d);b=Math.max(b,d)
+  }
+  for(let i=0;i<=8;i++){
+    include(width*i/8,0);include(width*i/8,height)
+    include(0,height*i/8);include(width,height*i/8)
+  }
+  return [Math.max(bounds.minX,l),Math.max(-bounds.maxZ,t),Math.min(bounds.maxX,r),Math.min(-bounds.minZ,b)]
+}
+
 // Keep only the transformed positions of the triangles actually drawn. This
 // includes overhangs and fitted lots and releases the larger staging buffer.
 export function pickSurface(vertices,stride=3){

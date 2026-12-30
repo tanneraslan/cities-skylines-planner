@@ -48,7 +48,9 @@ server.registerTool('get_map_view',{
     if(!view)return {content:[{type:'text',text:'No map view shared for this city. Use Agent view in the planner, or inspect planner_context and get_drawing.'}]}
     const {png,...shared}=view
     const content=[{type:'text',text:JSON.stringify({currentSnapshot:m.id,currentRevision:p.revision,shared,
-      coordinates:'Map pixels go from top left to bottom right across bbox [left,top,right,bottom] in plan metres. Recheck geometry against current tools.'})}]
+      coordinates:shared.camera?
+        '3D view. The bbox approximates the visible ground in plan metres. Camera target is [east,south,elevation]. Yaw is clockwise from north and tilt is from vertical. Use the current geometry tools for positions. Do not interpolate pixels across the bbox.':
+        'Map pixels go from top left to bottom right across bbox [left,top,right,bottom] in plan metres. Recheck geometry against current tools.'})}]
     if(png)content.push({type:'image',data:png,mimeType:'image/png'})
     return {content}
   }catch{return {isError:true,content:[{type:'text',text:'Cannot read the shared map. Capture the view again.'}]}}

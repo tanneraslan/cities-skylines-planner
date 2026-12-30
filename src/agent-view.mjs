@@ -12,6 +12,11 @@ const version=z.object({snapshot:z.string().max(160),revision:z.number().int().n
 const size=z.number().int().min(1).max(1280)
 const coordinate=z.number().finite().min(-1e7).max(1e7)
 const view=version.extend({
+  camera:z.object({
+    kind:z.enum(['perspective','orthographic']),yawDegrees:z.number().min(0).max(360),
+    tiltDegrees:z.number().min(0).max(73),target:z.tuple([coordinate,coordinate,coordinate]),
+    plansVisible:z.boolean(),isolated:z.boolean()
+  }).optional(),
   width:size,height:size,bbox:z.tuple([coordinate,coordinate,coordinate,coordinate]),
   selection:z.string().max(128).nullable(),question:z.string().trim().max(1200),
   layers:z.array(z.string().regex(/^[a-zA-Z_0-9]{1,64}$/)).max(120),

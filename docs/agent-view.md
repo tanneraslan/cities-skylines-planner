@@ -7,9 +7,18 @@
 
 For example, ask “Survey this site for a freight depot. Which nearby tracks are elevated? Find an enabled building that fits. Flag uncertainties before you draft a site plan.”
 
+## Review a street in 3D
+
+Choose **3D view** in a WebGL 2 browser. Right-drag to orbit, drag with the hand tool to pan and scroll to zoom. Use **Perspective** to check how a street reads at an angle. Switch to **Orthographic** to compare building heights without perspective foreshortening. **Above** looks straight down and keeps the current rotation. **N** resets the rotation. **2D** returns to the flat map. You can change projection while drawing or editing.
+
+Use **Plans** in the camera controls to hide proposed work or **Isolate** to show one selected proposal in context. Allow any building previews to finish loading before you share. The image includes visible models and estimates, so ask the agent to distinguish visual impressions from verified dimensions.
+
 ## Coordinates and freshness
 
-The preview contains only the map canvas, including any active comparison and plan drawings. Sidebars, package thumbnails and other windows are outside it. The dimensions are at most 1,280 pixels per side. The top left pixel corresponds to the first two coordinates of the bounding box. Rightward and downward are positive east and south respectively. The image can include space outside the playable map. Use the original geometry for precise measurements.
+The preview combines the visible map surfaces, including drawings. Sidebars, package thumbnails and other windows are outside it. The image is at most 1,280 pixels per side.
+
+- In **2D**, the top left pixel corresponds to the first two coordinates of the bounding box. Rightward and downward are positive east and south respectively. The image can include space outside the playable map.
+- In **3D**, the bounding box estimates the visible ground and clips it to the city. A survey of that rectangle can include land outside the frame. The shared camera records its projection, target in east, south and elevation metres, yaw clockwise from north, tilt from vertical and plan visibility. Use saved geometry for distances and positions. A pixel on a roof or raised track can project onto a different spot on the ground.
 
 The planner keeps one view per local home. Sharing from another tab replaces it. The records include the city, snapshot, revision, selected item ID, current layer flags, bounding box and optional question. Panning or editing does not update an existing preview. A new save or plan revision marks the old view stale. Recheck the relevant objects against current geometry. A saved segment or transit ID may no longer identify the same object after an autosave.
 
@@ -25,5 +34,7 @@ The planner keeps one view per local home. Sharing from another tab replaces it.
 The preview lives in `agent-view.json` under the planner home. It stays local until a connected client retrieves it. A client may pass that content to its model. Clearing the view prevents future reads of this preview. Copies already delivered to clients are outside the planner's control. The file is excluded from automatic planner backups, plan JSON exports and the normal source distribution. Clearing it has no effect on existing MCP access to city data and drawings.
 
 ## Verification
+
+Run `node scripts/check-camera.mjs` to draw and edit a synthetic road across projections, check each image and exercise sharing and clearing in a disposable profile.
 
 Run `node --test test/mcp.test.mjs` and `node scripts/smoke.mjs`. With a populated local snapshot containing at least one complete saved lane path, run `node scripts/check-transit.mjs PATH_TO_SNAPSHOT_DIRECTORY`. This checks a browser preview against a separate stdio client on a temporary profile. Local test images are saved under the ignored .local folder.

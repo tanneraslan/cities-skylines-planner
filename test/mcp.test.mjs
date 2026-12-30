@@ -130,7 +130,14 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   }
   const view={selection:sourceId,question:'Can this connect?',width:2,height:1,bbox:[-750,0,-420,165],layers:['rails'],
     importedRoutes:false,comparison:false,snapshot:ctx.snapshot,revision:ctx.revision,rgba:Buffer.from([0,0,0,255,255,255,255,255]).toString('base64')}
+  const camera={kind:'perspective',yawDegrees:218,tiltDegrees:49,target:[-580,60,30],plansVisible:true,isolated:false}
+  assert.throws(()=>share({...view,camera:{...camera,tiltDegrees:100}}))
+  share({...view,camera})
+  const rotated=await read('get_map_view',{includeImage:false})
+  assert.deepEqual(rotated.shared.camera,camera)
+  assert.match(rotated.coordinates,/Do not interpolate/)
   const shared=share(view).shared
+  assert.equal(shared.camera,undefined)
   const image=await client.callTool({name:'get_map_view',arguments:{}})
   assert.equal(image.content[1].mimeType,'image/png')
   assert.equal(Buffer.from(image.content[1].data,'base64').readUInt32BE(16),2)

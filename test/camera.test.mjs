@@ -12,7 +12,7 @@ const hooks=registerHooks({resolve(specifier,context,next){
   return next(specifier,context)
 }})
 const {modelQueue}=await import('../web/camera.mjs')
-const {baseMesh,massMesh,planMesh}=await import('../web/city-mesh.mjs')
+const {baseMesh,massMesh,planMesh,visiblePlans}=await import('../web/city-mesh.mjs')
 hooks.deregister()
 
 const ref={packageId:'demo',version:'1',assetId:'a',assetName:'Shop',lotCells:{width:2,depth:2}}
@@ -99,6 +99,18 @@ const raster={width:2,height:2,scale:1}
 const city={bounds:{minX:-150,maxX:150,minZ:-150,maxZ:150},seaLevel:0,terrain:raster,water:raster,
   heights:[3,3,3,3],depths:[0,0,0,0]}
 const vertices=data=>Array.from({length:data.length/6},(_,i)=>data[i*6])
+test('the same hidden plans stay out of the mesh, service overlay and 3D selection',()=>{
+  const pin={id:'a',kind:'pin',status:'draft',points:[[0,0]]}
+  const features=[pin,{...pin,id:'b',assetRef:ref},{...pin,id:'c',service:'health'},
+    {...pin,id:'d',author:'legacy'},{...pin,id:'e',status:'archived'}]
+  const s={city,plan:{features},layers:{draft:true,facilities:true,buildings:false,svc_health:false},selection:'c'}
+  assert.deepEqual(visiblePlans(s),[pin])
+  assert.equal(planMesh(s,1,{solo:true}).length,0)
+  assert.deepEqual(visiblePlans(s,{showInk:false}),[])
+  s.layers.svc_health=true
+  assert.deepEqual(visiblePlans(s,{solo:true}),[features[2]])
+  assert.ok(planMesh(s,1,{solo:true}).length>0)
+})
 test('planned bridges reach both banks at each zoom level, even across short spans',()=>{
   for(const z of [.02,.25,1,5])for(const length of [3,40,80,120]){
     const f={id:'b',kind:'road',status:'draft',mode:'bridge',cubics:[[[0,0],[length/3,0],[2*length/3,0],[length,0]]]}
@@ -118,7 +130,9 @@ test('shared road nodes cover the saved gap in the terrain mesh without editing 
   const net=prepareNetwork(edges)
   const box=[-100,-100,100,100]
   for(const step of [4,32]){
-    const {surfaces}=baseMesh({city,layers:{roads:true}},net,box,step)
+    const {surfaces,decks}=baseMesh({city,layers:{roads:true}},net,box,step)
+    assert.equal(decks.get(edges[0]).length,2)
+    assert.equal(decks.get(edges[0])[0][0][2],4.55)
     assert.ok(vertices(surfaces).some(x=>Math.abs(x)<1))
     assert.equal(baseMesh({city,layers:{roads:false}},net,box,step).surfaces.length,0)
   }

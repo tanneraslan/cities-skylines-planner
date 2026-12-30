@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>City Planner</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icons/map.svg"></head>
+<title>City Planner</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icons/map.svg">
+<link rel="stylesheet" href="/camera.css"></head>
 <body>
 <header><button id="toggle" title="Toggle sidebar" aria-label="Toggle sidebar"><img src="/icons/panel-left.svg" alt=""></button>
 <div class="brand"><img src="/icons/map.svg" alt="">City Planner</div><b id="city">Opening map…</b>
@@ -16,6 +17,21 @@
 <footer id="revision"></footer></aside>
 <section id="viewport">
 <canvas tabindex="0" id="map" aria-label="Planning map. Drag to pan, scroll to zoom. Select a drawing tool above."></canvas>
+<canvas hidden id="model" aria-hidden="true"></canvas>
+<button type="button" class="float" id="view3d" title="Inspect this view in perspective or orthographic 3D"><img src="/icons/box.svg" alt="">3D view</button>
+<nav hidden id="modelTools" class="float" aria-label="3D view">
+<button data-orbit="flat" title="View flat map">2D</button>
+<button data-orbit="perspective" aria-pressed="true">Perspective</button>
+<button data-orbit="ortho" aria-pressed="false">Orthographic</button>
+<button data-orbit="roof" title="See the whole block from directly above">Above</button>
+<button data-orbit="street" title="Look toward the proposed frontage" hidden>Street</button>
+<label>Tilt<input type="range" min="0" max="73" value="49"><output>49°</output></label>
+<button data-orbit="north" aria-label="Face north" title="Face north"><img src="/icons/navigation-2.svg" alt="">N</button>
+<button data-orbit="ink" aria-pressed="true" title="Show planned drawings">Plans</button>
+<button data-orbit="isolate" aria-pressed="false" title="Show the selected drawing alone" hidden>Isolate</button>
+</nav>
+<div id="modelFocus" hidden></div>
+<div id="orbitHelp" class="modelHelp">Drag to pan · Right drag or use arrow keys to orbit · Scroll to zoom</div>
 <nav id="toolbar" class="float"></nav>
 <div class="float" id="hint" hidden></div>
 <div id="zoom" class="float"></div>
@@ -36,7 +52,7 @@
 <p id="viewSubject"></p>
 <canvas id="viewPreview" aria-label="Map preview for MCP"></canvas>
 <label>Planning question (optional)<textarea id="viewQuestion" maxlength="1200" placeholder="Could a double-track approach fit between the canal and this street?"></textarea></label>
-<small>Only this map image, bounds, layer settings, selected item ID and question are saved locally. Connected MCP clients can request the view until you clear or replace it. No chat message is sent here.</small>
+<small>The planner saves this map image, view bounds, camera, layers, selection and question locally. Connected MCP clients can read it until you clear or replace it. Sharing does not send a chat message.</small>
 <div class="row"><button class="primary" id="shareView">Share with MCP</button><button id="clearView">Clear shared view</button></div>
 <p id="viewStatus" role="status"></p>
 <div id="viewReady" hidden><label>Paste into a connected chat<textarea id="viewPrompt" readonly></textarea></label><button id="copyView" class="outline">Copy prompt</button></div>

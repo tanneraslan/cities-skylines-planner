@@ -1,6 +1,6 @@
-import {projection} from './projection.mjs'
+import {projection,groundBounds} from './projection.mjs'
 import {sample} from '/spatial.mjs'
-import {baseMesh,planMesh,massMesh} from './city-mesh.mjs'
+import {baseMesh,planMesh,massMesh,visiblePlans} from './city-mesh.mjs'
 import {api} from './host.mjs'
 import {unpackModel,roofMask,modelKey} from '/building-model.mjs'
 import {composeRow} from '/composition.mjs'
@@ -61,6 +61,7 @@ export function setupCamera(s,map,{remember,toast}){
   const isolate=bar.querySelector('[data-orbit=isolate]'),focus=document.querySelector('#modelFocus')
   const trigger=document.querySelector('#view3d'),cam=map.cam
   let engine,baseKey,planKey,tile,frame,modelNet
+  let decks
   let yaw=0,tilt=49,perspective=true,showInk=true,solo=false
   const active=()=>!canvas.hidden
   let update,entries=[],cache,scoreKey
@@ -78,6 +79,29 @@ export function setupCamera(s,map,{remember,toast}){
     return cache
   }
   function redraw(){if(active()&&!frame)frame=requestAnimationFrame(draw)}
+  function deckPath(edge){
+    const lines=decks?.get(edge)
+    if(!lines)return null
+    const path=new Path2D(),v=view()
+    for(const points of lines){
+      for(const [i,p] of points.entries())path[i?'lineTo':'moveTo'](...v.screen(p,p[2]))
+    }
+    return path
+  }
+  function bounds(){
+    const v=view()
+    return v.bounds??=groundBounds(v,s.city.bounds)
+  }
+  // Only capture the two map surfaces. WebGL can discard its drawing buffer
+  // after presentation, so repaint and copy in the same animation frame.
+  function capture(ctx){
+    if(!active()||!engine||!canvas.width)throw Error('Wait for 3D to load and try again.')
+    const v=view()
+    engine.draw({...v,opacity:s.opacity})
+    ctx.drawImage(canvas,0,0,ctx.canvas.width,ctx.canvas.height)
+    return {kind:perspective?'perspective':'orthographic',yawDegrees:((yaw%360)+360)%360,
+      tiltDegrees:tilt,target:[v.x,v.y,v.h],plansVisible:showInk,isolated:solo}
+  }
   function scene(block){
     const zones=block?.zones?.length?block.zones:[{row:block?.report}]
     const entries=[]
@@ -159,6 +183,7 @@ export function setupCamera(s,map,{remember,toast}){
       if(baseKey!==key||!tile||Math.hypot(tile.x-x,tile.y-y)>radius*.32||modelNet!==map.network){
         const rect=[Math.max(x-radius,b.minX),Math.max(y-radius,-b.maxZ),Math.min(x+radius,b.maxX),Math.min(y+radius,-b.minZ)]
         const base=baseMesh(s,map.network,rect,step)
+        decks=base.decks
         engine.upload(0,base.terrain);engine.upload(1,base.surfaces)
         tile={x,y};baseKey=key;modelNet=map.network
         planKey=null
@@ -166,9 +191,10 @@ export function setupCamera(s,map,{remember,toast}){
       const block=s.blockPick??s.parkedLots
       const selected=s.plan.features.find(f=>f.id===s.selection)
       isolate.hidden=!selected
-      if(!selected)solo=false
+      if(!selected&&solo){solo=false;controls()}
       bar.querySelector('[data-orbit=street]').hidden=!s.blockPick?.report?.lots.length
-      const next=[s.plan.revision,s.selection,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power].join()
+      const next=[s.plan.revision,s.selection,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,
+        ...Object.keys(l).filter(k=>k.startsWith('svc_')&&l[k]===false)].join()
       if(next!==planKey){
         engine.upload(3,planMesh(s,z,{solo,showInk}))
         planKey=next
@@ -189,6 +215,7 @@ export function setupCamera(s,map,{remember,toast}){
     engine?.buildings.clear()
     clearTimeout(update);update=null
     canvas.hidden=bar.hidden=true;trigger.hidden=false
+    document.querySelector('#map').removeAttribute('aria-describedby')
     document.body.classList.remove('orbiting')
     map.redraw();remember()
   }
@@ -199,6 +226,9 @@ export function setupCamera(s,map,{remember,toast}){
     canvas.hidden=bar.hidden=false;trigger.hidden=true
     document.body.classList.add('orbiting')
     controls();map.redraw()
+    const surface=document.querySelector('#map')
+    surface.setAttribute('aria-describedby','orbitHelp')
+    surface.focus({preventScroll:true})
   }
   function controls(){
     for(const el of bar.querySelectorAll('[aria-pressed]')){
@@ -243,6 +273,7 @@ export function setupCamera(s,map,{remember,toast}){
     if(active())bar.parentElement.style.setProperty('--camera-height',bar.offsetHeight+'px')
   }).observe(bar)
   s.drawModel=redraw
-  s.projection={view,pan,orbit,pick:p=>view().pick(p,entries),get showInk(){return showInk},get solo(){return solo}}
+  s.projection={view,pan,orbit,bounds,capture,deckPath,plans:()=>visiblePlans(s,{solo,showInk}),
+    pick:p=>view().pick(p,entries),get showInk(){return showInk},get solo(){return solo}}
   return {active,close,open}
 }

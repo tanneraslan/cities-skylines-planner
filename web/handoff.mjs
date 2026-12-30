@@ -16,14 +16,22 @@ export async function openHandoff(s,map,canvas,api){
     comparison:!!s.comparison,importedRoutes:city.transit!==city.observedTransit}
   await new Promise(resolve=>requestAnimationFrame(resolve))
   if(city!==s.city||plan!==s.plan||selection!==s.selection||trace!==s.trace)throw Error('Map changed. Reopen Agent view.')
-  const w=canvas.clientWidth,h=canvas.clientHeight
-  request.bbox=[...map.world([0,0]),...map.world([w,h])]
+  request.bbox=map.viewBounds()
+  const [left,top,right,bottom]=request.bbox
+  if(right<=left||bottom<=top)throw Error('Move the view over the city before sharing.')
   const k=Math.min(1,1280/Math.max(canvas.width,canvas.height))
   preview.width=request.width=Math.max(1,Math.round(canvas.width*k))
   preview.height=request.height=Math.max(1,Math.round(canvas.height*k))
   const ctx=preview.getContext('2d')
+  if(s.orbiting)request.camera=s.projection.capture(ctx)
+  else{
+    // The flat canvas is transparent beyond the save boundary.
+    ctx.fillStyle=getComputedStyle(canvas.parentElement).backgroundColor
+    ctx.fillRect(0,0,preview.width,preview.height)
+  }
   ctx.drawImage(canvas,0,0,preview.width,preview.height)
-  get('viewSubject').textContent=(trace?'Saved rail trace':f?.name||s.route?.name||s.base?.prefab||s.place?.name||city.cityName)+' · '+Math.round((request.bbox[2]-request.bbox[0]))+' m across'
+  const extent=request.camera?request.camera.kind+' · '+request.camera.tiltDegrees.toFixed(0)+'° tilt':Math.round(right-left)+' m across'
+  get('viewSubject').textContent=(trace?'Saved rail trace':f?.name||s.route?.name||s.base?.prefab||s.place?.name||city.cityName)+' · '+extent
   message.value=''
   send.disabled=clear.disabled=true
   get('viewReady').hidden=true
@@ -48,6 +56,7 @@ export async function openHandoff(s,map,canvas,api){
       get('viewReady').hidden=!body?.rgba
       if(body?.rgba){
         get('viewPrompt').value='Use the city_planner MCP. Read get_map_view, then check planner_context and the current geometry before making recommendations. '+(trace?'Use trace_rail with the shared snapshot, fromId and toId. If the save changed, locate the current segments first. ':'')+(body.question||'Review this area and suggest improvements. Leave changes for my approval.')
+        if(body.camera)get('viewPrompt').value+=' This is a 3D '+body.camera.kind+' view. Use geometry for positions because the view bounds are approximate.'
         copy.textContent='Copy prompt'
       }
     }catch(e){if(session===dialog.session){status.textContent=e.message;send.disabled=false;clear.disabled=!current}}
