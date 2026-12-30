@@ -54,28 +54,44 @@ const resolveVersion = (candidates,expected) => expected!=null && expected!==''
   ? (candidates.includes(expected)?expected:null) : candidates.length===1 ? candidates[0] : null;
 
 // Only a specific local package can be requested, never a path or URL.
-export async function readThumbnail({id,gameRoot}={}) {
+async function resolvePackage({id,gameRoot,version:expected,enabled=false}={}) {
   const key = typeof id==='string' && /^pdx_mods:(\d{1,16})$/.exec(id)?.[1];
   if (!key) return null;
   try {
     const parent = path.resolve(gameRoot??defaultGameRoot(),'.cache');
     const cache = path.join(parent,'Mods');
     const folders = path.join(cache,'pdx_mods');
-    if (!await directory(parent) || !await directory(cache)) return null;
+    for(const dir of [parent,cache,folders])if(!(await lstat(dir)).isDirectory())return null;
     const play = await settings(cache,'playset_config.json',8*1024**2,[],'');
     const selected = activePlayset(play);
     const matches = Array.isArray(selected?.mods)
       ? selected.mods.filter(m=>m?.source==='pdx_mods' && m.sourceId===key) : [];
     if (matches.length>1) return null;
+    const pinned=matches[0]?.sourceVersion;
+    if((enabled||expected!==undefined)&&matches[0]?.isEnabled!==true)return null;
+    if(expected!==undefined&&!numeric(expected))return null;
+    if(numeric(pinned)){
+      if(expected!==undefined&&expected!==pinned)return null;
+      const dir=path.join(folders,key+'_'+pinned);
+      return (await lstat(dir)).isDirectory()?dir:null;
+    }
     const candidates = (await directory(folders)??[]).filter(e=>e.isDirectory() && e.name.startsWith(key+'_'))
       .map(e=>e.name.slice(key.length+1)).filter(numeric);
-    const version = resolveVersion(candidates,matches[0]?.sourceVersion);
-    if (!version) return null;
-    const dir = path.join(folders,key+'_'+version,'.metadata');
+    const version = resolveVersion(candidates,pinned);
+    if (!version || expected!==undefined && version!==expected) return null;
+    return path.join(folders,key+'_'+version);
+  } catch { return null; }
+}
+export async function readThumbnail(options={}) {
+  try {
+    const folder=await resolvePackage(options);
+    if(!folder)return null;
+    const dir = path.join(folder,'.metadata');
     const file = (await directory(dir))?.find(e=>e.isFile() && thumbnailName.test(e.name));
     return file ? rasterPreview(await boundedFile(dir,file.name,4*1024**2)) : null;
   } catch { return null; }
 }
+
 export async function inventoryStamp(gameRoot){
   if(!gameRoot&&process.platform!=='win32')return null
   const root=path.resolve(gameRoot??defaultGameRoot(),'.cache','Mods')
@@ -85,6 +101,21 @@ export async function inventoryStamp(gameRoot){
   }))).join('|')
 }
 
+export async function readBuildingPreview({packageId:id,version,assetId,gameRoot}={}){
+  if(!numeric(version)||typeof assetId!=='string'||!assetId.startsWith(id+':')||
+    !/^pdx_mods:\d{1,16}:[a-f0-9]{24}$/.test(assetId))return null
+  const dir=await resolvePackage({id,version,gameRoot})
+  if(!dir)return null
+  const {archives}=await payload(dir)
+  for(const file of archives.slice(0,64)){
+    const name=path.relative(dir,file).split(path.sep).join('/')
+    const found=await buildingAssets(file,id,name,false,assetId).catch(()=>null)
+    if(found){
+      return await resolvePackage({id,version,gameRoot})===dir?found:null
+    }
+  }
+  return null
+}
 async function payload(dir) {
   const files=[], archives=[];
   let truncated=false, thumbnail=false, budget=5000;

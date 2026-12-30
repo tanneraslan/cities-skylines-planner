@@ -19,7 +19,7 @@ try{
   const headers={'X-Planner':'1','Content-Type':'application/json'}
   const read=async()=>await (await fetch(url+'/api/plan',{headers})).json()
   const {snapshot,revision}=await read()
-  const ref={packageId:'cs2:game',assetId:'cs2:game:'+'a'.repeat(24),version:'2',
+  const ref={packageId:'pdx_mods:3',assetId:'pdx_mods:3:'+'a'.repeat(24),version:'2',
     packageName:'Sample pack',assetName:'Example 18 floors',siteNumber:12,
     lotCells:{width:8,depth:6},frontageOffsetM:[[-32,-24],[32,-24]]}
   const action={op:'create',kind:'pin',name:'Example tower',points:[[-900,800]],assetRef:ref}
@@ -37,6 +37,19 @@ try{
   const orbit=id=>page.click('[data-orbit="'+id+'"]')
   const card=page.locator('#inspector .pinDetails')
   const hover=page.locator('#buildingTip')
+  // Simulate a local city in the client only. The server stays in demo mode.
+  assert.equal((await fetch(url+'/api/building-preview',{headers})).status,404)
+  const city=await (await fetch(url+'/api/city',{headers})).json()
+  await page.route('**/api/city',r=>r.fulfill({json:{...city,demo:false}}))
+  const images=[]
+  await page.route('**/api/building-preview?*',r=>{
+    images.push(Object.fromEntries(new URL(r.request().url()).searchParams))
+    return r.fulfill({json:{source:'cover'}})
+  })
+  await page.route('**/api/cover?*',r=>{
+    images.push(Object.fromEntries(new URL(r.request().url()).searchParams))
+    return r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')})
+  })
   await page.goto(url)
   await act('fitPins')
   await settle()
@@ -46,8 +59,12 @@ try{
     await page.mouse.move(x+dx,y+dy)
     await hover.waitFor()
     assert.match(await hover.innerText(),/Example tower/)
+    await hover.locator('img').waitFor()
+    assert.equal(await hover.locator('figcaption').innerText(),'Package cover')
     await page.mouse.click(x+dx,y+dy)
     await card.waitFor()
+    await card.locator('figure img').waitFor()
+    assert.equal(await card.locator('figure img').getAttribute('alt'),'Package cover · Sample pack')
     assert.match(await card.innerText(),/8 × 6 cells/)
     assert.match(await card.innerText(),/Example 18 floors/)
     await page.keyboard.press('Escape')
@@ -83,6 +100,7 @@ try{
   await settle()
   assert.equal(await card.isVisible(),false)
   assert.equal((await read()).revision,revision+1)
+  assert.deepEqual(images,[{id:ref.packageId,version:ref.version,assetId:ref.assetId},{id:ref.packageId,version:ref.version}])
   assert.deepEqual(errors,[])
   console.log('Passed parcel, facade, overhead, hidden plans, fit and layer controls.')
 }finally{

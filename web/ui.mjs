@@ -1,4 +1,4 @@
-import {pinDetails,pinLayer} from './pins.mjs'
+import {pinDetails,pinLayer,showArtwork} from './pins.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildingForm,buildingResults} from './explore.mjs'
 import {auditForm} from './audit.mjs'
@@ -48,6 +48,7 @@ function layerReport(c){
     '<p>Zero means no matching records were read. Unknown means the snapshot lacks that information. These counts exclude plans and temporary route imports.</p></details>'
 }
 export function sidebar(s){
+  s.closeMemberArt?.()
   const all=s.plan.features.filter(display),count=key=>all.filter(f=>f.status===key).length,pending=count('review')
   $('#tabs').innerHTML=['Layers','Transit','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
   $('#revision').textContent='Revision '+s.plan.revision+'  ·  '+s.city.roads.toLocaleString()+' roads  ·  '+s.city.rails.toLocaleString()+' rails'
@@ -231,6 +232,7 @@ export function inspect(f,s){
     (route?auditForm(f):'')+
     (f.kind==='area'?b('survey','scan','Survey this area','outline')+(!s.city.demo?siteForm():''):'')+
     '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
+  if(f.assetRef)showArtwork(s)
 }
 export function gradePanel(a){
   const el=$('#estimate')

@@ -115,6 +115,8 @@ async function openCity(){
   loading=true
   try{
     const {city,plan,views}=await session.open()
+    s.closeMemberArt?.()
+    hover.reset()
     remember()
     Object.assign(s,{city,plan,views,comparison:null,isolate:null,members:null,inventory:null,query:'',filter:''})
     map.init()
@@ -131,7 +133,8 @@ async function poll(){
   try{
     if(!s.city)return await openCity()
     const generation=watchGeneration
-    const {revision,snapshot,watch}=await session.status()
+    const {revision,snapshot,watch,inventoryStamp}=await session.status()
+    hover.inventory(inventoryStamp)
     if(!changingWatch&&generation===watchGeneration)s.watch=watch
     if(loading||busy||drag||$('#handoff').open||$('#updates').open)return
     if(snapshot!==s.city.id||revision!==s.plan.revision){

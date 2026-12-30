@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateRawSync, crc32 } from 'node:zlib';
-import { readThumbnail, scanInventory } from './index.mjs';
+import { readBuildingPreview, readThumbnail, scanInventory } from './index.mjs';
 
 const member=(sourceId,opts={})=>({sourceId,source:'pdx_mods',isEnabled:true,...opts});
 const item=(id,opts={})=>({id,source:'pdx_mods',version:'1',displayName:'Example '+id,...opts});
@@ -25,7 +25,8 @@ async function setup(t,mods,items,overrides={}) {
       await writeFile(p,content);
     },
     scan:opts=>scanInventory({gameRoot,...opts}),
-    preview:id=>readThumbnail({gameRoot,id})
+    preview:(id,version)=>readThumbnail({gameRoot,id,version}),
+    picture:options=>readBuildingPreview({gameRoot,...options})
   };
 }
 
@@ -199,6 +200,48 @@ test('gives partial results on malformed, corrupt or compressed over-budget arch
     assert.deepEqual(p.assets,[]);
   }
 });
+
+test('building preview requires enabled version, exact prefab and a unique active icon CID',async t=>{
+  const {put,picture,scan,preview}=await setup(t,[member('1')],[item('1')])
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+  const cid='a'.repeat(32)
+  const ui={$type:'Game.Prefabs.UIObject, Game',active:true,m_Icon:'assetdb://global/'+cid}
+  const prefab=JSON.stringify({...JSON.parse(textAsset),components:{$rcontent:[ui]}})
+  const entries=[['A.Prefab',prefab,8],['B.Prefab',textAsset],['art.png',png,8],['art.png.cid',cid]]
+  await put('1_1','mill.cok',zip(entries))
+  await put('1_1','.metadata/thumbnail.png',png)
+  const [p]=(await scan({includeAssets:true})).packages
+  const options={packageId:p.id,version:p.version}
+  assert.equal(await preview(p.id,'2'),null)
+  assert.equal((await preview(p.id,'1')).mimeType,'image/png')
+  const assets=p.assets.map(a=>({...options,assetId:a.id}))
+  const pictures=await Promise.all(assets.map(picture))
+  assert.equal(pictures.filter(v=>v.image===null).length,1)
+  const linked=assets[pictures.findIndex(v=>v.image)]
+  assert.deepEqual((await picture(linked)).image.bytes,png)
+  assert.equal(await picture({...linked,version:'2'}),null)
+  assert.equal(await picture({...linked,assetId:p.id+':'+'1'.repeat(24)}),null)
+  await put('1_1','mill.cok',zip([...entries,['other.png.cid',cid]]))
+  assert.equal((await picture(linked)).image,null)
+})
+
+test('a large pack resolves an icon after 256 links and drops ambiguous results when its directory changes',async t=>{
+  const {put,picture,scan}=await setup(t,[member('1')],[item('1')])
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+  const cid='a'.repeat(32)
+  const ui={$type:'Game.Prefabs.UIObject, Game',active:true,m_Icon:'assetdb://global/'+cid}
+  const prefab=JSON.stringify({...JSON.parse(textAsset),components:{$rcontent:[ui]}})
+  const entries=[['A.Prefab',prefab],...Array.from({length:270},(_,i)=>[i+'.png.cid',String(i).padStart(32,'0')]),
+    ['art.png',png],['art.png.cid',cid.toUpperCase(),8]]
+  await put('1_1','collection.cok',zip(entries))
+  const [p]=(await scan({includeAssets:true})).packages
+  const ref={packageId:p.id,version:p.version,assetId:p.assets[0].id}
+  assert.deepEqual((await picture(ref)).image.bytes,png)
+  assert.equal((await picture(ref)).image.mimeType,'image/png')
+  entries[1][1]=cid
+  await put('1_1','collection.cok',zip(entries))
+  assert.equal((await picture(ref)).image,null)
+})
 
 test('previews only a selected local raster, detects MIME and strips metadata',async t=>{
   const {put,preview}=await setup(t,[member('1'),member('2')],[item('1'),item('2')]);

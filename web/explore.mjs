@@ -2,6 +2,8 @@ import {button as b,esc,$,panel} from './ui.mjs'
 import {evidenceLine} from './services.mjs'
 import {facetLabel,mountBuildingFilters,mountTagEditor} from './building-filters.mjs'
 import {api as companion} from './host.mjs'
+import {picture,observeArt} from './art.mjs'
+import {memberRef} from '/asset-pin.mjs'
 
 const options=(items,key)=>items.map(([v,t])=>'<option value="'+v+'" '+(key===v?'selected':'')+'>'+t+'</option>').join('')
 export function buildingForm(s){
@@ -15,11 +17,13 @@ export function buildingForm(s){
     '<p>Search words rank matches. Selected filters are required. Check unlocks and placement in game.</p><div id="members"></div>'
 }
 export function buildingResults(s){
+  s.closeMemberArt?.()
   const box=$('#members')
   if(!box)return
   const form=$('#memberSearch')
   if(!form.filtersUI){
     const dirty=()=>{
+      s.closeMemberArt?.()
       s.members=null
       s.memberPending=false
       s.memberError='Filters changed. Find buildings to refresh.'
@@ -40,6 +44,7 @@ export function buildingResults(s){
     (warnings.length?'<details><summary>Scan notes</summary><small>'+esc(warnings.join(', '))+'</small></details>':'')+
     '<div class="row">'+(offset?b('members-'+Math.max(0,offset-limit),null,'Previous'):'')+
     (nextOffset!=null?b('members-'+nextOffset,null,'Next'):'')+'</div>'+
+    (matches.length?'<label class="row"><input type="checkbox" data-previews '+(s.memberArt?'checked':'')+'> Show previews</label>':'')+
     matches.map((a,i)=>'<article class="tile"><b>'+esc(a.facets.displayName||a.name)+'</b><small>'+
     esc([a.packageName,a.facets.zoneName].filter(Boolean).join(' · '))+'</small>'+
     (facetLabel(a.facets)?'<small>'+esc(facetLabel(a.facets))+'</small>':'')+
@@ -49,6 +54,23 @@ export function buildingResults(s){
     (a.reviewExcerpt?'<p>'+esc(a.reviewExcerpt)+'</p>':'')+
     '<details><summary>Prefab details</summary><small>'+esc(a.name)+'</small><small>'+esc(a.packageId)+' · v'+esc(a.version)+'</small><small>'+esc(a.assetId)+'</small></details>'+
     b('memberPin-'+i,'map-pin','Mark candidate','outline')+'</article>').join('')
+  const toggle=box.querySelector('[data-previews]')
+  if(toggle){
+    let stop
+    s.closeMemberArt=()=>{
+      stop?.()
+      s.refreshMemberArt=s.closeMemberArt=null
+    }
+    s.refreshMemberArt=()=>{
+      stop?.()
+      box.querySelectorAll('figure.pinArt').forEach(el=>el.remove())
+      if(!s.memberArt||!box.isConnected)return
+      box.querySelectorAll('article.tile').forEach(el=>el.insertAdjacentHTML('afterbegin',picture))
+      stop=observeArt(box,matches.map(a=>memberRef(a)))
+    }
+    toggle.onchange=()=>{s.memberArt=toggle.checked;s.refreshMemberArt()}
+    s.refreshMemberArt()
+  }
   box.querySelectorAll('article.tile').forEach((el,i)=>{
     const a=matches[i]
     mountTagEditor(el,a,{snapshot:s.city.id,manualTags:a.facets.manualTags,onSave:tags=>{

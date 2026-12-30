@@ -30,6 +30,8 @@ Merge the returned `nextShuffle` into the same geometry and preference inputs. I
 
 ## Review
 
+In **Assets → Buildings**, turn on **Show previews** to browse visible matches without losing your filters or edits. For downloaded packs the planner checks the enabled version and exact building. **Building preview** is its linked icon. **Package cover** can represent a whole collection. An unavailable picture does not rule out a candidate. The same labels appear on saved pins. Local artwork stays out of the plan.
+
 Use **Fit building pins** in Layers or Plans to frame the full parcels. In the flat view, zoom in and select anywhere inside a drawn parcel. In perspective or orthographic view, point at a roof or facade to inspect the corresponding pin. The gold edge marks proposed frontage only where a direction was supplied. Heights are schematic and parcel bounds describe the declared lot. Verify the actual structure in game.
 
 Use **Copy IDs** in the inspector for the exact package, version and member identity. Hiding the building pin layer also removes these targets from map selection.

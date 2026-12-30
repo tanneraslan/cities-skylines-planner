@@ -1,11 +1,17 @@
 import {footprint,pinTerrain,pinEnvelope} from '/asset-pin.mjs'
+import {sharedArt as cache,renderArt,picture} from './art.mjs'
 import {$,button,esc} from './controls.mjs'
 
 const lot=a=>a.lotCells?a.lotCells.width+' × '+a.lotCells.depth+' cells':'Lot unknown'
+export function showArtwork(s){
+  const feature=s.plan.features.find(f=>f.id===s.selection)
+  const el=$('#inspector .pinArt')
+  if(el&&feature?.assetRef&&!s.city.demo)renderArt(el,feature.assetRef,cache)
+}
 export function pinDetails(f,s){
   const a=f.assetRef,ground=pinTerrain(s.city,f)
   const info=ground&&!ground.unknown?ground.relief.toFixed(1)+' m relief'+(ground.wet?' · Water detected':''):'Terrain unverified'
-  return '<div class="pinDetails"><div class="pinMeta"><b>'+lot(a)+'</b><span>'+info+'</span></div>'+
+  return '<div class="pinDetails">'+(s.city.demo?'':picture)+'<div class="pinMeta"><b>'+lot(a)+'</b><span>'+info+'</span></div>'+
     '<strong>'+esc(a.assetName)+'</strong><p>'+esc(a.packageName)+' · v'+esc(a.version)+'</p>'+
     '<small>'+(a.frontageOffsetM?'Gold marks the proposed frontage. ':a.lotCells?'Unrotated lot estimate. ':'')+
     (s.orbiting?'Height is schematic. ':'')+'Verify placement and access in game.</small>'+
@@ -77,7 +83,7 @@ export function drawBuildingPins(ctx,state,screen,entries){
 
 export function pinHover(s,map){
   const card=$('#buildingTip')
-  let timer,candidate
+  let timer,candidate,stamp
   const clear=()=>{
     clearTimeout(timer)
     candidate=null
@@ -94,7 +100,7 @@ export function pinHover(s,map){
     timer=setTimeout(()=>{
       if(candidate!==f||map.hitPin(p)?.pin!==f)return clear()
       s.hoverPin=f.id;map.redraw()
-      card.innerHTML='<section><strong>'+esc(f.name)+'</strong><b>'+lot(f.assetRef)+'</b>'+
+      card.innerHTML=(s.city.demo?'':picture)+'<section><strong>'+esc(f.name)+'</strong><b>'+lot(f.assetRef)+'</b>'+
         (f.note?'<small>'+esc(f.note.slice(0,95))+'</small>':'')+
         (f.reason?'<p>'+esc(f.reason.slice(0,220))+'</p>':'')+'</section>'
       card.hidden=false
@@ -111,9 +117,22 @@ export function pinHover(s,map){
       })
       const {x,y}=candidates.sort((a,b)=>a.score-b.score)[0]
       card.style.left=x+'px';card.style.top=y+'px'
+      if(!s.city.demo)renderArt(card.querySelector('figure'),f.assetRef,cache)
     },180)
   }
+  function reset(){
+    clear();cache.clear()
+  }
+  function invalidate(){
+    reset()
+    s.refreshMemberArt?.()
+    if(s.city&&s.plan)showArtwork(s)
+  }
   window.addEventListener('blur',clear)
-  window.addEventListener('pagehide',clear)
-  return {clear,move}
+  window.addEventListener('pagehide',reset)
+  window.addEventListener('pageshow',e=>{if(e.persisted)invalidate()})
+  return {clear,move,reset,invalidate,inventory(next){
+    if(stamp!==undefined&&next!==stamp)invalidate()
+    stamp=next
+  }}
 }

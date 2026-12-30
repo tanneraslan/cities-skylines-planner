@@ -4,6 +4,8 @@ import { open } from 'node:fs/promises';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 
+import { rasterPreview } from './preview.mjs';
+
 const MAX_DIRECTORY = 16 * 1024 * 1024;
 const MAX_COMPRESSED_PREFAB = 2 * 1024 * 1024;
 const SAMPLE = 2048;
@@ -135,6 +137,58 @@ async function read(file, offset, length) {
 // stored prefab. A single region pack can include gigabytes of textures.
 const memberId=(id,archive,name)=>id+':'+createHash('sha256').update(JSON.stringify([id,archive,name])).digest('hex').slice(0,24)
 
+// Only exact member identities may resolve artwork. The image reference is
+// the active UI component's content ID, not an inference from its filename.
+// Regional collections can contain hundreds of icons. Read their tiny ID
+// links once, in bounded batches. Cache only numeric indices into a verified
+// directory, never file handles, buffers or the images themselves.
+const iconTables=new Map()
+async function iconIndex(entries,load,stamp){
+  if(iconTables.has(stamp))return iconTables.get(stamp)
+  const links=[]
+  for(let i=0;i<entries.length;i++){
+    const e=entries[i]
+    if(e.plain===32&&/\.(png|jpe?g)\.cid$/i.test(e.name))links.push(i)
+  }
+  if(links.length>2048)return null
+  const table=new Map()
+  for(let i=0;i<links.length;i+=8){
+    const batch=links.slice(i,i+8)
+    const ids=await Promise.all(batch.map(async j=>(await load(entries[j],128)).toString('utf8').toLowerCase()))
+    ids.forEach((cid,k)=>{
+      if(/^[a-f0-9]{32}$/.test(cid))table.set(cid,table.has(cid)?null:batch[k])
+    })
+  }
+  if(iconTables.size>=12)iconTables.delete(iconTables.keys().next().value)
+  iconTables.set(stamp,table)
+  return table
+}
+async function iconFor(entries,load,id,archive,assetId,stamp){
+  const matches=entries.filter(e=>/\.Prefab$/i.test(e.name)&&memberId(id,archive,e.name)===assetId)
+  if(matches.length!==1)return null
+  const raw=await load(matches[0],MAX_COMPRESSED_PREFAB)
+  const building=readBuildingHeader(raw.subarray(0,SAMPLE),raw.subarray(-SAMPLE))
+  if(!building)return null
+  const fallback={building,image:null}
+  if(building.encoding!=='text')return fallback
+  try{
+    // CS II's text notation includes scalar references before quoted values.
+    const root=JSON.parse(raw.toString('utf8').trimStart().replace(/([:,\[]\s*)\$fstrref:(?=")/g,'$1'))
+    if(!/^(?:\d+\|)?Game\.Prefabs\.BuildingPrefab, Game$/.test(root.$type))return fallback
+    const components=root.components?.$rcontent
+    const ui=components?.filter(c=>c?.active===true&&/^(?:\d+\|)?Game\.Prefabs\.UIObject, Game$/.test(c.$type))
+    const cid=ui?.length===1&&/^assetdb:\/\/global\/([0-9a-f]{32})$/i.exec(ui[0].m_Icon)?.[1]
+    if(!cid)return fallback
+    const index=(await iconIndex(entries,load,stamp))?.get(cid.toLowerCase())
+    if(index==null)return fallback
+    const match=entries[index].name.slice(0,-4)
+    const pictures=entries.filter(e=>e.name===match)
+    if(pictures.length!==1)return fallback
+    return {building,image:rasterPreview(await load(pictures[0],4*1024**2))}
+  }catch{return fallback}
+}
+
+export const archiveStamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs].join('|')
 export function archiveReader(f,offset){
   async function dataOffset({local,key,method,bytes}){
     const h=await read(f,local,30+key.length)
@@ -156,7 +210,7 @@ export function archiveReader(f,offset){
   return {dataOffset,contents}
 }
 
-export async function buildingAssets(filename, id, archiveName, collectIdentities=false) {
+export async function buildingAssets(filename, id, archiveName, collectIdentities=false, previewId=null) {
   const f = await open(filename, 'r');
   try {
     const before=await f.stat();
@@ -188,8 +242,8 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
       const next = extraEnd + dir.readUInt16LE(pos + 32);
       if (next > dir.length) throw Error('Invalid directory bounds');
       const name = dir.toString('utf8', start, nameEnd);
-      if (/\.(SaveGameMetadata|SaveGameData|MapMetadata)$/i.test(name)) return {assets:[], limited:false};
-      if (/\.Prefab(?:\.cid)?$/i.test(name)) {
+      if (/\.(SaveGameMetadata|SaveGameData|MapMetadata)$/i.test(name)) return previewId?null:{assets:[], limited:false};
+      if (/\.Prefab$/i.test(name) || (previewId ? /\.(png|jpe?g)(\.cid)?$/i : /\.Prefab\.cid$/i).test(name)) {
         let local = dir.readUInt32LE(pos + 42);
         const bytes = dir.readUInt32LE(pos + 20), plain = dir.readUInt32LE(pos + 24);
         const method = dir.readUInt16LE(pos + 10);
@@ -205,12 +259,18 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
           }
         }
         if (dir.readUInt16LE(pos + 8) & 1 || ![0,8].includes(method) || local >= offset ||
-            (method===0 && bytes!==plain) || (method===8 && Math.max(bytes,plain) > MAX_COMPRESSED_PREFAB)) limited=true;
+            (method===0 && bytes!==plain) || (method===8 && Math.max(bytes,plain) > (previewId?4194304:MAX_COMPRESSED_PREFAB))) limited=true;
         else entries.push({name,local,bytes,plain,method,key:dir.subarray(start,nameEnd),crc:dir.readUInt32LE(pos+16)});
       }
       pos=next;
     }
     const {dataOffset,contents}=archiveReader(f,offset)
+    if(previewId){
+      if(limited)return null
+      const result=await iconFor(entries,contents,id,archiveName,previewId,archiveStamp(before)+'|'+crc32(dir))
+      const after=await f.stat()
+      return archiveStamp(before)===archiveStamp(after)?result:null
+    }
     const seen=new Set(),links=new Map(),zones=new Map()
     for(const e of entries)if(/\.Prefab\.cid$/i.test(e.name))links.set(e.name,e)
     for (const entry of entries) {

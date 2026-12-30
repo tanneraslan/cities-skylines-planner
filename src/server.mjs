@@ -16,6 +16,7 @@ import {reviewUpdates} from './plan.mjs'
 import {networkReport} from './network-report.mjs'
 import {siteCandidates} from './sites.mjs'
 import { openWorkspace } from './workspace.mjs'
+import {inventoryStamp,readBuildingPreview,readThumbnail} from '../tools/inventory/index.mjs'
 import { inventory } from './catalog.mjs'
 
 const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml'}
@@ -28,7 +29,7 @@ function staticFile(path){
   if(path==='/building-filters.mjs'||path==='/building-filters.css'||path==='/lot-drawing.mjs')return join(root,'web',path.slice(1))
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
-  if(/^\/(app|map|overlay|ui|style|pins|pin-picking|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
+  if(/^\/(app|map|overlay|ui|style|pins|pin-picking|art|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
   if(/^\/(scene|world-guide|asset-pin|rail-trace|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile|topology))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
@@ -92,7 +93,8 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       const m=readManifest()
       if(path==='/api/agent-view')return ok({shared:getView(m,workspace.state(m))})
       if(path==='/api/extensions')return ok(capabilities())
-      if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch:watch?.state()??null})
+      if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch:watch?.state()??null,
+        inventoryStamp:m.demo?null:await inventoryStamp()})
       if(path==='/api/scene'||path==='/api/world-guide'){
         const plan=workspace.state(m)
         if(path==='/api/scene')return ok(buildScene(m,plan))
@@ -144,10 +146,16 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         return ok({revision:p.revision,snapshot:m.id,...gradeCheck(loadCity(m),p.features.find(f=>f.id===url.searchParams.get('id')),{limit})})
       }
       if(path==='/api/city')return ok(publicInfo(m))
+      if(path==='/api/building-preview'){
+        if(m.demo)return send(404,{error:'Demo mode has no local inventory.'})
+        const q=url.searchParams
+        const result=await readBuildingPreview({packageId:q.get('id'),version:q.get('version'),assetId:q.get('assetId')})
+        if(!result)return ok({source:'unavailable'})
+        return result.image?ok(result.image.bytes,result.image.mimeType):ok({source:'cover'})
+      }
       if(path==='/api/cover'){
         if(m.demo)return send(404,{error:'Demo mode has no local inventory.'})
-        const {readThumbnail}=await import('../tools/inventory/index.mjs')
-        const thumb=await readThumbnail({id:url.searchParams.get('id')})
+        const thumb=await readThumbnail({id:url.searchParams.get('id'),version:url.searchParams.get('version')??undefined})
         if(!thumb)return send(404,{error:'No verified local cover.'})
         return ok(thumb.bytes,thumb.mimeType)
       }

@@ -19,6 +19,8 @@ export function saveJson(name,doc){
   saveFile(name,new Blob([JSON.stringify(doc)],{type:'application/json'}))
 }
 export function copyText(value){return navigator.clipboard.writeText(value)}
+export const createImageURL=blob=>URL.createObjectURL(blob)
+export const releaseImageURL=url=>URL.revokeObjectURL(url)
 export function showImage(img,blob){
   const url=URL.createObjectURL(blob)
   img.onload=img.onerror=()=>URL.revokeObjectURL(url)
