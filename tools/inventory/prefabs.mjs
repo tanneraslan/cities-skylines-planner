@@ -12,10 +12,63 @@ const MAX_PREFAB_READ = 32 * 1024 * 1024;
 const clean = s => s?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 180);
 const binaryTag = s => Buffer.from(s, 'utf16le');
 
+// Determine the actual zone the prefab links to. Residential zones with
+// retail in their ZoneProperties are mixed, even with "Low" in the asset ID.
+function zoneUse(b,name){
+  let area,office,shops=false
+  if(b[0]===2){
+    const field=(key,kind)=>{
+      const bytes=binaryTag(key)
+      const k=b.lastIndexOf(bytes)
+      if(k<6||b[k-6]!==kind||b[k-5]!==1||b.readUInt32LE(k-4)!==key.length)return
+      return b[k+bytes.length]
+    }
+    area=field('m_AreaType',0x1d)
+    office=field('m_Office',0x2b)
+  }else{
+    const s=b.toString('utf8')
+    area=Number(s.match(/"m_AreaType"\s*:\s*(\d+)/)?.[1])
+    office=/"m_Office"\s*:\s*true/.test(s)
+    shops=/"m_AllowedSold"\s*:\s*\{[^}]*"\$rlength"\s*:\s*[1-9]/.test(s)
+  }
+  if(area===1)return shops||/\bmixed\b/i.test(name)?'mixed':'residential'
+  if(area===2)return 'commercial'
+  if(area===3)return office?'office':'industrial'
+}
+// BuildingAccessType on Game.Prefabs.BuildingPrefab. Ignore future values
+// rather than treating an unknown access requirement as front-only.
+export const accessNames=['Front','LeftCorner','RightCorner','LeftAndRightCorner','LeftAndBackCorner',
+  'RightAndBackCorner','FrontAndBack','All','OnRoad','OnRoadArea'];
+
+// Inspect only the same bounded header we already read. An unknown component
+// list must never turn a facility into a row candidate by default.
+function buildingRole(head,encoding){
+  const binary=encoding==='binary'
+  const data=binary?head.toString('latin1').replace(/\0/g,''):head.toString('utf8')
+  if(/Game\.Prefabs\.(?:CityServiceBuilding|ServiceObject|ServiceCoverage|ServiceUpgrade|BuildingExtension|TransportStation|PoliceStation|FireStation|School|PowerPlant|Hospital|ParkingFacility|WaterPumpingStation|SewageOutlet),/.test(data))
+    return {role:'service'}
+  if(data.includes('Game.Prefabs.SignatureBuilding,'))return {role:'signature'}
+  const component=name=>{
+    const ix=data.indexOf('Game.Prefabs.'+name+',')
+    if(ix<0)return ''
+    const text=data.slice(ix+13,ix+900).split(/Game\.Prefabs\./)[0]
+    return (binary?/active\x01/:/"active"\s*:\s*true/).test(text.slice(0,175))?text:''
+  }
+  const spawn=component('SpawnableBuilding')
+  const zoneId=spawn.match(/m_ZoneType.{0,36}?CID:([a-f0-9]{32})/is)?.[1]?.toLowerCase()
+  const zoneGuid=spawn.match(/m_ZoneType.{0,36}?UnityGUID:([a-f0-9]{32})/is)?.[1]?.toLowerCase()
+  const props=component('BuildingProperties')
+  const homes=Number(props.match(/"m_ResidentialProperties"\s*:\s*(\d+)/)?.[1])>0
+  const shops=/"m_AllowedSold"\s*:\s*\{[^}]*"\$rlength"\s*:\s*[1-9]/.test(props)
+  if(!spawn&&!homes&&!shops)return {}
+  return {role:spawn?'spawnable':'property',...(zoneId?{zoneId}:{}),...(zoneGuid?{zoneGuid}:{}),
+    ...(homes||shops?{propertyUse:homes&&shops?'mixed':homes?'residential':'commercial'}:{})}
+}
+
 // A prefab file may contain Game's text notation (which permits non-JSON
 // scalar literals) or tagged binary strings. Only inspect root fields.
 function readHeader(head, tail) {
-  let name, type, width, depth, encoding;
+  let name, type, width, depth, encoding, access;
   if (head[0] === 2 && head[6] === 1 && head.length >= 11) {
     const chars = head.readUInt32LE(7);
     if (!chars || chars > 180) return null;
@@ -35,6 +88,10 @@ function readHeader(head, tail) {
     };
     width = number('m_LotWidth');
     depth = number('m_LotDepth');
+    const marker=binaryTag('m_AccessType'),at=tail.lastIndexOf(marker),value=at+marker.length;
+    if(at>=6&&tail[at-6]===0x1d&&tail[at-5]===1&&tail.readUInt32LE(at-4)===marker.length/2&&
+       tail.lastIndexOf(binaryTag('m_LotWidth'))===value+14&&tail.readUInt32LE(value+4)===0)
+      access=accessNames[tail.readUInt32LE(value)];
     encoding = 'binary';
   } else {
     const json = head.toString('utf8').trimStart().split(/"components"\s*:/)[0];
@@ -46,6 +103,8 @@ function readHeader(head, tail) {
     const fields = tail.toString('utf8');
     width = Number(/"m_LotWidth"\s*:\s*(\d+)\s*[,}]/.exec(fields)?.[1]);
     depth = Number(/"m_LotDepth"\s*:\s*(\d+)\s*[,}]/.exec(fields)?.[1]);
+    const code=/"m_AccessType"\s*:\s*(\d+)\s*,\s*"m_LotWidth"\s*:\s*\d+\s*,\s*"m_LotDepth"\s*:\s*\d+\s*}\s*$/.exec(fields)?.[1];
+    access=accessNames[Number(code)];
     encoding = 'text';
   }
   if (!/^Game\.Prefabs\.[A-Za-z0-9_]+Prefab$/.test(type) || !clean(name)) return null;
@@ -54,7 +113,7 @@ function readHeader(head, tail) {
     return {type:type.slice('Game.Prefabs.'.length),name};
   const lotCells = [width, depth].every(n => Number.isInteger(n) && n > 0 && n < 1024)
     ? {width, depth} : null;
-  return {type: 'BuildingPrefab', name: clean(name), lotCells, encoding};
+  return {type: 'BuildingPrefab', name: clean(name), lotCells, encoding, ...(access?{access}:{}),...buildingRole(head,encoding)};
 }
 export function readBuildingHeader(head,tail) {
   const asset=readHeader(head,tail);
@@ -74,6 +133,29 @@ async function read(file, offset, length) {
 
 // Use central-directory offsets to read only a small prefix and suffix of a
 // stored prefab. A single region pack can include gigabytes of textures.
+const memberId=(id,archive,name)=>id+':'+createHash('sha256').update(JSON.stringify([id,archive,name])).digest('hex').slice(0,24)
+
+export function archiveReader(f,offset){
+  async function dataOffset({local,key,method,bytes}){
+    const h=await read(f,local,30+key.length)
+    if(h.readUInt32LE(0)!==0x04034b50 || h.readUInt16LE(8)!==method || h.readUInt16LE(6)&1 ||
+        h.readUInt16LE(26)!==key.length || !h.subarray(30).equals(key)) throw Error('Invalid entry')
+    const data=local+30+key.length+h.readUInt16LE(28)
+    if(data+bytes>offset)throw Error('Invalid payload bounds')
+    return data
+  }
+  async function contents(entry,max){
+    const {bytes,plain,method,crc}=entry
+    if(Math.max(bytes,plain)>max)throw Error('Member exceeds preview limit')
+    const data=await dataOffset(entry)
+    const raw=await read(f,data,bytes)
+    const b=method===0?raw:inflateRawSync(raw,{maxOutputLength:Math.max(1,plain)})
+    if(b.length!==plain||crc32(b)!==crc)throw Error('Size or CRC mismatch')
+    return b
+  }
+  return {dataOffset,contents}
+}
+
 export async function buildingAssets(filename, id, archiveName, collectIdentities=false) {
   const f = await open(filename, 'r');
   try {
@@ -107,7 +189,7 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
       if (next > dir.length) throw Error('Invalid directory bounds');
       const name = dir.toString('utf8', start, nameEnd);
       if (/\.(SaveGameMetadata|SaveGameData|MapMetadata)$/i.test(name)) return {assets:[], limited:false};
-      if (/\.Prefab$/i.test(name)) {
+      if (/\.Prefab(?:\.cid)?$/i.test(name)) {
         let local = dir.readUInt32LE(pos + 42);
         const bytes = dir.readUInt32LE(pos + 20), plain = dir.readUInt32LE(pos + 24);
         const method = dir.readUInt16LE(pos + 10);
@@ -128,33 +210,41 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
       }
       pos=next;
     }
-    const seen=new Set();
-    for (const {name,local,bytes,plain,method,key,crc} of entries) {
+    const {dataOffset,contents}=archiveReader(f,offset)
+    const seen=new Set(),links=new Map(),zones=new Map()
+    for(const e of entries)if(/\.Prefab\.cid$/i.test(e.name))links.set(e.name,e)
+    for (const entry of entries) {
+      const {name,bytes,plain,method,key}=entry
       if(seen.has(name)) throw Error('Duplicate prefab');
       seen.add(name);
+      if(links.has(name))continue
       consumed += key.length + (method === 0 ? Math.min(2*SAMPLE,bytes) : Math.max(plain,bytes));
       if (consumed > MAX_PREFAB_READ) { limited=true; break; }
-      const h=await read(f,local,30+key.length);
-      if (h.readUInt32LE(0)!==0x04034b50 || h.readUInt16LE(8)!==method || h.readUInt16LE(6)&1 ||
-          h.readUInt16LE(26)!==key.length || !h.subarray(30).equals(key)) throw Error('Invalid entry');
-      const data=local+30+h.readUInt16LE(26)+h.readUInt16LE(28);
-      if(data+bytes > offset) throw Error('Invalid payload bounds');
       let head,tail;
       if(method===0 && bytes>2*SAMPLE) {
+        const data=await dataOffset(entry)
         head=await read(f,data,Math.min(bytes,SAMPLE));
         tail=bytes <= SAMPLE ? head : await read(f,data+bytes-SAMPLE,SAMPLE);
       } else {
-        const raw=await read(f,data,bytes);
-        const b=method===0 ? raw : inflateRawSync(raw,{maxOutputLength:Math.max(1,plain)});
-        if (b.length!==plain || crc32(b)!==crc) throw Error('Size or CRC mismatch');
+        const b=await contents(entry,MAX_COMPRESSED_PREFAB)
         head=b.subarray(0,SAMPLE);tail=b.subarray(-SAMPLE);
       }
       const asset=readHeader(head,tail);
       if (asset?.type==='BuildingPrefab') {
-        const key=createHash('sha256').update(JSON.stringify([id,archiveName,name])).digest('hex').slice(0,24);
-        assets.push({id:id+':'+key,...asset,placementVerified:false});
+        assets.push({id:memberId(id,archiveName,name),...asset,placementVerified:false});
+      } else if(asset?.type==='ZonePrefab'&&links.has(name+'.cid')&&zones.size<256&&plain<=131072){
+        const cid=(await contents(links.get(name+'.cid'),128)).toString('ascii').toLowerCase()
+        if(/^[a-f0-9]{32}$/.test(cid)){
+          const b=await contents(entry,131072)
+          const zone={zoneName:asset.name,zoneUse:zoneUse(b,asset.name)}
+          if(zone.zoneUse==='residential'&&/"m_ScaleResidentials"\s*:\s*false\s*,\s*"m_ResidentialProperties"\s*:\s*1\s*,/.test(b.toString('utf8')))zone.singleHome=true
+          Object.assign(asset,zone,{zoneId:cid})
+          zones.set(cid,zones.has(cid)?null:zone)
+        }
+        if(collectIdentities)identities.push(asset)
       } else if (collectIdentities && asset) identities.push(asset);
     }
+    for(const a of assets)if(a.zoneId&&zones.get(a.zoneId))Object.assign(a,zones.get(a.zoneId))
     const after=await f.stat();
     if(before.size!==after.size || before.mtimeMs!==after.mtimeMs) throw Error('Archive changed during read');
     return {assets,limited,...(collectIdentities?{identities}:{})};

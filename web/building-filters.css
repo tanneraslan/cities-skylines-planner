@@ -1,0 +1,28 @@
+.buildingFilters,.assetTagEditor{min-width:0;margin:9px 0 6px;color:var(--ink);font-size:13px}
+.buildingFilters summary,.assetTagEditor summary{cursor:pointer;font-weight:600;color:var(--green);overflow-wrap:anywhere}
+.buildingFilters>summary{padding:7px 9px;background:#e7f1ec;border-radius:7px}
+.bf-wrap{padding:7px 0 9px;border-bottom:1px solid var(--border)}
+.bf-selects{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(116px,100%),1fr));gap:6px}
+.bf-selects label{font-size:12px;min-width:0;margin:0}
+.bf-wrap select,.bf-wrap input,.assetTagEditor input{min-width:0;padding:6px;font-size:13px}
+.bf-wrap small,.assetTagEditor small{font-size:11px;color:var(--sub);display:block;margin:4px 0;overflow-wrap:anywhere}
+.bf-wrap [data-list]{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(208px,100%),1fr))}
+.bf-scroll{max-height:126px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:7px;background:white;margin:5px 0}
+.bf-wrap .bf-scroll button{display:flex;justify-content:space-between;width:100%;text-align:left;font-weight:400;padding:4px 8px;gap:7px;font-size:12px;line-height:1.4}
+.bf-scroll span{overflow-wrap:anywhere}
+.bf-scroll small{font-variant-numeric:tabular-nums;margin:0;flex:none}
+.bf-chips{display:flex;gap:4px;flex-wrap:wrap}
+.bf-selection{display:flex;align-items:center;gap:6px;margin:5px 0}
+.bf-selection .bf-chip{display:block;flex:1;font-size:12px;text-align:left;overflow-wrap:anywhere;line-height:1.4;padding:5px 8px}
+.bf-selection [data-weight]{width:56px;flex:none}
+.bf-scroll em{display:block;font-size:11px;font-style:normal;color:var(--sub)}
+.bf-wrap .bf-scroll button:hover{background:#e4f2eb;color:#0f544c}
+.bf-wrap [data-bf-search]{width:100%;margin-top:6px}
+.bf-chips button{font-size:12px;overflow-wrap:anywhere;padding:4px 7px}
+.bf-chip,.assetTagEditor button{background:#e7f1ec;color:var(--green)}
+.assetTagEditor button{padding:4px 7px;font-size:12px}
+.assetTagEditor[open]{padding:5px 0}
+.bf-wrap .bf-scroll button:focus-visible,.bf-wrap .bf-chip:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+#members article details summary{cursor:pointer}
+#members article details small{display:block;overflow-wrap:anywhere}
+.bf-selects select{width:100%;max-width:100%}

@@ -76,6 +76,15 @@ export async function readThumbnail({id,gameRoot}={}) {
     return file ? rasterPreview(await boundedFile(dir,file.name,4*1024**2)) : null;
   } catch { return null; }
 }
+export async function inventoryStamp(gameRoot){
+  if(!gameRoot&&process.platform!=='win32')return null
+  const root=path.resolve(gameRoot??defaultGameRoot(),'.cache','Mods')
+  return (await Promise.all(['playset_config.json','pdx_mods','pdx_mods_cache.json'].map(async name=>{
+    const s=await lstat(path.join(root,name)).catch(()=>null)
+    return s?[s.ino,s.size,s.mtimeMs,s.ctimeMs].join(':'):'-'
+  }))).join('|')
+}
+
 async function payload(dir) {
   const files=[], archives=[];
   let truncated=false, thumbnail=false, budget=5000;
@@ -177,6 +186,7 @@ export async function scanInventory({gameRoot=defaultGameRoot(),query='',include
   }
 
   const packages=[];
+  const zoneRefs=new Map()
   const census=originEvidence && includeAssets ? evidenceIndex(prefabs,places) : null;
   let archiveBudget=2048,headerBudget=250000;
   for (const pkg of records) {
@@ -200,6 +210,11 @@ export async function scanInventory({gameRoot=defaultGameRoot(),query='',include
             headerBudget-=index.assets.length+(index.identities?.length??0);
             census.collect(pkg.id,index.assets);
             census.collect(pkg.id,index.identities);
+            for(const item of index.identities??[])if(item.type==='ZonePrefab'&&item.zoneId){
+              const old=zoneRefs.get(item.zoneId)
+              if(old===undefined)zoneRefs.set(item.zoneId,item)
+              else if(old?.zoneName!==item.zoneName||old?.zoneUse!==item.zoneUse)zoneRefs.set(item.zoneId,null)
+            }
           }
           if(selected) for(const asset of index.assets)
             pkg.assets.push({...asset,lotCells:asset.lotCells && {...asset.lotCells},referencedBySave:registry?registry.has(asset.name):null});
@@ -217,7 +232,11 @@ export async function scanInventory({gameRoot=defaultGameRoot(),query='',include
   }
   if(census) {
     census.finish();
-    for(const pkg of packages) for(const a of pkg.assets) a.saveEvidence=census.assess(pkg.id,a);
+    for(const pkg of packages) for(const a of pkg.assets){
+      a.saveEvidence=census.assess(pkg.id,a)
+      const zone=zoneRefs.get(a.zoneId)
+      if(zone&&!a.zoneName){a.zoneName=zone.zoneName;a.zoneUse=zone.zoneUse;if(zone.singleHome)a.singleHome=true}
+    }
   }
   const summary={packages:packages.length,buildingPrefabs:packages.reduce((sum,p)=>sum+p.assets.length,0),
     readyForReview:packages.filter(p=>p.readyForReview).length,byStatus:{}};

@@ -81,6 +81,27 @@ function binaryAsset() {
     Buffer.from([23]),string('m_LotWidth'),int(12),Buffer.from([23]),string('m_LotDepth'),int(9)]);
 }
 
+test('a building resolves its zone across archives and a service stays out of automatic rows',async t=>{
+  const f=await setup(t,[member('1')],[item('1')])
+  const cid='a'.repeat(32)
+  const zone=JSON.stringify({$type:'Game.Prefabs.ZonePrefab, Game',name:'Market District',
+    m_AreaType:1,m_AllowedSold:{$rlength:2}})
+  const make=(name,extras=[])=>JSON.stringify({$type:'Game.Prefabs.BuildingPrefab, Game',name,
+    components:[{$type:'Game.Prefabs.SpawnableBuilding, Game',active:true,m_ZoneType:'CID:'+cid},...extras],
+    m_AccessType:1,m_LotWidth:2,m_LotDepth:3})
+  await f.put('1_1','district.cok',zip([['zone.Prefab',zone,8],['zone.Prefab.cid',cid]]))
+  await f.put('1_1','members.cok',zip([['A.Prefab',make('Terrace'),8],
+    ['B.Prefab',make('School',[{$type:'Game.Prefabs.School, Game',active:true}])]]))
+  const {packages}=await f.scan({includeAssets:true,originEvidence:true,prefabs:[],places:[]})
+  const assets=packages[0].assets
+  const terrace=assets.find(a=>a.name==='Terrace')
+  assert.equal(terrace.role,'spawnable')
+  assert.equal(terrace.zoneName,'Market District')
+  assert.equal(terrace.zoneUse,'mixed')
+  assert.equal(terrace.access,'LeftCorner')
+  assert.equal(assets.find(a=>a.name==='School').role,'service')
+})
+
 test('uses playset and disk evidence independently, excludes catalog-only items',async t=>{
   const {put,scan}=await setup(t,[
     member('1'),member('2',{isEnabled:false}),member('3'),member('4'),member('5',{sourceVersion:'2'}),

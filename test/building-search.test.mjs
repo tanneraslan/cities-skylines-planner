@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findBuildings } from '../src/building-search.mjs'
+import { catalogFacets,findBuildings } from '../src/building-search.mjs'
 
 const building=(name,extra={})=>({
   type:'BuildingPrefab',id:name,name,lotCells:{width:3,depth:5},referencedBySave:false,
@@ -16,6 +16,42 @@ const review={
   visible:['Red brick'],uses:['Freight handling'],style:['Industrial'],era:'1900s',access:['Service yard'],
   confidence:'moderate',reviewer:'private reviewer',sha256:'private digest'
 }
+
+test('group counts agree with searches and exclude services sharing the same template',()=>{
+  const zoneName='NA Residential Low'
+  const packages=[pkg('p',[
+    building('ACN01_PrairieSquare_B_4D_3x4',{zoneName,role:'spawnable',access:'Front'}),
+    building('Clinic',{zoneName,role:'service'}),
+    building('Workshop',{role:'property',propertyUse:'industrial'})
+  ])]
+  const catalog=catalogFacets({packages})
+  const group=catalog.groups.find(g=>g.use==='residential')
+  assert.equal(group.name,'North American Low-density Residential')
+  const results=find(packages,{filters:{groups:[group.id]}})
+  assert.equal(results.total,group.count)
+  assert.equal(results.total,1)
+  assert.equal(results.matches[0].facets.displayName,'Prairie Square B')
+  assert.equal(find(packages,{filters:{infill:false}}).matches[0].name,'Clinic')
+  assert.equal(find(packages,{filters:{use:'industrial',infill:true}}).matches[0].name,'Workshop')
+  assert.equal(find(packages,{filters:{collections:['p']}}).total,3)
+  assert.deepEqual(catalog.infill,{true:2,false:1})
+  assert.throws(()=>find(packages,{filters:{use:'rail'}}))
+})
+
+test('shared zone clues are indexed before groups and never come from personal tags',()=>{
+  const zone={zoneId:'test-zone',role:'spawnable'}
+  const packages=[pkg('p',[building('Example',zone),...Array.from({length:5},(_,i)=>building('Office'+i,zone))])]
+  const {groups,use}=catalogFacets({packages})
+  assert.equal(groups[0].use,'office')
+  assert.equal(groups[0].count,6)
+  assert.equal(use.office,6)
+  const hits=find(packages,{filters:{use:'office'}})
+  assert.equal(hits.total,6)
+  assert.ok(hits.matches.find(a=>a.name==='Example').facets.zoneHint)
+  const tags=new Map([[JSON.stringify(['p','1','Office0']),['office']]])
+  const unknown=findBuildings({packages},[],{filters:{use:'unknown'}},tags)
+  assert.deepEqual(unknown.matches.map(a=>a.name),['Example'])
+})
 
 test('reverse search uses names across packages, with exact matches first and deterministic paging',()=>{
   const packages=[pkg('z',[building('RailDepotLarge'),building('DEPOT')]),pkg('a',[building('DepotSouth')])]

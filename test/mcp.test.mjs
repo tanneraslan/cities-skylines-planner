@@ -160,6 +160,8 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
   assert.ok(region.terrain.samples>5)
   await reject('survey_region',{bbox:view.bbox,sharedView:true},/choose one/i)
   await reject('search_buildings',{query:'Roundhouse'},/city snapshot/i)
+  await reject('building_facets',{},/city snapshot/i)
+  await reject('search_buildings',{filters:{infill:true,use:'mixed'}},/city snapshot/i)
   assert.equal((await read('planner_context')).sharedView.selection,sourceId)
   assert.equal((await read('planner_context')).sharedView.png,undefined)
   assert.throws(()=>share({...view,rgba:'abcd'}))

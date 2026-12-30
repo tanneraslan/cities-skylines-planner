@@ -195,7 +195,8 @@ async function handle(action){
     if(s.buffer||s.ink.length||s.vertical)return toast('Finish the current drawing first.')
     const a=s.members.matches[Number(key)]
     switchTool('pin')
-    preset={name:a.name.slice(0,120),note:a.packageName+' · '+a.packageId+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+'. Confirm placement and access in game.'}
+    const label=a.facets?.displayName||a.name
+    preset={name:label.slice(0,120),note:a.packageName+' · '+a.packageId+(a.lotCells?' · '+a.lotCells.width+' × '+a.lotCells.depth+' cells':'')+(label!==a.name?' · '+a.name:'')+'. Confirm placement and access in game.'}
     return
   }
   if(action==='surveyView'||action==='survey'){
