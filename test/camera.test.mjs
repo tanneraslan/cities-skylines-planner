@@ -99,6 +99,18 @@ const raster={width:2,height:2,scale:1}
 const city={bounds:{minX:-150,maxX:150,minZ:-150,maxZ:150},seaLevel:0,terrain:raster,water:raster,
   heights:[3,3,3,3],depths:[0,0,0,0]}
 const vertices=data=>Array.from({length:data.length/6},(_,i)=>data[i*6])
+test('moving a saved building draws only its live preview and cancelling brings the original back',()=>{
+  const pin={id:'a',kind:'pin',status:'draft',points:[[0,0]],assetRef:ref}
+  const s={city,plan:{features:[pin]},selection:pin.id,layers:{draft:true},buffer:{...pin,points:[[80,0]]}}
+  const edit={editOnly:true}
+  assert.equal(planMesh(s,1).length,0)
+  assert.equal(Math.min(...vertices(planMesh(s,1,edit))),72)
+  assert.equal(planMesh(s,1,{...edit,showInk:false}).length,0)
+  assert.equal(planMesh({...s,layers:{draft:true,buildings:false}},1,edit).length,0)
+  s.buffer=null
+  assert.equal(planMesh(s,1,edit).length,0)
+  assert.equal(Math.min(...vertices(planMesh(s,1))),-8)
+})
 test('the same hidden plans stay out of the mesh, service overlay and 3D selection',()=>{
   const pin={id:'a',kind:'pin',status:'draft',points:[[0,0]]}
   const features=[pin,{...pin,id:'b',assetRef:ref},{...pin,id:'c',service:'health'},

@@ -1,6 +1,6 @@
 import {openBlock} from './block.mjs'
 import {pinHover} from './pins.mjs'
-import {memberRef,footprint} from '/asset-pin.mjs'
+import {memberRef,footprint,conflictingPin,pinTerrain} from '/asset-pin.mjs'
 import {setupCamera} from './camera.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildScene} from '/scene.mjs'
@@ -16,6 +16,7 @@ import {stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,readEnds,connectionList,editPanel,basePanel,gradePanel} from './ui.mjs'
 import {boundaryGesture,mapHint} from './lot-drawing.mjs'
+import {pinBearing,pinDrag} from './pin-picking.mjs'
 import {contains as ringContains} from '/records.mjs'
 const canvas=$('#map')
 const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoneGrid:false,zoneSnap:true,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
@@ -193,8 +194,18 @@ function finish(){
 function save(){
   const f=s.buffer,common={name:$('#name').value,note:$('#note').value,mode:$('#mode')?.value||'ground',...readFields(f)}
   if(['road','rail'].includes(f.kind))common.openEnds=readEnds()
+  if(f.assetRef?.frontageOffsetM&&common.note===f.note&&(!f.id||
+      JSON.stringify(f.assetRef.frontageOffsetM)!==JSON.stringify(selected().assetRef?.frontageOffsetM))){
+    const angle=Math.round(pinBearing(f.assetRef)*100)/100%360
+    common.note=common.note.replace(/Proposed frontage [\d.]+° clockwise from north\./,
+      'Proposed frontage '+angle+'° clockwise from north.')
+  }
   if(!f.id)return send({op:'create',assetRef:f.assetRef,kind:f.kind,points:f.points,...common})
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
+  if(f.assetRef?.lotCells&&JSON.stringify(f.assetRef.frontageOffsetM)!==JSON.stringify(selected().assetRef?.frontageOffsetM)){
+    delta.assetRef=f.assetRef
+    delta.points=f.points
+  }
   return send({op:'edit',id:f.id,...common,...delta})
 }
 function download(doc){saveJson(s.city.cityName.replace(/[^a-z0-9]+/gi,'-')+'.plan.json',doc)}
@@ -538,7 +549,8 @@ function inspectPoint(e,p,raw){
   const {clientX:x,clientY:y}=e
   hintTimer=setTimeout(()=>{
     if(!s.city||drag||busy)return
-    const text=mapHint(s,map,p,raw,ringContains)
+    const control=map.hitPin(p,true)
+    const text=control?(control.rotate?'Drag to turn · Shift for 15° steps':'Drag to move · Shift to slide along frontage'):mapHint(s,map,p,raw,ringContains)
     if(!text)return
     hint.textContent=text;hint.hidden=false
     hint.style.left=Math.max(6,Math.min(innerWidth-hint.offsetWidth-6,x+16))+'px'
@@ -549,6 +561,45 @@ canvas.onpointerleave=()=>{hover.clear();clearGridHit();clearHint()}
 canvas.addEventListener('wheel',()=>{clearGridHit();clearHint()})
 window.addEventListener('blur',clearHint)
 document.addEventListener('keydown',clearHint)
+// Direct manipulation is a preview in the existing editor. A save creates
+// one undo step, even after several independent moves and rotations.
+function beginPinDrag(control,p){
+  const previous=s.buffer,original=control.item.pin,pose=pinDrag(control,p,map.world)
+  const {points,assetRef}=original
+  let preview=null
+  return {
+    move(pixel,shift){
+      if(!preview&&Math.hypot(pixel[0]-p[0],pixel[1]-p[1])<4)return
+      const next=pose(pixel,shift)
+      if(!next)return
+      if(!footprint(next).every(q=>inside(s.city,q))){
+        s.pinDelta='Outside map';map.redraw();return
+      }
+      if(!preview){
+        if(s.buffer!==previous||(!previous&&selected()!==original))return
+        preview=s.buffer=previous??structuredClone(original)
+        if(!previous)refresh()
+      }
+      if(s.buffer!==preview)return
+      preview.points=next.points;preview.assetRef=next.assetRef
+      s.pinDelta=next.label
+      map.redraw()
+    },
+    end(cancel=false){
+      s.pinDelta=null
+      if(cancel&&preview&&s.buffer===preview){
+        s.buffer=previous
+        if(previous)Object.assign(previous,{points,assetRef})
+        else refresh()
+      }else if(preview&&s.buffer===preview){
+        const conflict=conflictingPin(preview,s.plan.features)
+        if(conflict)toast('Overlaps the planned lot for '+conflict.name+'. Check the position before saving.')
+        else if(pinTerrain(s.city,preview)?.wet)toast('Water under the proposed lot. Check its position before saving.')
+      }
+      map.redraw()
+    }
+  }
+}
 canvas.onpointerdown=e=>{
   hover.clear();clearHint()
   clearGridHit()
@@ -556,6 +607,8 @@ canvas.onpointerdown=e=>{
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey&&!s.blockPick?.report
   canvas.setPointerCapture(e.pointerId)
   drag={id:e.pointerId,start:p,last:p,handle:!pan&&s.buffer?map.handle(p):null,pan}
+  const control=e.button===0&&!e.ctrlKey&&!e.metaKey&&map.hitPin(p,true)
+  if(control){drag.pin=beginPinDrag(control,p);return}
   if(!e.shiftKey)drag.boundary=boundaryGesture(s,map,p,e.button,{
     inside:v=>inside(s.city,v),notify:toast,
     update:()=>{
@@ -575,6 +628,7 @@ canvas.onpointermove=e=>{
   if(!drag&&!s.blockPick&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
   if(!drag){s.blockPick?.move(q);inspectPoint(e,p,raw)}
   if(!drag||drag.id!==e.pointerId)return
+  if(drag.pin){drag.pin.move(p,e.shiftKey);return}
   if(drag.boundary){
     if(drag.boundary.move(p,gridTarget(raw,e)||raw))return
     drag.boundary=null
@@ -596,10 +650,17 @@ canvas.onpointermove=e=>{
   }
   drag.last=p;map.redraw()
 }
-canvas.onpointercancel=()=>{drag?.boundary?.end(true);if(drag?.draw)s.ink=[];if(drag?.lasso)s.blockPick?.brushCancel();drag=null;map.redraw()}
+canvas.onpointercancel=()=>{
+  drag?.pin?.end(true)
+  drag?.boundary?.end(true)
+  if(drag?.draw)s.ink=[]
+  if(drag?.lasso)s.blockPick?.brushCancel()
+  drag=null;map.redraw()
+}
 canvas.onpointerup=e=>{
   if(!drag||drag.id!==e.pointerId)return
   const d=drag;drag=null;remember()
+  if(d.pin){d.pin.end();return}
   if(d.boundary?.end())return
   const p=pos(e),raw=map.world(p),q=gridTarget(raw,e)||raw
   if(d.lasso){s.blockPick?.brushEnd(q);return}
@@ -637,6 +698,7 @@ canvas.ondblclick=()=>{if(s.blockPick)return s.blockPick.finish();if(s.ink.lengt
 document.addEventListener('keydown',e=>{
   if($('#handoff').open||$('#updates').open)return
   if(drag?.boundary&&e.key==='Escape'){drag.boundary.end(true);drag=null;return}
+  if(drag?.pin&&e.key==='Escape'){drag.pin.end(true);drag=null;return}
   if(s.blockPick&&e.key==='Escape'){drag=null;s.blockPick.pause();return}
   if(camera.active()&&e.key==='Escape'&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.selection){camera.close();return}
   if(camera.active()&&e.key.startsWith('Arrow')&&e.target===canvas){

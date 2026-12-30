@@ -1,6 +1,6 @@
 import {paintBlock} from './block.mjs'
 import {drawBuildingPins} from './pins.mjs'
-import {pickPin} from './pin-picking.mjs'
+import {pickPin,pinControl} from './pin-picking.mjs'
 import {footprint} from '/asset-pin.mjs'
 import {prepareNetwork,paintNetwork,hitDeck} from './network.mjs'
 import {drawPath,areaAnchor} from './canvas.mjs'
@@ -371,7 +371,8 @@ export function makeMap(canvas,state){
   function pinsInRect(x,y,w,h){
     return pinHits.filter(p=>p.x>=x-16&&p.x<=x+w+16&&p.y>=y-16&&p.y<=y+h+16).length
   }
-  function hitPin(p){
+  function hitPin(p,edit=false){
+    if(edit)return pinControl(state,pinHits,p)
     if(state.buffer||state.layers.buildings===false||!state.opacity)return
     if(state.orbiting&&!state.projection.showInk)return
     return pickPin(pinHits,p,state.orbiting?state.projection.view():null)

@@ -13,8 +13,8 @@ const tint=(c,k)=>c.map(n=>Math.min(1,n*k))
 const offset=(p,n,k,h)=>[p[0]+n[0]*k,p[1]+n[1]*k,h]
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
-export function meshBuilder(textured=false){
-  let data=new Float32Array(textured?8192:65536),used=0
+export function meshBuilder(textured=false,capacity=textured?8192:65536){
+  let data=new Float32Array(capacity),used=0
   function vertex(a,c,uv,i,layer=0){
     if(used+9>data.length){const next=new Float32Array(data.length*2);next.set(data);data=next}
     data[used++]=a[0];data[used++]=a[1];data[used++]=a[2]
@@ -214,16 +214,22 @@ export function visiblePlans(s,{solo=false,showInk=true}={}){
 }
 
 export function planMesh(s,zoom,options={}){
-  const m=meshBuilder(),l=s.layers,city=s.city
+  const m=meshBuilder(false,options.editOnly?512:undefined),l=s.layers,city=s.city
+  const editing=s.buffer?.assetRef?s.buffer:null
+  if(options.editOnly&&(!editing||l.buildings===false||options.showInk===false))return m.result()
   const terrain=p=>ground(city,p)
   const point=p=>[p[0],p[1],terrain(p)+2]
   const width=clamp(3/zoom,1.4,36)
-  for(const edge of city.utilities||[]){
+  for(const edge of options.editOnly?[]:city.utilities||[]){
     if(!l[edge.kind]||!['power','pipe'].includes(edge.kind))continue
     const c=[0,3,6,9].map(i=>[edge.pts[i],-edge.pts[i+2],edge.pts[i+1]])
     ribbon(m,path(c,10),width,edge.kind==='power'?[.65,.13,.4]:[.05,.4,.72],[1,1,1])
   }
-  for(const f of visiblePlans(s,options)){
+  const plans=options.editOnly
+    ?editing.id?visiblePlans({...s,plan:{features:[editing]}},options):[editing]
+    :visiblePlans(s,options)
+  for(const f of plans){
+    if(!options.editOnly&&editing?.id&&f.id===editing.id)continue
     // Transit has its own shared service renderer in both projections.
     if(f.kind==='transit')continue
     const active=s.selection===f.id

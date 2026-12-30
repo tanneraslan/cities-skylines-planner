@@ -20,6 +20,30 @@ export function footprint({points:[[x,y]],assetRef:ref}){
   return [[x+a[0],y+a[1]],[x+b[0],y+b[1]],[x-a[0],y-a[1]],[x-b[0],y-b[1]]]
 }
 
+// A shared edge is expected on attached streets. Check the normal of both
+// axes of each rectangle so a rotated corner conflict is caught as well.
+export function conflictingPin(pin,features){
+  const outline=footprint(pin)
+  if(!outline)return
+  const [x,y]=pin.points[0]
+  const radius=Math.hypot(outline[0][0]-x,outline[0][1]-y)
+  return features.find(other=>{
+    if(!other.assetRef?.lotCells||other===pin||pin.id&&other.id===pin.id||
+      ['archived','declined'].includes(other.status))return false
+    const [a,b]=other.points[0],{width,depth}=other.assetRef.lotCells
+    if(Math.hypot(x-a,y-b)>radius+4*Math.hypot(width,depth)+.05)return false
+    const second=footprint(other)
+    for(const corners of [outline,second])for(let i=0;i<2;i++){
+      const [[u,v],[r,t]]=[corners[i],corners[i+1]]
+      const d=Math.hypot(r-u,t-v)
+      const project=([px,py])=>((px-u)*(t-v)-(py-v)*(r-u))/d
+      const first=outline.map(project),next=second.map(project)
+      if(Math.max(...first)<=Math.min(...next)+1e-6||Math.max(...next)<=Math.min(...first)+1e-6)return false
+    }
+    return true
+  })
+}
+
 // One envelope for the renderer and its picking ray. A roof here is an
 // estimate. Missing lot dimensions get a marker, never a parcel boundary.
 export function pinEnvelope(city,pin,zoom){

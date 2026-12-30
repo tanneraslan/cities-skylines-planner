@@ -1,4 +1,5 @@
 import {footprint,pinTerrain,pinEnvelope} from '/asset-pin.mjs'
+import {rotationGrip,editablePin,pinBearing} from './pin-picking.mjs'
 import {sharedArt as cache,renderArt,picture} from './art.mjs'
 import {$,button,esc} from './controls.mjs'
 
@@ -15,6 +16,7 @@ export function pinDetails(f,s){
     '<strong>'+esc(a.assetName)+'</strong><p>'+esc(a.packageName)+' · v'+esc(a.version)+'</p>'+
     '<small>'+(a.frontageOffsetM?'Gold marks the proposed frontage. ':a.lotCells?'Unrotated lot estimate. ':'')+
     (s.orbiting?'Height is schematic. ':'')+'Verify placement and access in game.</small>'+
+    (a.lotCells?'<small>Drag the building to move it or the gold handle to turn it. Hold Shift to follow the frontage or turn in 15° steps.</small>':'')+
     '<details><summary>Asset identifiers</summary><code>'+esc(a.packageId)+'</code><code>'+esc(a.assetId)+'</code>'+
     button('copyAsset','copy','Copy IDs')+'</details></div>'
 }
@@ -76,6 +78,25 @@ export function drawBuildingPins(ctx,state,screen,entries){
     ctx.font='bold 12px "Segoe UI", sans-serif'
     if(r>5)ctx.fillText(String(a.siteNumber??'◆'),x,markerY)
     hits.push({pin,x,y,r,markerY,corners,...volume})
+  }
+  const active=hits.find(item=>editablePin(state,item.pin))
+  const grip=active&&rotationGrip(active,view)
+  if(grip){
+    const [x,y]=grip.center
+    ctx.beginPath();ctx.moveTo(...grip.from);ctx.lineTo(x,y)
+    ctx.strokeStyle='#163e40';ctx.lineWidth=4;ctx.stroke()
+    ctx.strokeStyle='#ffbd42';ctx.lineWidth=2;ctx.stroke()
+    ctx.beginPath();ctx.arc(x,y,10,0,2*Math.PI)
+    ctx.fillStyle='#ffbd42';ctx.fill();ctx.strokeStyle='white';ctx.stroke()
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#143939'
+    ctx.font='bold 15px "Segoe UI Symbol",sans-serif';ctx.fillText('↻',x,y)
+    if(state.buffer||state.pinDelta){
+      const label=state.pinDelta??Math.round(pinBearing(active.pin.assetRef)*10)/10%360+'°'
+      ctx.font='bold 12px "Segoe UI",sans-serif'
+      const w=ctx.measureText(label).width+14
+      ctx.beginPath();ctx.roundRect(x+15,y-11,w,22,6);ctx.fill()
+      ctx.fillStyle='#fff';ctx.fillText(label,x+15+w/2,y)
+    }
   }
   ctx.restore()
   return hits

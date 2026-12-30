@@ -61,7 +61,7 @@ export function setupCamera(s,map,{remember,toast}){
   const pitch=bar.querySelector('input'),compass=bar.querySelector('[data-orbit=north]')
   const isolate=bar.querySelector('[data-orbit=isolate]'),focus=document.querySelector('#modelFocus')
   const trigger=document.querySelector('#view3d'),cam=map.cam
-  let engine,baseKey,planKey,tile,frame,modelNet
+  let engine,baseKey,planKey,editKey,tile,frame,modelNet
   let decks
   let yaw=0,tilt=49,perspective=true,showInk=true,solo=false
   const active=()=>!canvas.hidden
@@ -207,11 +207,19 @@ export function setupCamera(s,map,{remember,toast}){
       isolate.hidden=!selected
       if(!selected&&solo){solo=false;controls()}
       bar.querySelector('[data-orbit=street]').hidden=!s.blockPick?.report?.lots.length
-      const next=[s.plan.revision,s.selection,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,
+      const editing=s.buffer?.assetRef?s.buffer:null
+      const next=[s.plan.revision,s.selection,editing?.id,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,
         ...Object.keys(l).filter(k=>k.startsWith('svc_')&&l[k]===false)].join()
       if(next!==planKey){
         engine.upload(3,planMesh(s,z,{solo,showInk}))
         planKey=next
+        editKey=null
+      }
+      // Updating a building shouldn't rebuild every planned road and utility.
+      const pose=editing?[editing.points[0],editing.assetRef.frontageOffsetM,editing.assetRef.assetId].join():''
+      if(pose!==editKey){
+        engine.upload(2,editing?planMesh(s,z,{solo,showInk,editOnly:true}):new Float32Array())
+        editKey=pose
       }
       focus.textContent=[showInk&&selected?.name,showInk&&selected?.mode==='bridge'&&'Dashed bridge plan · deck unverified',
         l.pipe&&'Pipes in blue',l.power&&'Power in magenta'].filter(Boolean).join(' · ')

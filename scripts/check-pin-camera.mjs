@@ -28,6 +28,13 @@ try{
   browser=await chromium.launch({executablePath:process.env.PLANNER_BROWSER||
     (process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined)})
   const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1.25})
+  await page.addInitScript(()=>{
+    const draw=CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...args){
+      if(text==='↻'&&this.canvas.id==='map')window.turnGrip=[x,y]
+      return draw.call(this,text,x,y,...args)
+    }
+  })
   const errors=[]
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   page.on('response',r=>{if(r.status()>=400&&r.request().resourceType()==='script')console.error('Missing module',r.url())})
@@ -72,11 +79,60 @@ try{
     await settle()
   }
   await select(40,18)
+  await page.mouse.click(x,y)
+  await card.waitFor()
+  await settle()
+  const grip=async()=>{await settle();return page.evaluate(()=>window.turnGrip)}
+  const [gx,gy]=await grip()
+  const drag=async(a,b,u,v)=>{
+    await page.mouse.move(a,b);await page.mouse.down()
+    await page.mouse.move(u,v,{steps:6});await page.mouse.up()
+    await settle()
+  }
+  await page.keyboard.down('Shift')
+  await drag(box.x+gx,box.y+gy-1,x+80,y)
+  await page.keyboard.up('Shift')
+  await page.locator('#inspector [data-action=save]').waitFor()
+  await drag(x,y,x+30,y+20)
+  assert.equal((await read()).revision,revision+1)
+  await act('save')
+  await card.waitFor()
+  const moved=(await read()).features.find(f=>f.name===action.name)
+  assert.ok(moved.points[0][0]>-900&&moved.points[0][1]>800)
+  assert.ok(Math.abs(moved.assetRef.frontageOffsetM[0][0]-24)<1e-6)
+  assert.equal(moved.assetRef.assetId,ref.assetId)
+  await act('undo')
+  await page.waitForFunction(()=>document.querySelector('[data-action=redo]')?.disabled===false)
+  const restored=(await read()).features.find(f=>f.name===action.name)
+  assert.deepEqual(restored.points,action.points)
+  assert.deepEqual(restored.assetRef,ref)
+  await page.keyboard.press('Escape')
+  await settle()
   await page.click('#view3d')
   await settle()
+  async function cancelMove(dx,dy){
+    await page.mouse.click(x+dx,y+dy)
+    await card.waitFor()
+    const before=await grip()
+    await page.mouse.move(x+dx,y+dy)
+    await page.mouse.down()
+    await page.mouse.move(x+dx+30,y+dy,{steps:4})
+    await page.locator('#inspector [data-action=save]').waitFor()
+    const moved=await grip()
+    assert.ok(moved[0]>before[0]+18)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await card.waitFor()
+    assert.deepEqual(await grip(),before)
+    await page.keyboard.press('Escape')
+    await card.waitFor({state:'hidden'})
+    await settle()
+  }
+  await cancelMove(32,-54)
   await select(32,-54)
   await orbit('ortho')
   await settle()
+  await cancelMove(-34,-55)
   await select(-34,-55)
   await orbit('roof')
   await settle()
@@ -99,10 +155,10 @@ try{
   await page.mouse.click(x,y)
   await settle()
   assert.equal(await card.isVisible(),false)
-  assert.equal((await read()).revision,revision+1)
+  assert.equal((await read()).revision,revision+3)
   assert.deepEqual(images,[{id:ref.packageId,version:ref.version,assetId:ref.assetId},{id:ref.packageId,version:ref.version}])
   assert.deepEqual(errors,[])
-  console.log('Passed parcel, facade, overhead, hidden plans, fit and layer controls.')
+  console.log('Passed parcel, facade, overhead, rotation, drag, undo, cancel, hidden plans, fit and layer controls.')
 }finally{
   await browser?.close()
   if(server)await new Promise(resolve=>server.close(resolve))

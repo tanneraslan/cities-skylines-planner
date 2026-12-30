@@ -158,7 +158,7 @@ export function renderer(canvas){
     }
   }
   const buildings=buildingBatches({upload:uploadGroup,release,maxLayers:Math.min(96,gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))})
-  const buffers=[gl.createBuffer(),gl.createBuffer(),null,gl.createBuffer()],sizes=[0,0,0,0]
+  const buffers=Array.from({length:4},()=>gl.createBuffer()),sizes=[0,0,0,0]
   function upload(n,vertices){
     gl.bindBuffer(gl.ARRAY_BUFFER,buffers[n])
     gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW)
@@ -198,10 +198,11 @@ export function renderer(canvas){
       paint(buffers[1],sizes[1])
     }
     for(const {buffer,texture,count} of buildings.resources)paint(buffer,count,texture??blank,3)
-    if(sizes[3]){
+    if(sizes[3]||sizes[2]){
       gl.disable(gl.DEPTH_TEST)
       gl.uniform1f(uniform('opacity'),opacity)
-      paint(buffers[3],sizes[3])
+      if(sizes[3])paint(buffers[3],sizes[3])
+      if(sizes[2])paint(buffers[2],sizes[2])
     }
   }
   return {upload,buildings,draw}

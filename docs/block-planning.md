@@ -52,6 +52,10 @@ In **Assets → Buildings**, turn on **Show previews** to browse visible matches
 
 Use **Fit building pins** in Layers or Plans to frame the full parcels. In the flat view, zoom in and select anywhere inside a drawn parcel. In perspective or orthographic view, point at a roof or facade to inspect the corresponding pin. The gold edge marks proposed frontage only where a direction was supplied. Heights are schematic and parcel bounds describe the declared lot. Verify the actual structure in game.
 
+Select a saved building pin with known lot dimensions. Drag the building to move it, or drag its gold handle to rotate it about its center. Hold Shift while moving to slide parallel to its current frontage, or while turning to snap to 15° increments. Escape during a drag cancels that gesture. **Save changes** commits the adjustments together for one undo. Editing a pending review member separates it from group approval. Recheck neighboring lots and street access after moving a building. These edits affect the plan only.
+
+When you release a building, the planner warns about overlapping active building pins or water under the lot. Touching party walls are allowed. A saved city's existing structures, roads, utility connections and zoning still need a separate check.
+
 Use **Copy IDs** in the inspector for the exact package, version and member identity. Hiding the building pin layer also removes these targets from map selection.
 
 Rectangular lots work without extensions. A registered Unsquare adapter can check distorted lots along a convex boundary. Inspect `fitMode` and the warnings. Adjusted shapes are preview only. Road and track checks use saved centerlines. Verify access, grade, water and any corner requirement in game.
