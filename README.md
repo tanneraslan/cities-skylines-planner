@@ -83,10 +83,11 @@ For unattended development on a Windows desktop, run `pnpm run verify:idle`. Thi
 ```powershell
 pnpm test
 pnpm run smoke
+node scripts/check-renderer.mjs
 node scripts/smoke.mjs --snapshot
 node tools/saves/cli.mjs verify
 ```
 
-The browser test uses installed Edge on Windows or Playwright Chromium. Set `PLANNER_BROWSER` for another Chromium executable. The last two commands require an existing default snapshot. Browser tests isolate edits and leave private screenshots under `.local`. The optional snapshot test looks for a locally installed Roundhouse example and the legacy city file if present. Do not treat it as a generic fixture for all playsets.
+Browser checks use installed Edge on Windows or Playwright Chromium. Set `PLANNER_BROWSER` for another Chromium executable. The renderer check needs WebGL 2. It samples 384 synthetic textured parcels and verifies that a single replacement rebuilds only one draw group. It reads no player data. The last two commands require an existing default snapshot. Browser tests isolate edits and leave private screenshots under `.local`. The optional snapshot test looks for a locally installed Roundhouse example and the legacy city file if present. Do not treat it as a generic fixture for all playsets.
 
 Keep `.local` private, including derived maps, images, catalog reviews, generated browser tests and plans. The site binds only to IPv4 loopback. Do not expose it through a tunnel or port forward. Client-side agent use can send returned text and geometry to the client's model provider. No game login, uploads, hosted database or image transmission are built in.
