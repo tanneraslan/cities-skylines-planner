@@ -1,0 +1,417 @@
+// A zone is an envelope with its first edge on the property line. Orient
+// every row so +v points into the site, to the right of the directed edge.
+import {selection} from './region.mjs'
+import {cubicOf,extents,intersects,sample} from './spatial.mjs'
+import {distance,subdivide} from './geometry/curves.mjs'
+import {runCorners} from './zoning.mjs'
+import {footprint} from './asset-pin.mjs'
+import {lotOutline} from './transit.mjs'
+
+const CELL=8, EPS=1e-6, MAX_ZONES=100
+const edges=p=>p.map((a,i)=>[a,p[(i+1)%p.length]])
+const pad=([x,y,u,v],r)=>[x-r,y-r,u+r,v+r]
+const round=n=>Math.round(n*100)/100
+
+function frame(start,end){
+  const length=distance(start,end)
+  if(length<EPS)return null
+  const [x,y]=start,a=(end[0]-x)/length,b=(end[1]-y)/length
+  const at=(u,v)=>[x+a*u-b*v,y+b*u+a*v]
+  const local=([p,q])=>[(p-x)*a+(q-y)*b,(q-y)*a-(p-x)*b]
+  return {start,end,length,at,local}
+}
+function rect(f,lo,hi,d){
+  return [f.at(lo,0),f.at(hi,0),f.at(hi,d),f.at(lo,d)]
+}
+
+// The full lot depth has to stay inside the lasso, including between its
+// corners. Take the middle cross-section and remove every projection of a
+// boundary edge crossing the open band. This also works for concave sites.
+function cut(ranges,left,right){
+  if(right-left<EPS)return ranges
+  const parts=[]
+  for(const [a,b] of ranges){
+    if(left>=b||right<=a)parts.push([a,b])
+    else{
+      if(left>a)parts.push([a,left])
+      if(right<b)parts.push([right,b])
+    }
+  }
+  return parts
+}
+function section(poly,y,width){
+  const xs=[]
+  for(const [[a,b],[c,d]] of poly){
+    if((b>y)!==(d>y))xs.push(a+(c-a)*(y-b)/(d-b))
+  }
+  xs.sort((a,b)=>a-b)
+  const spans=[]
+  for(let i=1;i<xs.length;i+=2){
+    const l=Math.max(0,xs[i-1]),r=Math.min(width,xs[i])
+    if(r-l>=CELL-EPS)spans.push([l,r])
+  }
+  return spans
+}
+function crossSection(poly,y){
+  let lo=Infinity,hi=-Infinity
+  for(const [[a,b],[c,d]] of poly){
+    if(Math.abs(b-y)<EPS){lo=Math.min(lo,a);hi=Math.max(hi,a)}
+    if((b>y)!==(d>y)){
+      const x=a+(c-a)*(y-b)/(d-b)
+      lo=Math.min(lo,x);hi=Math.max(hi,x)
+    }
+  }
+  return [lo,hi]
+}
+function projectEdge([a,b],[c,d],depth){
+  if(Math.max(b,d)<=EPS||Math.min(b,d)>=depth-EPS)return null
+  if(Math.abs(b-d)<EPS)return [Math.min(a,c),Math.max(a,c)]
+  const x=y=>a+(c-a)*Math.min(1,Math.max(0,(y-b)/(d-b)))
+  const u=x(0),v=x(depth)
+  return [Math.min(u,v),Math.max(u,v)]
+}
+function envelope(f,site,d,occupied){
+  site.spend(site.sides.length+occupied.length)
+  const poly=edges(site.sides.map(([p])=>f.local(p)))
+  let spans=section(poly,d/2,f.length)
+  if(!spans.length)return []
+  for(const [a,b] of poly){
+    const interval=projectEdge(a,b,d)
+    if(interval)spans=cut(spans,...interval)
+    if(!spans.length)return []
+  }
+  const box=extents(rect(f,0,f.length,d))
+  let gaps=[[0,f.length]]
+  for(const barrier of occupied){
+    if(!intersects(box,barrier.box))continue
+    // A grid's own saved alignment supersedes an estimated curb width.
+    const points=(f.source==='zoning'&&barrier.center?barrier.center:barrier.points).map(f.local)
+    let lo=Infinity,hi=-Infinity
+    for(const [a,b] of edges(points)){
+      const interval=projectEdge(a,b,d)
+      if(interval){lo=Math.min(lo,interval[0]);hi=Math.max(hi,interval[1])}
+    }
+    if(hi>=lo){
+      spans=cut(spans,lo,hi)
+      gaps=cut(gaps,lo,hi)
+    }
+    if(!spans.length)return []
+  }
+  // A convex site allows us to restore the angled end of the block after
+  // measuring the rectangle. Never widen across an obstruction or corner
+  // already claimed by another street. Keep game cells on their exact grid.
+  if(f.source==='zoning'||!site.convex)return spans
+  const [frontL,frontR]=crossSection(poly,0),[rearL,rearR]=crossSection(poly,d)
+  return spans.map(([a,b])=>{
+    const [l,r]=gaps.find(([l,r])=>a>=l&&b<=r)
+    const limit=Math.min(4,(b-a)/6)
+    const lo=Math.max(l,a-limit,frontL),hi=Math.min(r,b+limit,frontR)
+    return [lo,hi,Math.max(lo,rearL),Math.min(hi,rearR)]
+  })
+}
+
+// At a bend use short straight chords. Bound the control hull's error so a
+// long curve cannot project a row across the inside of a bend.
+function chords(c,emit,level=0){
+  const f=frame(c[0],c[3])
+  const bend=f?Math.max(...c.slice(1,3).map(p=>Math.abs(f.local(p)[1]))):Infinity
+  if(level<9&&bend>.6){
+    for(const half of subdivide(c,.5))chords(half,emit,level+1)
+  }else if(f)emit(f,bend)
+}
+function halfWidth(e){
+  if(Number.isFinite(e.width)&&e.width>0)return e.width/2
+  if(e.kind==='rails')return 5
+  if(/large road/i.test(e.prefab))return 16
+  if(/medium road/i.test(e.prefab))return 12
+  if(/alley|gravel|1 lane/i.test(e.prefab))return 4
+  return 8
+}
+function barrier(points,center){
+  return {points,box:extents(points),center}
+}
+function readRoads(city,plan,site,occupied){
+  const titles=new Map(),rows=[]
+  for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
+  const box=pad(site.bounds,40)
+  for(const [i,e] of (city.network??[]).entries()){
+    if(!['roads','rails'].includes(e.kind)||e.pts?.length!==12)continue
+    const curve=cubicOf(e)
+    if(!intersects(box,extents(curve)))continue
+    const key='base-'+i,title=titles.get(key)
+    const elevated=city.heights&&city.terrain&&[0,3].every(k=>{
+      const h=sample(city,'terrain',...curve[k])
+      return h!=null&&Math.abs(e.pts[k*3+1]-h)>3
+    })
+    const through=e.kind==='rails'||elevated||/highway|motorway|freeway|ramp|bridge|tunnel/i.test(e.prefab)||
+      ['mainline','ramp'].includes(title?.role)
+    chords(curve,(f,bend)=>{
+      if(!intersects(box,extents([f.start,f.end])))return
+      const width=halfWidth(e)+bend
+      const strip=r=>[f.at(0,-r),f.at(f.length,-r),f.at(f.length,r),f.at(0,r)]
+      occupied.push(barrier(strip(width),e.kind==='roads'?strip(.4):null))
+      if(occupied.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
+      if(through||f.length<CELL)return
+      const fields={name:title?.title||e.prefab||'Road',source:'road',segmentId:key}
+      rows.push({...frame(f.at(0,width),f.at(f.length,width)),...fields},
+        {...frame(f.at(f.length,-width),f.at(0,-width)),...fields})
+    })
+  }
+  return rows
+}
+
+// Convert row runs into uninterrupted street-facing columns. A hole in the
+// middle of a column cuts off its rear cells even when those carry zoning.
+function readGrid(zoning,site,roads){
+  const rows=[]
+  for(const block of zoning?.grid??zoning?.blocks??[]){
+    const [width,height]=block.size
+    const [x,,z]=block.pos
+    const r=Math.hypot(width,height)*4
+    if(!intersects(site.bounds,[x-r,-z-r,x+r,-z+r]))continue
+    const capacities=new Uint8Array(width)
+    for(const [row,col,n] of block.runs){
+      for(let i=col;i<col+n;i++)if(capacities[i]===row)capacities[i]++
+    }
+    let i=0
+    while(i<width){
+      const depth=capacities[i],start=i
+      while(i<width&&capacities[i]===depth)i++
+      if(!depth)continue
+      const [b,a]=runCorners(block,[0,start,i-start])
+      const f=frame(a,b)
+      const mid=f.at(f.length/2,0)
+      site.spend(roads.length)
+      if(rows.length>=2000)throw Error('Choose a smaller area to inspect individual frontages.')
+      // Parallel streets and service drives can both fall within tolerance.
+      // Prefer the closest matching curb regardless of snapshot array order.
+      let road,nearest=Infinity
+      for(const r of roads){
+        const [u,v]=r.local(mid)
+        if(u< -1||u>r.length+1||Math.abs(v)>=6)continue
+        const [x0,y0]=r.local(a),[x1,y1]=r.local(b)
+        if(x1<=x0||Math.abs(y1-y0)>=1)continue
+        const error=Math.abs(v)+Math.abs(y1-y0)
+        if(error<nearest){nearest=error;road=r}
+      }
+      rows.push({...f,length:(i-start)*CELL,depth,source:'zoning',name:road?.name??(zoning.grid?'Saved grid':'Painted cells'),segmentId:road?.segmentId})
+    }
+  }
+  return rows
+}
+
+// Adjacent save blocks are usually six or eight columns each. Join neighbors
+// before arranging lots so a prefab can straddle a save serialization seam.
+function merge(rows,depth){
+  const merged=[]
+  for(const row of rows){
+    if(row.depth<depth)continue
+    let next=row
+    for(let i=0;i<merged.length;){
+      const prev=merged[i]
+      const [a,h]=prev.local(next.start),[b,k]=prev.local(next.end)
+      if(b<a||Math.max(Math.abs(h),Math.abs(k))>.025||
+          Math.min(Math.abs(prev.length-a),Math.abs(b))>.025){
+        i++;continue
+      }
+      merged.splice(i,1)
+      const start=a<0?next.start:prev.start
+      const f=frame(start,a<0?prev.end:next.end)
+      next={...prev,...f,length:prev.length+next.length}
+      i=0
+    }
+    merged.push(next)
+  }
+  return merged
+}
+
+function drySpans(city,f,lo,hi,d){
+  if(!city.water||!city.depths)return [[lo,hi]]
+  const parts=[]
+  let start=lo
+  // Estimated roads can end between grid lines. Check the last fraction of
+  // a cell too, including its outside edge along a quay or angled shoreline.
+  for(let x=lo;x<hi-EPS;x+=CELL){
+    const width=Math.min(CELL,hi-x)
+    let wet=false
+    for(let y=0;y<=d&&!wet;y+=4)for(const u of [0,width/2,width]){
+      if(sample(city,'water',...f.at(x+u,y))>.1){wet=true;break}
+    }
+    if(wet){
+      if(x-start>=CELL-EPS)parts.push([start,x])
+      start=x+width
+    }
+  }
+  if(hi-start>=CELL-EPS)parts.push([start,hi])
+  return parts
+}
+
+function boundaryRows(site){
+  const reversed=site.sides.reduce((sum,[[a,b],[c,d]])=>sum+a*d-b*c,0)<0
+  return site.sides.map(([a,b],i)=>({
+    ...(reversed?frame(b,a):frame(a,b)),name:'Edge '+(i+1),source:'boundary'
+  })).filter(f=>f.length>=CELL-EPS)
+}
+
+// A lasso drawn just inside a sidewalk can miss the estimated curb by a few
+// metres. Try its street-facing sides before choosing an arbitrary long edge.
+function nearStreets(boundary,roads){
+  const rows=[]
+  for(const road of roads)for(const side of boundary){
+    const [u,v]=road.local(side.start),[x,y]=road.local(side.end)
+    if(x<=u||Math.abs(y-v)>.12*side.length||Math.max(v,y)>CELL||Math.min(v,y)<-EPS)continue
+    const lo=Math.max(0,-u*side.length/(x-u)),hi=Math.min(side.length,(road.length-u)*side.length/(x-u))
+    if(hi-lo>=CELL-EPS)rows.push({...road,...frame(side.at(lo,0),side.at(hi,0))})
+  }
+  return rows
+}
+
+function spansFor(f,site,depth,occupied,city){
+  const spans=[]
+  for(let [a,b,left,right] of envelope(f,site,depth*CELL,occupied)){
+    if(f.source==='zoning'){
+      // Take only complete grid cells, even at intersections where differently
+      // oriented rows can partially overlap in the original game data.
+      a=Math.ceil((a-EPS)/CELL)*CELL
+      b=Math.floor((b+EPS)/CELL)*CELL
+    }
+    if(b-a<CELL-EPS)continue
+    for(const [lo,hi] of drySpans(city,f,a,b,depth*CELL)){
+      const rearL=Math.max(lo,left??lo),rearR=Math.min(hi,right??hi)
+      if(rearR>rearL+EPS)spans.push({lo,hi,rearL,rearR})
+    }
+  }
+  return spans
+}
+
+// Measure the first usable row before reserving shared corners. Looking only
+// at winning plots would make the other side of a narrow block unselectable.
+function orientationsFor(rows,site,occupied,city){
+  const choices=[]
+  for(const f of merge(rows,1)){
+    for(const {lo,hi} of spansFor(f,site,1,occupied,city)){
+      choices.push({name:f.name,source:f.source,segmentId:f.segmentId??null,start:f.at(lo,0),end:f.at(hi,0)})
+      if(choices.length>2000)throw Error('Choose a smaller area to inspect individual frontages.')
+    }
+  }
+  return choices
+}
+
+function closestOrientation(orientations,preferred){
+  if(!Array.isArray(preferred)||preferred.length!==2||
+    !preferred.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))||!frame(...preferred))
+    throw Error('Choose a frontage with two different endpoints.')
+  let winner,best=Infinity
+  for(const candidate of orientations){
+    const f=frame(candidate.start,candidate.end)
+    const [[a,b],[c,d]]=preferred.map(f.local)
+    // Accept a clipped or reversed portion of an edge. A nearby parallel
+    // street on the opposite side should lose to the one actually selected.
+    const overlap=Math.min(Math.max(a,c),f.length)-Math.max(0,Math.min(a,c))
+    if(overlap<=EPS||Math.abs(d-b)>Math.abs(c-a)*.2||Math.max(Math.abs(b),Math.abs(d))>24)continue
+    const error=Math.abs(b)+Math.abs(d)+Math.abs(c-a)-overlap
+    if(error<best){winner=candidate;best=error}
+  }
+  return winner
+}
+
+function distribute(rows,site,depth,occupied,city,zones,priority){
+  if(!rows.length)return
+  const freehand=rows[0].source==='boundary'
+  const maxDepth=Math.min(depth,Math.floor((Math.hypot(site.bounds[2]-site.bounds[0],site.bounds[3]-site.bounds[1])+EPS)/CELL),
+    Math.max(...rows.map(r=>r.depth??depth)))
+  const fixed=rows[0].source==='zoning'?null:merge(rows,depth)
+  function spans(f,cells){
+    if(!priority)return spansFor(f,site,cells,occupied,city)
+    const [a,b]=f.local(priority.start),[c,d]=f.local(priority.end)
+    if(c<=a||Math.max(Math.abs(b),Math.abs(d))>.05||c<=0||a>=f.length)return []
+    return spansFor(f,site,cells,occupied,city).filter(({lo,hi})=>hi>a+EPS&&lo<c-EPS)
+  }
+  for(let cells=maxDepth;cells>0;cells--){
+    const candidates=(fixed??merge(rows,cells)).map(f=>{
+      return {f,best:Math.max(0,...spans(f,cells).map(s=>s.hi-s.lo))}
+    }).filter(r=>r.best>=CELL-EPS).sort((a,b)=>b.best-a.best)
+    for(const {f} of candidates){
+      // Re-clip against all earlier claims so no two streets get the corner.
+      for(const {lo,hi,rearL,rearR} of spans(f,cells)){
+        if(zones.length>=MAX_ZONES)return
+        if(cells<depth&&cells===1&&zones.length&&f.source!=='zoning')continue
+        if(hi-lo>1023*CELL)throw Error('Choose a shorter street section under 8,184 m.')
+        const polygon=[f.at(lo,0),f.at(hi,0),f.at(rearR,cells*CELL),f.at(rearL,cells*CELL)]
+        const [start,end]=polygon
+        const id=f.source+'-'+[...start,...end].map(v=>Math.round(v*100)).join('-')
+        zones.push({id,start,end,polygon,depth:cells,side:'right',lengthM:round(hi-lo),
+          name:f.name,segmentId:f.segmentId,source:f.source,...(priority?{preferred:true}:{})})
+        occupied.push(barrier(polygon))
+      }
+      if(freehand&&zones.length)return
+    }
+  }
+}
+
+export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode='auto'},zoning){
+  if(!Number.isInteger(depth)||depth<1||depth>128)throw Error('Use a lot depth of 1–128 cells.')
+  if(!['auto','saved','estimated'].includes(frontageMode))throw Error('Choose automatic, saved or estimated frontage.')
+  const site=selection(city,{kind:'area',points})
+  const turns=new Set()
+  site.sides.forEach(([[a,b],[x,y]],i)=>{
+    const [u,v]=site.sides[(i+1)%site.sides.length][1]
+    const cross=(x-a)*(v-y)-(y-b)*(u-x)
+    if(Math.abs(cross)>EPS)turns.add(Math.sign(cross))
+  })
+  site.convex=turns.size===1
+  const occupied=[],zones=[],warnings=[]
+  const reserve=p=>{
+    if(p&&intersects(extents(p),site.bounds))occupied.push(barrier(p))
+  }
+  for(const place of city.places??[])reserve(lotOutline(place))
+  for(const f of plan.features??[]){
+    if(f.kind==='pin'&&f.assetRef?.lotCells&&!['archived','declined'].includes(f.status))reserve(footprint(f))
+  }
+  const roads=readRoads(city,plan,site,occupied)
+  if(roads.length>2000)throw Error('Choose a smaller area to inspect individual frontages.')
+  const grid=frontageMode==='estimated'?[]:readGrid(zoning,site,roads)
+  if(grid.length+roads.length>2000||occupied.length>5000)
+    throw Error('Choose a smaller area to inspect individual frontages.')
+  const sources=[]
+  function add(rows,limit=depth){
+    if(rows.length>2000)throw Error('Choose a smaller area to inspect individual frontages.')
+    const choices=orientationsFor(rows,site,occupied,city)
+    if(choices.length)sources.push({rows,limit,choices})
+  }
+  add(grid,Math.min(depth,64))
+  if(frontageMode!=='saved'&&(!zoning?.grid||!sources.length))add(roads)
+  if(frontageMode!=='saved'&&!sources.length){
+    const boundary=boundaryRows(site)
+    add(nearStreets(boundary,roads))
+    if(!sources.length)add(boundary)
+  }
+  const orientations=sources.flatMap(s=>s.choices)
+  // Honor one street before allocating the rest by depth and usable width.
+  // The same clipping, water, grid and obstruction checks apply to both.
+  if(preferred!==undefined){
+    const priority=closestOrientation(orientations,preferred)
+    if(priority){
+      const {rows,limit}=sources.find(s=>s.choices.includes(priority))
+      distribute(rows,site,limit,occupied,city,zones,priority)
+    }
+    if(!zones.length)warnings.push('That frontage is no longer available. Showing automatic alignment.')
+  }
+  for(const {rows,limit} of sources){
+    if(zones.length&&rows[0]?.source==='boundary')continue
+    distribute(rows,site,limit,occupied,city,zones)
+  }
+  if(!zones.length&&frontageMode==='saved'){
+    warnings.push(zoning?.grid||zoning?.blocks?.length?'No continuous saved cells reach a street edge inside this area.':'This snapshot has no saved zoning cells.')
+  }else if(!zones.length)warnings.push('No open strip at least 8 m wide and deep. Include more land along the street.')
+  if(frontageMode==='auto'&&zoning?.grid&&zones.length&&!zones.some(z=>z.source==='zoning'))
+    warnings.push('No usable saved frontage here. These strips are estimates only.')
+  if(!zoning?.grid&&zones.some(z=>z.source==='zoning'))
+    warnings.push('Only painted cells were saved. Unpainted zoning space is unknown.')
+  if(zones.some(z=>z.source==='boundary'))warnings.push('Using your boundary. Check the street connection.')
+  if(zones.some(z=>z.source==='road'))warnings.push('Street edges are estimated from saved road curves. Verify curb widths and access.')
+  if(zones.some(z=>z.depth<depth))warnings.push('Some strips are shallower than requested to stay inside the site.')
+  if(zones.length>=MAX_ZONES)warnings.push('Showing the first '+MAX_ZONES+' zones. Narrow the selection for more detail.')
+  zones.sort((a,b)=>Number(!!b.preferred)-Number(!!a.preferred)||b.lengthM*b.depth-a.lengthM*a.depth)
+  return {zones,orientations,warnings}
+}

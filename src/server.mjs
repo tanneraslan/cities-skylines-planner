@@ -24,6 +24,7 @@ function staticFile(path){
   if(['/renderer.mjs','/camera.mjs','/camera.css','/projection.mjs','/network.mjs','/city-mesh.mjs'].includes(path))return join(root,'web',path.slice(1))
   if(path==='/building-model.mjs')return join(root,'src','building-model.mjs')
   if(path==='/composition.mjs'||path==='/lot-fit.mjs')return join(root,'src',path.slice(1))
+  if(path==='/lot-drawing.mjs')return join(root,'web','lot-drawing.mjs')
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
   if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
@@ -52,12 +53,18 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       }
       if(!path.startsWith('/api/'))return send(404,{error:'Unknown route.'})
       if(req.headers['x-planner']!=='1')return send(403,{error:'Use the planner client.'})
-      if(req.method==='POST'&&['/api/edit','/api/agent-view','/api/watch'].includes(path)){
+      if(req.method==='POST'&&['/api/lot-zones','/api/edit','/api/agent-view','/api/watch'].includes(path)){
         if(req.headers['content-type']!=='application/json')return send(415,{error:'Expected JSON.'})
         const chunks=[];let n=0
-        const max=path==='/api/watch'?128:16000000
+        const max=path==='/api/lot-zones'?128000:path==='/api/watch'?128:16000000
         for await(const c of req){n+=c.length;if(n>max)return send(413,{error:'Request is too large.'});chunks.push(c)}
         const input=JSON.parse(Buffer.concat(chunks).toString())
+        if(path==='/api/lot-zones'){
+          const {lotZones}=await import('./lot-zones.mjs')
+          const m=readManifest(),plan=workspace.state(m)
+          if(m.id!==input.snapshot||plan.revision!==input.revision)return send(409,{error:'Map changed. Reopen this area.'})
+          return ok(lotZones(m,plan,input.options))
+        }
         if(path==='/api/watch'){
           if(!watch)return send(409,{error:'Save watching is off for this companion.'})
           if(typeof input?.paused!=='boolean'||Object.keys(input).length!==1)

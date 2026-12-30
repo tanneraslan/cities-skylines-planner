@@ -1,0 +1,196 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {detectFrontages} from '../src/frontages.mjs'
+import {zoneOptions} from '../src/lot-zones.mjs'
+import {selection} from '../src/region.mjs'
+import {siteCheck} from '../src/site-check.mjs'
+
+const city={bounds:{minX:-1000,maxX:1000,minZ:-1000,maxZ:1000},network:[]}
+const plan={features:[]}
+const rectangle=(x,y,u,v)=>[[x,y],[u,y],[u,v],[x,v]]
+const edge=([x,y],[u,v],prefab='Small Road',kind='roads')=>({
+  kind,prefab,pts:[x,0,-y,x,0,-y,u,0,-v,u,0,-v]
+})
+const east=edge([-200,0],[200,0]),south=edge([0,-200],[0,200])
+const detect=(points,network=[],depth=4,zoning)=>detectFrontages({...city,network},plan,{points,depth},zoning)
+
+function verify(points,network,zones){
+  const site=selection(city,{kind:'area',points})
+  assert.equal(new Set(zones.map(z=>z.id)).size,zones.length)
+  for(const [i,z] of zones.entries()){
+    assert.deepEqual(z.polygon.slice(0,2),[z.start,z.end])
+    assert.ok(z.lengthM>=8)
+    assert.ok(z.polygon.every(p=>site.contains(p)))
+    const area={kind:'area',points:z.polygon}
+    assert.equal(siteCheck({...city,network},area).overlaps.length,0)
+    const claim=selection(city,area)
+    for(const other of zones.slice(0,i))assert.equal(claim.overlaps(other.polygon),false)
+  }
+}
+
+test('street edge is offset once, two sides are independently selectable and crossings do not double claim corners',()=>{
+  const points=rectangle(-80,-60,80,60),network=[east,south]
+  const {zones}=detect(points,network)
+  verify(points,network,zones)
+  assert.ok(zones.some(z=>z.start[1]===8&&z.end[1]===8))
+  assert.ok(zones.some(z=>z.start[1]===-8&&z.end[1]===-8))
+  assert.ok(zones.some(z=>z.start[0]===8&&z.end[0]===8))
+  assert.deepEqual(detect(points,network).zones,zones)
+})
+
+test('a short street that lost the whole corner can claim it by preferred alignment',()=>{
+  const points=rectangle(8,8,104,40),network=[east,south]
+  const named={networkTitles:[{title:'Railway Avenue',segmentIds:['base-1']}]}
+  const run=preferred=>detectFrontages({...city,network},named,zoneOptions.parse({points,preferred}))
+  const automatic=run()
+  assert.deepEqual(automatic.zones.map(z=>z.segmentId),['base-0'])
+  assert.equal(automatic.orientations.length,2)
+  const short=automatic.orientations.find(o=>o.segmentId==='base-1')
+  assert.deepEqual(short,{name:'Railway Avenue',source:'road',segmentId:'base-1',start:[8,40],end:[8,8]})
+  const choice=run([short.start,short.end])
+  verify(points,network,choice.zones)
+  assert.deepEqual(choice.orientations,automatic.orientations)
+  assert.deepEqual(choice.zones.map(z=>[z.segmentId,z.preferred,z.lengthM]),[['base-1',true,32],['base-0',undefined,64]])
+  assert.deepEqual(run([short.end,short.start]),choice)
+  assert.deepEqual(run([[0,20],[0,36]]),choice)
+  assert.deepEqual(run([[300,300],[400,300]]).zones,automatic.zones)
+  assert.throws(()=>run([short.start,short.start]),/different endpoints/)
+  assert.throws(()=>run([short.start]))
+})
+
+test('grid-derived preferred orientation only assigns complete available zoning cells',()=>{
+  const points=rectangle(8,8,104,40),network=[east,south]
+  const row=(x,width,direction)=>({size:[width,4],pos:[x,0,-24],direction,
+    runs:Array.from({length:4},(_,i)=>[i,0,width])})
+  const grid=[row(56,12,[0,1]),row(24,4,[-1,0])]
+  grid[1].runs[3][2]=3
+  const run=preferred=>detectFrontages({...city,network},plan,{points,preferred},{grid})
+  const all=run().orientations
+  assert.equal(all.length,2)
+  assert.ok(all.every(o=>o.source==='zoning'))
+  const selected=all.find(o=>o.segmentId==='base-1')
+  const {zones}=run([selected.start,selected.end])
+  verify(points,network,zones)
+  assert.ok(zones.every(z=>z.source==='zoning'&&z.lengthM%8===0))
+  assert.deepEqual(zones.filter(z=>z.preferred).map(z=>[z.lengthM,z.depth]),[[24,4],[8,3]])
+})
+
+test('orientation selection works for both manual boundaries and slightly inset street edges',()=>{
+  const points=rectangle(8,12,48,112)
+  const manual=detect(points)
+  assert.equal(manual.orientations.length,4)
+  const preferred=[points[0],points[1]]
+  const selected=detectFrontages(city,plan,{points,preferred})
+  assert.deepEqual(selected.zones.map(z=>[z.source,z.start,z.end,z.preferred]),[['boundary',...preferred,true]])
+  const result=detectFrontages({...city,network:[east]},plan,{points,preferred})
+  assert.deepEqual(result.zones.map(z=>[z.source,z.start,z.end,z.preferred]),[['road',...preferred,true]])
+})
+
+test('collinear segments join, title is preserved, rail and freeway remain obstructions only',()=>{
+  const network=[edge([-120,0],[0,0]),edge([120,0],[0,0]),edge([54,0],[54,80],'Track','rails'),
+    edge([-60,0],[-60,80],'Highway Oneway - 2 lanes')]
+  const points=rectangle(-110,0,110,40)
+  const p={...plan,networkTitles:[{title:'Depot Street',segmentIds:['base-0','base-1']}]}
+  const {zones}=detectFrontages({...city,network},p,{points})
+  verify(points,network,zones)
+  assert.equal(zones.length,3)
+  assert.ok(zones.every(z=>z.name==='Depot Street'))
+  assert.deepEqual(zones.map(z=>z.lengthM),[101,51,42])
+})
+
+test('clipping handles a concave brush and a blocked interior between apparently free corners',()=>{
+  const points=[[0,8],[96,8],[96,50],[50,50],[50,25],[40,25],[40,50],[0,50]]
+  const {zones}=detect(points,[east])
+  verify(points,[east],zones)
+  assert.deepEqual(zones.map(z=>[z.lengthM,z.depth]),[[46,4],[40,4],[10,2]])
+})
+
+test('angled outer wall is available to Unsquare on road and free boundary, independent of winding',()=>{
+  const points=[[0,8],[96,8],[93,40],[0,40]]
+  for(const network of [[],[east]]){
+    const {zones,warnings}=detect([...points].reverse(),network)
+    assert.deepEqual(zones[0].polygon,points)
+    assert.equal(zones[0].source,network.length?'road':'boundary')
+    assert.ok(warnings.length)
+  }
+})
+
+test('saved grid is authoritative, honors unpainted slots, joins adjacent blocks and stops at missing cells',()=>{
+  const block=(x,runs)=>({size:[4,4],pos:[x,0,-24],direction:[0,1],runs})
+  const rows=[0,1,2,3].map(row=>[row,0,4])
+  const grid=[block(16,rows),block(48,[[0,0,4],[1,0,4],[2,2,2],[3,0,4]])]
+  const points=rectangle(0,0,64,40)
+  const {zones}=detect(points,[east],4,{grid,blocks:[]})
+  verify(points,[east],zones)
+  assert.deepEqual(zones.map(z=>[z.source,z.start[0],z.lengthM,z.depth]),[['zoning',0,48,4],['zoning',48,16,2]])
+  const old=detect(points,[east],4,{blocks:[block(16,rows.map(r=>[...r,21]))]})
+  assert.deepEqual(old.zones.map(z=>z.source),['zoning','road'])
+})
+
+test('existing land claims, water and unavailable frontage are respected',()=>{
+  const points=rectangle(0,0,96,40)
+  const p={features:[{kind:'pin',status:'draft',points:[[48,24]],assetRef:{lotCells:{width:2,depth:4}}}]}
+  const map={...city,network:[east],places:[{kind:'building',rotation:[0,0,0,1],lot:[1,2],pos:[4,0,-24]}]}
+  assert.deepEqual(detectFrontages(map,p,{points}).zones.map(z=>z.lengthM),[40,32])
+  assert.equal(detectFrontages({...map,water:{width:1,height:1,scale:1},depths:[1]},p,{points}).zones.length,0)
+  assert.equal(detect(rectangle(0,0,6,16),[east]).zones.length,0)
+  assert.throws(()=>detect(points,[east],0),/depth/)
+  assert.throws(()=>detect([[0,0],[1,1],[0,1],[1,0]]),/intersections/)
+})
+
+test('lasso slightly inside a road selects the short street frontage before a longer inner side',()=>{
+  const {zones}=detect(rectangle(8,12,48,112),[east])
+  assert.deepEqual(zones.map(z=>[z.source,z.start,z.end]),[['road',[8,12],[48,12]]])
+})
+
+test('curved roads and oblique area boundaries do not cross road centerlines',()=>{
+  const curve={kind:'roads',prefab:'Small Road',pts:[-80,0,0,-40,0,40,40,0,0,80,0,20]}
+  const points=[[-70,-60],[88,-50],[76,60],[-64,45]]
+  const {zones}=detect(points,[curve],3)
+  assert.ok(zones.length>2)
+  verify(points,[curve],zones)
+})
+
+test('saved-only never invents frontage in an excluded block and legacy paint remains usable',()=>{
+  const points=rectangle(0,8,32,40)
+  const run=(zoning,frontageMode)=>detectFrontages({...city,network:[east]},plan,{points,frontageMode},zoning)
+  const block={size:[4,4],pos:[16,0,-24],direction:[0,1],runs:[[0,0,4],[1,0,4]]}
+  assert.deepEqual(run({grid:[],blocks:[block]},'saved').zones,[])
+  assert.deepEqual(run(null,'saved').orientations,[])
+  const auto=run({grid:[]},'auto')
+  assert.equal(auto.zones[0].source,'road')
+  assert.match(auto.warnings.join(' '),/estimates only/)
+  const legacy=run({blocks:[block]},'saved')
+  assert.equal(legacy.zones[0].depth,2)
+  assert.match(legacy.warnings.join(' '),/painted/)
+  assert.equal(run({grid:[block]},'estimated').zones[0].source,'road')
+  assert.throws(()=>run(null,'whatever'),/frontage/)
+})
+
+test('an isolated one-cell row remains available beside a deeper run',()=>{
+  const grid=[{size:[4,4],pos:[16,0,-24],direction:[0,1],runs:[[0,0,4],[1,0,3],[2,0,3],[3,0,3]]}]
+  const points=rectangle(0,8,32,40)
+  const {zones}=detect(points,[east],4,{grid})
+  verify(points,[east],zones)
+  assert.deepEqual(zones.map(z=>[z.lengthM,z.depth]),[[24,4],[8,1]])
+})
+
+test('saved cells match the closest parallel curb rather than the first road in the array',()=>{
+  const grid=[{size:[4,4],pos:[16,0,-24],direction:[0,1],runs:[[0,0,4],[1,0,4]]}]
+  const drive=edge([-200,-5],[200,-5],'Service drive')
+  for(const roads of [[drive,east],[east,drive]]){
+    const {zones}=detect(rectangle(0,8,32,40),roads,2,{grid})
+    assert.equal(zones[0].name,east.prefab)
+    assert.equal(zones[0].segmentId,'base-'+roads.indexOf(east))
+  }
+})
+
+test('a shoreline in the last partial cell shortens the estimate',()=>{
+  const water={width:24,height:1,scale:1}
+  const depths=Array.from({length:24},(_,x)=>x>=20?2:0)
+  const map={bounds:{minX:0,maxX:24,minZ:-20,maxZ:0},network:[east],depths,water}
+  const points=rectangle(0,8,22,16)
+  const {zones}=detectFrontages(map,plan,{points,depth:1})
+  assert.equal(zones.length,1)
+  assert.equal(zones[0].lengthM,16)
+})

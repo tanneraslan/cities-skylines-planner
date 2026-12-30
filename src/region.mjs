@@ -10,7 +10,7 @@ const clamp = t => Math.min(1,Math.max(0,t))
 const label = s => String(s || 'unknown').slice(0,120)
 const count = (map,key,n=1) => map.set(key,(map.get(key)??0)+n)
 
-function selection(city,input) {
+export function selection(city,input) {
   const bbox = Array.isArray(input)
   let raw
   if (bbox) {
@@ -157,7 +157,7 @@ function nearest(region,a,b,max) {
   return best
 }
 
-function approach(region,row,reach,city) {
+export function approach(region,row,reach,city) {
   const [x,y,u,v]=region.bounds,box=[x-reach,y-reach,u+reach,v+reach]
   let best=null
   function walk(c,h,depth) {
