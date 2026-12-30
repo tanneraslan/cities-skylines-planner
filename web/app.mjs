@@ -549,7 +549,7 @@ function inspectPoint(e,p,raw){
   const {clientX:x,clientY:y}=e
   hintTimer=setTimeout(()=>{
     if(!s.city||drag||busy)return
-    const control=map.hitPin(p,true)
+    const control=s.blockPick?.lotControl?.(p)||map.hitPin(p,true)
     const text=control?(control.rotate?'Drag to turn · Shift for 15° steps':'Drag to move · Shift to slide along frontage'):mapHint(s,map,p,raw,ringContains)
     if(!text)return
     hint.textContent=text;hint.hidden=false
@@ -607,7 +607,10 @@ canvas.onpointerdown=e=>{
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey&&!s.blockPick?.report
   canvas.setPointerCapture(e.pointerId)
   drag={id:e.pointerId,start:p,last:p,handle:!pan&&s.buffer?map.handle(p):null,pan}
-  const control=e.button===0&&!e.ctrlKey&&!e.metaKey&&map.hitPin(p,true)
+  const primary=e.button===0&&!e.ctrlKey&&!e.metaKey
+  const lot=primary&&s.blockPick?.lotControl?.(p)
+  if(lot){drag.pin=s.blockPick.dragLot(lot,p,e.shiftKey);return}
+  const control=primary&&map.hitPin(p,true)
   if(control){drag.pin=beginPinDrag(control,p);return}
   if(!e.shiftKey)drag.boundary=boundaryGesture(s,map,p,e.button,{
     inside:v=>inside(s.city,v),notify:toast,

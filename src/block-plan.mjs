@@ -8,7 +8,7 @@ import {rankInfill,infillPin,assetFamily as family} from './palette.mjs'
 import {boundary,fitLots} from './lot-fit.mjs'
 import {verifiedFit} from './row-fit.mjs'
 import {rowShuffle} from './row-state.mjs'
-import {footprint,namedFloors} from './asset-pin.mjs'
+import {footprint,namedFloors,conflictingPin} from './asset-pin.mjs'
 import {inside,extents,intersects} from './spatial.mjs'
 import {lotOutline} from './transit.mjs'
 import {siteCheck} from './site-check.mjs'
@@ -41,7 +41,7 @@ export const blockOptions=z.strictObject({
   maxFloors:z.number().int().min(1).max(180).optional(),
   variant:z.number().int().min(0).max(9999).default(0),
   filters:buildingFilters.optional(),
-  pinned:z.array(slot).max(12).default([]),
+  pinned:z.array(slot.extend({pose:z.strictObject({center:point,bearing:z.number().min(0).lt(360)}).optional()})).max(12).default([]),
   locks:z.array(lock).max(12).default([]),
   selectionOnly:z.boolean().default(false),
   selectedOffsets:z.array(offset).min(1).max(12).optional(),
@@ -292,7 +292,8 @@ function frontage(p){
     cache.set(key,cost)
     return cost
   }
-  return {assess,plot,polygon:poly.map(world)}
+  const covers=outline=>outline.map(p.local).every(([x,y])=>planes.every(({a,b,c})=>a*x+b*y>=c-EPS))
+  return {assess,plot,covers,polygon:poly.map(world)}
 }
 
 // Filter before the per-size shortlist. A rare building that satisfies all
@@ -510,8 +511,30 @@ function whyOpen({p,fits,matches,available,obstructions,manualOnly,mix}){
   return 'Check the selected package or choose a different building type.'
 }
 
+// Keep the solver's street address stable when a player edits a pose. Recheck
+// the actual rectangle against the same setback, clipped zone and reserved
+// cells as the solver. An edited lot can use a gap but cannot displace a peer.
+function checkPose(context,outline){
+  const {p,available,zone}=context
+  if(!zone.covers(outline))throw Error('Keep all four corners inside the buildable zone and behind the setback.')
+  const points=outline.map(p.local)
+  const [left,,right]=extents(points)
+  for(let i=Math.max(0,Math.floor((left+EPS)/p.step));i*p.step<right-EPS;i++){
+    if(available[i]===p.depth)continue
+    const slice=clip(clip(points,0,i*p.step,1),0,(i+1)*p.step,-1)
+    if(slice.some(q=>q[1]>(available[i]??0)*CELL+EPS))
+      throw Error('That move crosses reserved space. Keep clear of existing buildings, roads and tracks.')
+  }
+}
+
 function assemble(context,row,fit=null){
   const {city,plan,p,ranked,zone,obstructions}=context
+  const poses=new Map(p.pinned.filter(l=>l.pose).map(l=>[l.offsetM,l.pose]))
+  if(poses.size){
+    if(fit?.adjustedCount||fit?.blockedCount)throw Error('Restore edited buildings or turn off shape fitting before reshuffling.')
+    // No cage changed shape. Discard the nominal render geometry.
+    fit=null
+  }
   const {bearing,at}=p
   const warnings=[]
   let blocked=false
@@ -552,14 +575,19 @@ function assemble(context,row,fit=null){
   }
   function makeLot(offset,choice,index,alternative){
     const {span,back,hits,a}=choice
-    const center=at(offset+span*CELL/2,back*CELL/2)
+    const pose=poses.get(offset)
+    const center=pose?.center??at(offset+span*CELL/2,back*CELL/2)
     // Keep full precision. Rounding a diagonal bearing to 0.1° can push a
     // building over a shared lot line, particularly on deep industrial lots.
-    const pin=infillPin({...choice,bearing})
-    pin.note=pin.note.replace(bearing+'°',round(bearing)%360+'°')
+    const angle=pose?.bearing??bearing
+    const pin=infillPin({...choice,bearing:angle})
+    pin.note=pin.note.replace(angle+'°',round(angle)%360+'°')
     pin.assetRef.siteNumber=index+1
     const item={...pin,kind:'pin',points:[center],reason:'Fits '+span+' × '+back+' cells along this frontage. Check facade, street access and setbacks.'}
-    const outline=footprint(item),site=siteCheck(city,item),notes=[]
+    const outline=footprint(item)
+    if(pose)checkPose(context,outline)
+    const site=siteCheck(city,item),notes=[]
+    if(pose&&(site?.overlaps?.length||site?.terrain?.wet))throw Error('Keep the building clear of roads, tracks and water.')
     if(!outline.every(q=>inside(city,q))){notes.push('Outside the map.');blocked=true}
     if(site?.overlaps?.length){notes.push('Road or rail centerline inside the lot.');blocked=true}
     if(site?.terrain?.wet){notes.push('Water on this site.');blocked=true}
@@ -581,23 +609,27 @@ function assemble(context,row,fit=null){
     item.note+=' '+choice.useEvidence+'.'
     if(notes.length)item.note+=' '+notes.join(' ')
     const front=(fit?.lots[index].outline??outline).slice(0,2).map(q=>p.local(q)[0])
-    const plot=zone.plot(Math.min(...front),Math.max(...front))
+    const plot=pose?outline:zone.plot(Math.min(...front),Math.max(...front))
     return {name:a.name,displayName:pin.name,packageName:a.packageName,version:a.version,namedFloors:namedFloors(a.name),center,outline,plot,offsetM:offset,spanM:span*CELL,depthM:back*CELL,hits,warnings:notes,useEvidence:choice.useEvidence,
-      assetId:a.assetId,facets:a.facets,manualTags:a.facets?.manualTags??[],pinned:row[index].pinned,
+      ...(pose?{pose}:{}),assetId:a.assetId,facets:a.facets,manualTags:a.facets?.manualTags??[],pinned:row[index].pinned,
       lockedFields:context.locked.get(offset/CELL)?.fields??[],
       reviewScope:a.reviewScope??null,confidence:a.reviewConfidence??null,placementVerified:false,item}
   }
   for(const [index,{offset,choice}] of row.entries()){
     const lot=makeLot(offset,choice,index,false)
-    const front=(fit?.lots[index].outline??lot.outline).slice(0,2).map(q=>p.local(q)[0])
+    const front=lot.pose?[offset,offset+lot.spanM]:(fit?.lots[index].outline??lot.outline).slice(0,2).map(q=>p.local(q)[0])
     gap(Math.max(0,Math.min(...front)))
     cursor=Math.min(p.length,Math.max(...front))
-    lot.alternatives=swaps(choices,choice,row,context.locked.get(offset/CELL)).map(c=>makeLot(offset,c,index,true)).filter(Boolean)
+    lot.alternatives=lot.pose?[]:swaps(choices,choice,row,context.locked.get(offset/CELL)).map(c=>makeLot(offset,c,index,true)).filter(Boolean)
     lots.push(lot)
   }
   gap(p.length)
   if(blocked)warnings.push('Resolve flagged sites before sending the row for review.')
   const items=lots.map(l=>l.item)
+  if(poses.size){
+    for(const l of lots)if(l.pose&&conflictingPin(l.item,items))throw Error('That position overlaps another building in this row.')
+    warnings.push('Edited buildings keep their street addresses. Spacing and gaps describe the original lots. Check street access.')
+  }
   const action=blocked||!lots.length||fit?.adjustedCount||fit?.blockedCount?null:lots.length===1?{op:'propose',...items[0]}:{op:'proposeGroup',title:p.title,items}
   return {snapshot:city.id,revision:plan.revision,title:p.title,variant:p.variant,use:p.use,lengthM:round(p.length),bearing:round(bearing)%360,
     nextShuffle:lots.length?rowShuffle(lots,{snapshot:city.id,revision:plan.revision,variant:p.variant}):null,

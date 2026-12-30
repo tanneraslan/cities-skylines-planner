@@ -21,6 +21,46 @@ const asset=(i,width=4,depth=4)=>({
 const slot=({assetId,offsetM})=>({assetId,offsetM})
 const simulate=({lots,...options})=>fitLots(lots,options)
 
+test('a turned house survives validation, rerolls and proposal review at its original address',async()=>{
+  const homes=[asset(1,1,2),asset(2,1,2)]
+  const request={...options,spacingM:8,maxCount:4}
+  const row=planBlock(city,plan,request,homes)
+  const lot=row.lots[1],pose={center:[lot.center[0]+1,16],bearing:15}
+  const held=rowShuffle(row.lots.map((l,i)=>({...l,pinned:true,pose:i===1?pose:undefined})))
+  const next=planBlock(city,plan,{...request,...held,selectionOnly:true},homes)
+  assert.deepEqual(next.lots.map(slot),row.lots.map(slot))
+  assert.deepEqual(next.lots[1].pose,pose)
+  assert.deepEqual(next.action.items[1].points,[pose.center])
+  const proposed=mutate(city,[],next.action,'agent')
+  assert.deepEqual(proposed.features[1].points,[pose.center])
+  assert.deepEqual(proposed.features[1].assetRef.frontageOffsetM,next.action.items[1].assetRef.frontageOffsetM)
+  assert.match(next.action.items[1].note,/15°/)
+  assert.notDeepEqual(next.action.items[1].assetRef.frontageOffsetM,lot.item.assetRef.frontageOffsetM)
+  next.lots.forEach((l,i)=>l.pinned=i===1)
+  const shuffle=rowShuffle(next.lots)
+  const reroll=await previewBlock(city,plan,{...request,...shuffle},homes,simulate)
+  const kept=reroll.lots.find(l=>l.pinned)
+  assert.deepEqual(kept.outline,next.lots[1].outline)
+  assert.deepEqual(kept.pose,pose)
+  assert.equal(reroll.fit,null)
+  assert.equal(reroll.nextShuffle.pinned.length,1)
+  kept.pinned=false
+  assert.deepEqual(rowShuffle(reroll.lots).pinned,[])
+})
+
+test('manual placement checks the actual rotated corners, adjacent lots and occupied space',()=>{
+  const a=asset(1,1,2)
+  const move=(center,bearing=0,overrides={},map=city)=>planBlock(map,plan,{...options,...overrides,
+    pinned:[{assetId:a.assetId,offsetM:0,pose:{center,bearing}}]},[a])
+  assert.throws(()=>move([4,12],15),/four corners/)
+  assert.throws(()=>move([4,9],0,{setback:2}),/setback/)
+  assert.throws(()=>move([8,8]),/overlaps another/)
+  assert.throws(()=>move([40,16],0,{polygon:[[0,0],[96,0],[0,32]],maxCount:1}),/four corners/)
+  const place={pos:[28,0,-8],rotation:[0,0,0,1],lot:[1,2],kind:'building'}
+  assert.throws(()=>move([28,8],0,{maxCount:1},{...city,places:[place]}),/reserved space/)
+  assert(move([4,16]).action)
+})
+
 test('attached homes and narrow detached houses share a street with different yards',()=>{
   const homes=[asset(1,1,3),asset(2,1,3)]
   const attached=planBlock(city,plan,options,homes)

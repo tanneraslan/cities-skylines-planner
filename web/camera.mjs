@@ -315,6 +315,7 @@ export function setupCamera(s,map,{remember,toast}){
   }
   s.projection={view,pan,orbit,bounds,capture,deckPath,framePins,plans:()=>visiblePlans(s,{solo,showInk}),
     revealPlans(){showInk=true;solo=false;controls()},
+    entry:lot=>entries.find(e=>e.lot===lot),
     pick:p=>view().pick(p,entries),get showInk(){return showInk},get solo(){return solo}}
   return {active,close,open}
 }

@@ -81,25 +81,28 @@ export function drawBuildingPins(ctx,state,screen,entries){
   }
   const active=hits.find(item=>editablePin(state,item.pin))
   const grip=active&&rotationGrip(active,view)
-  if(grip){
-    const [x,y]=grip.center
-    ctx.beginPath();ctx.moveTo(...grip.from);ctx.lineTo(x,y)
-    ctx.strokeStyle='#163e40';ctx.lineWidth=4;ctx.stroke()
-    ctx.strokeStyle='#ffbd42';ctx.lineWidth=2;ctx.stroke()
-    ctx.beginPath();ctx.arc(x,y,10,0,2*Math.PI)
-    ctx.fillStyle='#ffbd42';ctx.fill();ctx.strokeStyle='white';ctx.stroke()
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#143939'
-    ctx.font='bold 15px "Segoe UI Symbol",sans-serif';ctx.fillText('↻',x,y)
-    if(state.buffer||state.pinDelta){
-      const label=state.pinDelta??Math.round(pinBearing(active.pin.assetRef)*10)/10%360+'°'
-      ctx.font='bold 12px "Segoe UI",sans-serif'
-      const w=ctx.measureText(label).width+14
-      ctx.beginPath();ctx.roundRect(x+15,y-11,w,22,6);ctx.fill()
-      ctx.fillStyle='#fff';ctx.fillText(label,x+15+w/2,y)
-    }
-  }
+  if(grip)paintGrip(ctx,grip,state.pinDelta??(state.buffer?Math.round(pinBearing(active.pin.assetRef)*10)/10%360+'°':null))
   ctx.restore()
   return hits
+}
+
+export function paintGrip(ctx,grip,label){
+  ctx.save()
+  const [x,y]=grip.center
+  ctx.beginPath();ctx.moveTo(...grip.from);ctx.lineTo(x,y)
+  ctx.strokeStyle='#163e40';ctx.lineWidth=4;ctx.stroke()
+  ctx.strokeStyle='#ffbd42';ctx.lineWidth=2;ctx.stroke()
+  ctx.beginPath();ctx.arc(x,y,10,0,2*Math.PI)
+  ctx.fillStyle='#ffbd42';ctx.fill();ctx.strokeStyle='white';ctx.stroke()
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#143939'
+  ctx.font='bold 15px "Segoe UI Symbol",sans-serif';ctx.fillText('↻',x,y)
+  if(label){
+    ctx.font='bold 12px "Segoe UI",sans-serif'
+    const w=ctx.measureText(label).width+14
+    ctx.beginPath();ctx.roundRect(x+15,y-11,w,22,6);ctx.fill()
+    ctx.fillStyle='#fff';ctx.fillText(label,x+15+w/2,y)
+  }
+  ctx.restore()
 }
 
 export function pinHover(s,map){

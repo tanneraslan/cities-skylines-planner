@@ -4,6 +4,9 @@ import {observeArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
 import {rowShuffle} from '/row-state.mjs'
+import {footprint,conflictingPin} from '/asset-pin.mjs'
+import {rotationGrip,pinDrag,pinBearing} from './pin-picking.mjs'
+import {paintGrip} from './pins.mjs'
 import {mountBuildingFilters,mountTagEditor,facetLabel} from './building-filters.mjs'
 import {inside,extents} from '/spatial.mjs'
 import {mountFit,fittedRoof} from '/lot-fit-ui.mjs'
@@ -114,6 +117,64 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   snap.onchange=()=>{model.snap=snap.checked;s.gridHit=null;map.redraw()}
   const rows=()=>model.zones.length?model.zones:manual?[manual]:[]
   const selectedLots=()=>rows().flatMap(z=>z.row?.lots.filter(l=>l.selected)??[])
+  function control(){
+    const row=model.report
+    if(!row||requesting||building||zone()?.dirty||model.drawing||changed()||model.fit?.adjustedCount||
+      model.fit?.blockedCount||result.querySelector('.lotFit[open]'))return
+    const selected=selectedLots()
+    if(selected.length!==1)return
+    const [lot]=selected,index=row.lots.indexOf(lot)
+    if(index<0)return
+    const view=s.orbiting?s.projection.view():null
+    const top=view?s.projection.entry(lot)?.top:0
+    if(top==null)return
+    const project=q=>view?view.screen(q,top):map.screen(q)
+    const [x,y]=project(lot.center)
+    const item={pin:lot.item,x,y,markerY:y,top,outline:lot.outline,corners:lot.outline.map(project)}
+    return {item,view,lot,index,grip:rotationGrip(item,view)}
+  }
+  model.paintControl=ctx=>{
+    const c=control()
+    if(c?.grip)paintGrip(ctx,c.grip,model.delta)
+  }
+  model.lotControl=p=>{
+    const c=control()
+    if(!c)return
+    const rotate=c.grip&&length(c.grip.center,p)<=13
+    if(rotate||(c.view?s.projection.pick(p)?.lot===c.lot:contains(c.item.corners,p)))return {...c,rotate}
+  }
+  model.dragLot=(c,p,add)=>{
+    const row=model.report,id=generation,fit=model.fit
+    const {index,lot}=c,drag=pinDrag(c,p,map.world)
+    let pose
+    return {
+      move(pixel,shift){
+        if(!current(id)||(!pose&&length(p,pixel)<4))return
+        const delta=drag(pixel,shift)
+        if(!delta)return
+        const item={...lot.item,points:delta.points,assetRef:delta.assetRef}
+        pose={center:item.points[0],bearing:pinBearing(item.assetRef)}
+        model.delta=delta.label
+        model.fit=null
+        row.lots[index]={...lot,item,center:pose.center,outline:footprint(item)}
+        map.redraw()
+      },
+      end(cancelled){
+        const preview=row.lots[index]
+        if(pose)row.lots[index]=lot
+        model.delta=null
+        if(model.report===row)model.fit=fit
+        map.redraw()
+        if(cancelled||!current(id))return
+        if(pose){
+          const neighbors=rows().filter(z=>z.row!==row&&!z.dirty).flatMap(z=>z.row?.lots.map(l=>l.item)??[])
+          if(conflictingPin(preview.item,neighbors))return toast('That position overlaps a building on another street.')
+          find(false,false,false,{index,pose})
+        }
+        else if(!c.rotate)mark(lot,add)
+      }
+    }
+  }
   const locked=()=>rows().some(z=>z.row?.lots.some(l=>l.pinned||l.lockedFields?.length))
   function selection(){
     const lots=selectedLots()
@@ -123,7 +184,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       const one=lots.length===1,l=lots[0],f=l.facets??{}
       const body=one?'<b>'+esc(f.displayName||l.name)+'</b><small>'+esc(facetLabel(f)||l.useEvidence)+'</small>'+
         '<small>'+esc([f.zoneName,l.item.assetRef.packageName].filter(Boolean).join(' · '))+' · '+format(l.spanM)+' × '+format(l.depthM)+'</small>'+
-        '<small data-height></small>':'<b>'+lots.length+' buildings selected</b><small>'+lots.filter(l=>l.pinned).length+' pinned · Shift-click to change the selection</small>'
+        '<small data-height></small>'+(l.pose&&model.report?.lots.includes(l)?btn('resetSelected','Reset position'):''):'<b>'+lots.length+' buildings selected</b><small>'+lots.filter(l=>l.pinned).length+' pinned · Shift-click to change the selection</small>'
       const shared=Object.entries(lockLabels(l)).filter(([key,label])=>label&&lots.every(v=>lockLabels(v)[key]))
       info.innerHTML=body+'<div class="quick-locks"><span>Keep</span>'+shared.map(([key,label])=>{
         const count=lots.filter(v=>v.lockedFields?.includes(key)).length
@@ -240,7 +301,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       }
       if(index!==model.active)select(index)
       if(!model.report)return
-      const i=hit?.i??model.report.lots.findIndex(l=>contains(l.plot||l.outline,p))
+      const body=model.report.lots.findIndex(l=>contains(l.outline,p))
+      const i=hit?.i??(body>=0?body:model.report.lots.findIndex(l=>contains(l.plot||l.outline,p)))
       const card=el('[data-lot="'+i+'"]')
       if(!card)return
       if(pin)card.querySelector('[data-block=pin]').click()
@@ -295,6 +357,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     if(!zone())return
     custom=true
     for(const z of model.zones)z.dirty=true
+    if(manual)manual.dirty=true
     if(requesting)cancel()
     if(!form.checkValidity())return
     model.options=options(zone())
@@ -423,17 +486,19 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     model.fitRevision=(model.fitRevision??0)+1
     zoneList()
     const fit=r.fit?.adjustedCount
+    const positioned=r.lots.some(l=>l.pose)
     const yards=(r.spacingM||0)*Math.max(0,r.lots.length-1)
     status.textContent=r.lots.length+(r.lots.length===1?' lot · ':' lots · ')+format(r.lengthM-r.gapM)+' filled · '+
       (yards?format(yards)+' spacing · ':'')+format(Math.max(0,r.gapM-yards))+' open'+
       (fit?' · '+fit+' adjusted':'')
     result.innerHTML='<div class="block-actions">'+btn('again','Shuffle street')+
-      (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div><div data-composition></div>'+
+      (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div>'+(positioned?'':'<div data-composition></div>')+
       (r.warnings||[]).map(w=>'<p class="block-warn">'+esc(w)+'</p>').join('')+
       (fit?'<small>Fitted preview only. Turn off Unsquare and search again for rectangular pins.</small>':'')+
-      (!r.lots.length?btn('relax','Clear filters and retry'):'<small>'+r.matched+' size matches · '+(model.site?'Click a lot to select. Shift-click to add. Ctrl-click':'Use Pin')+' to keep it through shuffles.</small>')+
+      (!r.lots.length?btn('relax','Clear filters and retry'):'<small>'+r.matched+' size matches · Select a lot. Shift-click to add. Ctrl-click to pin.'+(fit?'':' Drag a selected building or its gold handle to move or rotate and pin it.')+'</small>')+
       r.lots.map((lot,i)=>'<article tabindex="0" data-lot="'+i+'"><figure><img hidden><figcaption></figcaption></figure><div>'+
-        '<b>'+(i+1)+' · '+esc(lot.facets?.displayName||lot.name)+'</b><small>'+format(lot.spanM)+' × '+format(lot.depthM)+' · '+Math.round(r.bearing)+'°</small>'+
+        '<b>'+(i+1)+' · '+esc(lot.facets?.displayName||lot.name)+'</b><small>'+format(lot.spanM)+' × '+format(lot.depthM)+' · '+Math.round(lot.pose?.bearing??r.bearing)%360+'°</small>'+
+        (lot.pose?'<small>Custom position · Select to reset</small>':'')+
         '<small>'+esc([lot.facets?.zoneName,lot.item.assetRef.packageName].filter(Boolean).join(' · '))+'</small>'+
         (lot.hits.length?'<small>Matched '+esc(lot.hits.join(', '))+'</small>':'')+
         '<small>'+esc(facetLabel(lot.facets)||lot.useEvidence)+'</small>'+
@@ -441,7 +506,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
         lot.warnings.map(w=>'<small class="block-warn">'+esc(w)+'</small>').join('')+
         btn('pick','Select')+'<button type="button" aria-pressed="'+!!lot.pinned+'" data-block="pin">'+icon('pin')+(lot.pinned?'Pinned':'Pin')+'</button>'+
         (lot.alternatives?.length?btn('swap','Swap'):'')+btn('copy','Copy ID')+properties(lot)+'<small class="raw-id" title="In-game prefab">'+esc(lot.name)+'</small></div></article>').join('')
-    if(r.lots.length){
+    if(r.lots.length&&!positioned){
       const z=zone()
       model.fitSettings=z.fitSettings??={open:false,fitted:true,verify:!!fields.autoFit?.checked,maxDistortionPercent:12,overflowM:2,clearanceM:0}
       mountFit(result,model,model.options.polygon,!!z.polygon,()=>{map.redraw();s.drawModel?.()},unsquare?options=>api('extension',{id:'unsquare',options,snapshot,revision}):null)
@@ -470,7 +535,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   function payload(z,shuffle,only){
     const lots=z.row?.lots??[]
-    const state=rowShuffle(lots,{snapshot,revision,variant:z.row?.variant,selectedOnly:only})
+    // An unpinned custom pose is released when that building participates
+    // in a shuffle. A targeted shuffle of its neighbors must leave it alone.
+    const held=only?lots.map(l=>l.pose&&!l.selected?{...l,pinned:true}:l):lots
+    const state=rowShuffle(held,{snapshot,revision,variant:z.row?.variant,selectedOnly:only})
     const input=options(z)
     if(!custom&&z!==zone()){
       const style=area?.buildingStyle||z.buildingStyle
@@ -483,7 +551,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       nearby:model.zones.filter(v=>v!==z&&v.row&&!v.dirty).flatMap(v=>v.row.lots.map(l=>l.assetId)).slice(-128),
       variant:shuffle?state.variant:Math.max(0,model.zones.indexOf(z))}}
   }
-  async function find(shuffle=false,all=false,only=false){
+  async function find(shuffle=false,all=false,only=false,edit=null){
     if(building||requesting||!zone()||!form.reportValidity())return
     if(changed()){status.textContent='Map changed. Reopen the site.';return}
     const id=++generation
@@ -496,14 +564,33 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       status.textContent=all?'Filling '+(i+1)+' of '+queue.length+' zones…':'Matching local buildings to this street…'
       try{
         const data=payload(z,shuffle||reroll,only)
+        if(edit){
+          // Freeze every choice for this validation request only. A drag must
+          // never silently reroll the neighbors or promote a stale proposal.
+          const held=z.row.lots.map((l,i)=>({...l,pinned:true,pose:i===edit.index?edit.pose:l.pose}))
+          Object.assign(data.options,rowShuffle(held,{snapshot,revision}),{selectionOnly:true,variant:z.row.variant})
+          data.unsquare=false
+          status.textContent='Checking the new position…'
+        }
         if(all&&!reroll&&z.row&&!z.dirty)continue
         const r=await api('block-plan',data)
         if(!current(id)||r.snapshot!==snapshot||r.revision!==revision)break
+        if(edit){
+          const old=z.row.lots
+          if(r.lots.length!==old.length||r.lots.some((l,i)=>l.assetId!==old[i].assetId||l.offsetM!==old[i].offsetM))
+            throw Error('Street changed. Reopen the row before moving buildings.')
+          for(const [i,l] of r.lots.entries()){
+            l.pinned=i===edit.index?!!edit.pose:old[i].pinned
+            l.selected=old[i].selected
+          }
+        }
         if(only)for(const l of r.lots){
           const old=z.row.lots.find(v=>v.offsetM===l.offsetM)
+          if(old?.pose&&!old.selected)l.pinned=old.pinned
           l.selected=!!old?.selected
           if(l.selected&&!l.pinned){total++;if(old.assetId!==l.assetId)replaced++}
         }
+        if(edit||only)r.nextShuffle=rowShuffle(r.lots,{snapshot,revision,variant:r.variant})
         z.row=r;z.dirty=false
         if(z===zone()){
           model.options=data.options
@@ -522,8 +609,9 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       status.textContent='Changed '+replaced+' of '+total+' selected.'+(replaced<total?' No matching alternative for the rest.':' Other addresses stayed fixed.')
     }
     else if(all)status.textContent=model.zones.reduce((n,z)=>n+(z.row?.lots.length||0),0)+' lots across '+model.zones.filter(z=>z.row?.lots.length).length+' of '+queue.length+' zones. '+(failed?failed+' failed. '+reason:'Select a zone on the map.')
-    else if(failed)status.textContent=reason
+    else if(failed){status.textContent=reason;if(edit)toast(reason)}
     requesting=false;search.disabled=false
+    if(edit)map.redraw()
     button('all').textContent=model.zones.every(z=>z.row)?'Shuffle all':'Fill all zones'
     if(!all&&shuffle&&model.report?.lots.every(l=>l.pinned)&&model.report?.lots.length)status.textContent='All buildings pinned. Unpin one to change it.'
   }
@@ -583,6 +671,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       custom=true;applyStyle(null);fields.query.value='';return find()
     }
     if(requesting)return
+    if(op==='resetSelected'&&!zone().dirty){
+      const index=model.report.lots.findIndex(l=>l.selected&&l.pose)
+      if(index>=0)return find(false,false,false,{index,pose:null})
+    }
     if(op==='pick')return mark(model.report.lots[+e.target.closest('article').dataset.lot],true)
     if(op==='reroll')return find(true,false,true)
     if(op==='deselect'||op==='pinSelection'){
@@ -690,6 +782,7 @@ export function paintBlock(ctx,s,screen){
         }
       }
     }
+    b.paintControl?.(ctx)
     ctx.restore();return
   }
   if(b.site){
@@ -744,5 +837,6 @@ export function paintBlock(ctx,s,screen){
     if(radius>=6||lot.pinned||on)badge(fit?.adjusted?quadPoint(outline,.5,.5):lot.center,lot.pinned?'◆':i+1,on||lot.pinned||fit?.blocked,Math.max(6,radius))
   }
   if(b.site&&b.active>=0)badge(mid(b.start,b.end),streetLetter(b.active),true)
+  b.paintControl?.(ctx)
   ctx.restore()
 }
