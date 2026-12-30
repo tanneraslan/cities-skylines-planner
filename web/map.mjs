@@ -1,5 +1,6 @@
 import {paintBlock} from './block.mjs'
-import {drawBuildingPins} from './pins.mjs'
+import {drawBuildingPins,paintReadout} from './pins.mjs'
+import {evaluate} from '/geometry/curves.mjs'
 import {pickPin,pinControl} from './pin-picking.mjs'
 import {footprint} from '/asset-pin.mjs'
 import {prepareNetwork,paintNetwork,hitDeck} from './network.mjs'
@@ -134,6 +135,78 @@ export function makeMap(canvas,state){
     ctx.font='600 '+size+'px "Segoe UI", sans-serif';ctx.textAlign='center';ctx.letterSpacing=space+'px'
     ctx.lineWidth=3.5;ctx.strokeStyle='#fafbf1dc';ctx.strokeText(s,x,y);ctx.fillStyle=color;ctx.fillText(s,x,y)
   }
+  // In perspective, projecting four controls then drawing a screen Bezier
+  // cuts across terrain. Sample in metres and project the actual alignment.
+  function routePath(cubics){
+    if(!state.orbiting)return path({cubics})
+    const p=new Path2D()
+    p.moveTo(...screen(cubics[0][0]))
+    for(const c of cubics){
+      const length=dist(c[0],c[1])+dist(c[1],c[2])+dist(c[2],c[3])
+      const n=clamp(Math.ceil(length/12),12,180)
+      for(let i=1;i<=n;i++)p.lineTo(...screen(evaluate(c,i/n)))
+    }
+    return p
+  }
+  function routeSnap(pixel,raw){
+    const {tool,alignment:draft,city}=state
+    let best,limit=11
+    function consider(q,height){
+      if(dist(raw,q)>20)return
+      if(height!=null){
+        const ground=sample(city,'terrain',...q)
+        if(ground==null||Math.abs(height-ground)>2)return
+      }
+      const d=dist(screen(q),pixel)
+      if(d<limit){best=q;limit=d}
+    }
+    if(draft.points.length>2)consider(draft.points[0])
+    if(state.opacity)for(const [f] of hitList)if(f.kind===tool&&f.mode==='ground'&&f.snapshot===city.id){
+      consider(f.points[0]);consider(f.points.at(-1))
+    }
+    const kind=tool==='rail'?'rails':'roads'
+    if(state.layers[kind])for(const e of visible)if(e.kind===kind){
+      consider(e.cubics[0][0],e.pts[1]);consider(e.cubics[0][3],e.pts[10])
+    }
+    return best
+  }
+  function paintRoute(){
+    const {alignment:draft,routePreview:preview,tool,city}=state
+    const {next,point,snap,error}=preview??{}
+    const segment=next?.cubics.length>draft.cubics.length?next.cubics.at(-1):null
+    const start=draft.points.at(-1)
+    if(draft.cubics.length){
+      const p=routePath(draft.cubics)
+      stroke(p,'white',7);stroke(p,colors[tool],3.5)
+    }
+    if(segment){
+      const p=routePath([segment])
+      stroke(p,'white',6);stroke(p,'#087965',3,[8,4])
+    }
+    const guide=(a,b)=>line(a,b,'#164f50',1.7,[4,3])
+    if(start){
+      const chain=[start,...draft.handles]
+      if(point&&(!segment||draft.handles.length))chain.push(point)
+      for(let i=1;i<chain.length;i++)guide(chain[i-1],chain[i])
+      if(segment&&state.routeMode==='continuous'&&!draft.handles.length){
+        guide(start,segment[1]);guide(segment[2],point)
+        for(const q of segment.slice(1,3))dot(q,'#ffbd71',4,'#164f50')
+      }
+    }
+    for(const q of draft.points)dot(q,'#204b51',4)
+    for(const q of draft.handles)dot(q,'#ffbd71',5,'#164f50')
+    if(!point)return
+    dot(point,error?'#c03828':snap?'#007968':next?.handles.length?'#ffbd71':'white',snap?7:5,'#164f50')
+    const height=sample(city,'terrain',...point)
+    const info=snap?['Snap · Alt to release']:[]
+    if(segment){
+      const length=next.length-draft.length,from=sample(city,'terrain',...start)
+      info.push(units(length))
+      if(height!=null&&from!=null&&length>.1)info.push('Avg grade '+((height-from)*100/length).toFixed(1)+'%')
+    }
+    if(height!=null&&(!start||segment))info.push('Ground '+height.toFixed(1)+' m')
+    if(error||info.length)paintReadout(ctx,screen(point),error||info.join(' · '),!!error)
+  }
   function inspection(z,buffer){
     if(state.siteOutline){
       const p=path({kind:'area',points:state.siteOutline})
@@ -190,13 +263,14 @@ export function makeMap(canvas,state){
       const edge=edges[Number(item.id.slice(5))]
       stroke(projection.deckPath(edge)??path(edge),'#167865',4)
     }
-    if(state.ink.length){
+    if(state.alignment)paintRoute()
+    else if(state.ink.length){
       const p=path({kind:state.tool,points:state.ink})
       stroke(p,'white',6);stroke(p,colors[state.tool]||'#294543',3)
       for(const q of state.ink)dot(q,'#204b51',4)
     }
     if(buffer){
-      const p=path(buffer);stroke(p,'white',6);stroke(p,'#007968',3)
+      const p=buffer.cubics?routePath(buffer.cubics):path(buffer);stroke(p,'white',6);stroke(p,'#007968',3)
       for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
       for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
     }
@@ -306,12 +380,16 @@ export function makeMap(canvas,state){
     if(buffer?.assetRef&&!buffer.id)pins.push(buffer)
     pinHits=drawBuildingPins(ctx,state,screen,pins)
     const pts=state.ink
-    if(pts.length){
+    if(state.alignment)paintRoute()
+    else if(pts.length){
       const p=path({kind:state.tool,points:pts})
       stroke(p,'#ffffffe0',6);stroke(p,colors[state.tool]||'#294543',3)
       if(state.tool!=='sketch')for(const q of pts)dot(q,'#204b51',4)
     }
     if(buffer){
+      if(!buffer.id&&buffer.cubics){
+        const p=routePath(buffer.cubics);stroke(p,'white',6);stroke(p,'#007968',3)
+      }
       for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
       for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
     }
@@ -395,5 +473,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,get network(){return network},redraw,fit,zoom,pan,world,screen,viewBounds,hit,hitPin,pinsInRect,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
+  return {init,cam,get network(){return network},redraw,fit,zoom,pan,world,screen,routeSnap,viewBounds,hit,hitPin,pinsInRect,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
 }

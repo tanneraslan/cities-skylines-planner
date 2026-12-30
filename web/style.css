@@ -54,6 +54,12 @@ button.tile.review:has(img){display:flex;justify-content:flex-start;gap:9px}
 #toolbar button,#zoom button{padding:10px}
 #toolbar img{width:20px;height:20px}
 #hint{top:78px;padding:7px 11px;font-size:13px;line-height:1.7}#hint button{padding:3px 7px;margin-left:5px}
+.route-tools,.route-tools [role=group]{display:flex;align-items:center;justify-content:center}
+.route-tools{flex-wrap:wrap;row-gap:5px}
+.route-tools [role=group]{background:#edf2ef;border-radius:8px;padding:2px}
+#hint .route-tools [aria-pressed]{margin:0}
+.route-tools [aria-pressed=true]{background:var(--green);color:white}
+.route-tools>span{padding:0 8px;width:222px;text-align:center;font-variant-numeric:tabular-nums}
 #zoom{display:grid;bottom:40px;right:19px;padding:3px}
 #scale,#coordinates{position:absolute;bottom:12px;pointer-events:none;font:12px/1.4 Consolas,monospace;color:#183b3f;background:#ffffffe6;padding:5px 9px;border-radius:6px}
 #scale{left:17px;text-align:center}#scale span{display:block;border:solid #183b3f;border-width:0 1px 2px}

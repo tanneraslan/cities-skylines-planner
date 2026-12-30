@@ -29,6 +29,7 @@ function staticFile(path){
   if(path==='/lot-fit-ui.mjs')return join(root,'web','lot-fit.mjs')
   if(['/block.mjs','/block.css','/lot-fit.css'].includes(path))return join(root,'web',path.slice(1))
   if(path==='/building-model.mjs')return join(root,'src','building-model.mjs')
+  if(path==='/route-drawing.mjs')return join(root,'src','route-drawing.mjs')
   if(path==='/composition.mjs'||path==='/lot-fit.mjs'||path==='/row-state.mjs')return join(root,'src',path.slice(1))
   if(path==='/building-filters.mjs'||path==='/building-filters.css'||path==='/lot-drawing.mjs')return join(root,'web',path.slice(1))
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')

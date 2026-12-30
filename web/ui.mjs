@@ -1,4 +1,5 @@
 import {pinDetails,pinLayer,showArtwork} from './pins.mjs'
+import {routeModes,routePrompt} from '/route-drawing.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildingForm,buildingResults} from './explore.mjs'
 import {auditForm} from './audit.mjs'
@@ -19,6 +20,17 @@ export function toolbar(s){
   $('#map').style.cursor=s.tool==='pan'?'grab':'crosshair'
   const hint=$('#hint')
   hint.hidden=s.tool==='pan'&&!s.buffer&&!s.railPick
+  if(s.alignment){
+    const draft=s.alignment,mode=s.routeMode
+    const choices=Object.entries(routeModes).map(([key,label])=>
+      '<button data-action="curve-'+key+'" aria-pressed="'+(mode===key)+'">'+label+'</button>').join('')
+    hint.innerHTML='<div class="route-tools"><div role="group" aria-label="Drawing mode">'+choices+'</div>'+
+      '<span aria-live="polite">'+routePrompt(draft,mode)+(draft.length?' · '+units(draft.length):'')+'</span>'+
+      b('finish','check','Finish','primary')+b('back','undo-2','','','Undo last click')+b('cancel','x','','','Cancel')+'</div>'
+    hint.querySelector('[data-action=finish]').disabled=!draft.cubics.length||!!draft.handles.length
+    hint.querySelector('[data-action=back]').disabled=!draft.previous
+    return
+  }
   if(s.railPick){
     $('#map').style.cursor='crosshair'
     hint.innerHTML=(s.base?'Choose the last rail segment':'Choose the first rail segment')+b('cancel','x','','','Cancel trace')

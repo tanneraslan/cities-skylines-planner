@@ -1,0 +1,61 @@
+import {distance,lerp,measureChain} from './geometry/curves.mjs'
+
+export const routeModes={straight:'Straight',curve:'Curve',complex:'Complex',continuous:'Continuous'}
+export const startRoute=()=>({points:[],cubics:[],handles:[],length:0})
+
+function handleCount(draft,mode){
+  if(mode==='straight'||mode==='continuous'&&draft.cubics.length)return 0
+  return mode==='complex'?2:1
+}
+
+export function placingKnot(draft,mode){
+  return !draft.points.length||draft.handles.length===handleCount(draft,mode)
+}
+
+export function routePrompt(draft,mode){
+  if(!draft.points.length)return 'Set the start'
+  if(draft.cubics.length>=350)return 'Finish this route'
+  if(placingKnot(draft,mode))
+    return mode==='continuous'&&draft.cubics.length?'Continue the tangent':'Set the end'
+  if(mode==='complex')return draft.handles.length?'Set the arrival handle':'Set the departure handle'
+  return 'Set the bend'
+}
+
+// Continue the incoming tangent with a cubic approximation of a circular
+// arc. The chord bisects the two tangents. Refuse loops behind the start.
+function continuation(previous,end){
+  const start=previous[3],handle=previous[2],chord=distance(start,end)
+  const h=distance(start,handle)
+  if(h<.001)throw Error('Choose a new departure handle with Curve.')
+  const tangent=start.map((x,i)=>(x-handle[i])/h)
+  const direction=end.map((x,i)=>(x-start[i])/chord)
+  const dot=tangent[0]*direction[0]+tangent[1]*direction[1]
+  if(dot< -1e-6)throw Error('Keep the next point ahead of the tangent.')
+  const reach=2*chord/(3*(1+dot))
+  const a=start.map((x,i)=>x+reach*tangent[i])
+  const b=end.map((x,i)=>x-reach*(2*dot*direction[i]-tangent[i]))
+  return [start,a,b,end]
+}
+
+// One immutable step per click. Undo can recover a partially constructed
+// bend, and the preview uses the very same geometry as the committed step.
+export function addRoutePoint(draft,mode,end,inside){
+  if(!Object.hasOwn(routeModes,mode))throw Error('Choose a drawing mode.')
+  if(!inside(end))throw Error('Stay inside the city boundary.')
+  if(draft.cubics.length>=350)throw Error('Finish this route before adding more segments.')
+  const {points,cubics,handles}=draft,start=points.at(-1)
+  if(!start)return {...draft,points:[end],previous:draft}
+  if(distance(handles.at(-1)??start,end)<.05)return draft
+  if(handles.length<handleCount(draft,mode))return {...draft,handles:[...handles,end],previous:draft,mode}
+  if(distance(start,end)<.1)throw Error('Move the end away from the start.')
+  let curve
+  if(mode==='straight')curve=[start,lerp(start,end,1/3),lerp(start,end,2/3),end]
+  else if(mode==='complex')curve=[start,...handles,end]
+  else if(handles.length){
+    // Elevate the quadratic exactly so both tangent lines meet at the bend.
+    curve=[start,lerp(start,handles[0],2/3),lerp(end,handles[0],2/3),end]
+  }else curve=continuation(cubics.at(-1),end)
+  if(!curve.every(inside))throw Error('A tangent leaves the city boundary.')
+  return {points:[...points,end],cubics:[...cubics,curve],handles:[],
+    length:draft.length+measureChain([curve]),previous:draft,mode}
+}

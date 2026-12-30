@@ -1,4 +1,5 @@
 import {openBlock} from './block.mjs'
+import {routeModes,startRoute,addRoutePoint,placingKnot} from '/route-drawing.mjs'
 import {pinHover} from './pins.mjs'
 import {memberRef,footprint,conflictingPin,pinTerrain} from '/asset-pin.mjs'
 import {setupCamera} from './camera.mjs'
@@ -86,6 +87,7 @@ function reveal(f){
 }
 function choose(id,locate=false){
   hover.clear()
+  s.alignment=s.routePreview=null
   s.gridHit=null
   s.vertical=null
   $('#vertical').hidden=true
@@ -182,13 +184,36 @@ function switchTool(tool){
   if(s.buffer||s.ink.length)return toast('Finish this drawing or press Esc to cancel.')
   s.blockPick?.pause()
   choose(null);s.tool=tool;toolbar(s)
+  if(tool==='road'||tool==='rail'){
+    s.routeMode='straight'
+    setAlignment(startRoute())
+  }
   if(innerWidth<721)document.body.classList.add('fold')
+}
+function setAlignment(draft){
+  s.alignment=draft;s.ink=draft.points
+  s.routePreview=null
+  toolbar(s);map.redraw()
+}
+function routeStep(pixel,raw,event){
+  const draft=s.alignment
+  const snap=!event.altKey&&placingKnot(draft,s.routeMode)&&map.routeSnap(pixel,raw)
+  const point=snap||raw
+  try{
+    const next=addRoutePoint(draft,s.routeMode,point,q=>inside(s.city,q))
+    return {next,point,snap}
+  }catch(err){return {point,error:err.message}}
 }
 function finish(){
   if(s.buffer||s.tool==='pan')return
   if(s.tool==='measure'){choose(null);return}
+  if(s.alignment?.handles.length)return toast('Set the end of the curve or undo the last handle.')
   if(s.ink.length<(s.tool==='area'?3:s.tool==='pin'?1:2))return toast('Add more points first.')
   s.buffer={assetRef:preset?.assetRef,kind:s.tool,points:s.ink,name:preset?.name||tools[s.tool][1]+' '+(s.plan.features.length+1),note:preset?.note||'',mode:'ground'}
+  if(s.alignment){
+    s.buffer.cubics=structuredClone(s.alignment.cubics)
+    s.ink=[];s.alignment=s.routePreview=null
+  }
   refresh();$('#name').focus();$('#name').select()
 }
 function save(){
@@ -200,7 +225,7 @@ function save(){
     common.note=common.note.replace(/Proposed frontage [\d.]+° clockwise from north\./,
       'Proposed frontage '+angle+'° clockwise from north.')
   }
-  if(!f.id)return send({op:'create',assetRef:f.assetRef,kind:f.kind,points:f.points,...common})
+  if(!f.id)return send({op:'create',assetRef:f.assetRef,kind:f.kind,points:f.points,cubics:f.cubics,...common})
   const shape=f.cubics?'cubics':'points',delta=JSON.stringify(f[shape])===JSON.stringify(selected()[shape])?{}:{[shape]:f[shape]}
   if(f.assetRef?.lotCells&&JSON.stringify(f.assetRef.frontageOffsetM)!==JSON.stringify(selected().assetRef?.frontageOffsetM)){
     delta.assetRef=f.assetRef
@@ -282,7 +307,7 @@ async function handle(action){
   }
   if(action==='export'){
     const doc={format:'city-plan/1',city:s.plan.city,bounds:s.city.bounds,revision:s.plan.revision,snapshot:s.city.id,features:s.plan.features}
-    if(s.buffer||s.ink.length)doc.unfinished={...(s.buffer||{kind:s.tool,points:s.ink}),name:$('#name')?.value,note:$('#note')?.value}
+    if(s.buffer||s.ink.length)doc.unfinished={...(s.buffer||{kind:s.tool,points:s.ink,cubics:s.alignment?.cubics}),name:$('#name')?.value,note:$('#note')?.value}
     download(doc);return
   }
   if(action==='cancel'||action==='close'){choose(s.vertical?.feature.id||s.buffer?.id);return}
@@ -314,6 +339,20 @@ async function handle(action){
   if(type==='page')return search(Number(key))
   if(s.buffer)return toast('Save or cancel your current changes first.')
   if(action==='finish')return finish()
+  if(s.alignment&&type==='curve'&&Object.hasOwn(routeModes,key)){
+    if(key===s.routeMode)return
+    let draft=s.alignment
+    while(draft.handles.length)draft=draft.previous
+    s.routeMode=key
+    return setAlignment(draft)
+  }
+  if(s.alignment&&action==='back'){
+    if(s.alignment.previous){
+      s.routeMode=s.alignment.mode??s.routeMode
+      setAlignment(s.alignment.previous)
+    }
+    return
+  }
   if(action==='back'){s.ink.pop();toolbar(s);map.redraw();return}
   if(s.ink.length)return toast('Finish the drawing or press Esc.')
   if(type==='tool')return switchTool(key)
@@ -557,8 +596,11 @@ function inspectPoint(e,p,raw){
     hint.style.top=(y+hint.offsetHeight+24>innerHeight?y-hint.offsetHeight-12:y+16)+'px'
   },160)
 }
-canvas.onpointerleave=()=>{hover.clear();clearGridHit();clearHint()}
-canvas.addEventListener('wheel',()=>{clearGridHit();clearHint()})
+function clearPreview(){
+  if(s.routePreview){s.routePreview=null;map.redraw()}
+}
+canvas.onpointerleave=()=>{hover.clear();clearGridHit();clearHint();clearPreview()}
+canvas.addEventListener('wheel',()=>{clearGridHit();clearHint();clearPreview()})
 window.addEventListener('blur',clearHint)
 document.addEventListener('keydown',clearHint)
 // Direct manipulation is a preview in the existing editor. A save creates
@@ -602,6 +644,7 @@ function beginPinDrag(control,p){
 }
 canvas.onpointerdown=e=>{
   hover.clear();clearHint()
+  clearPreview()
   clearGridHit()
   if(!s.city||busy||drag)return
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey&&!s.blockPick?.report
@@ -629,7 +672,8 @@ canvas.onpointermove=e=>{
   const q=hit||raw,ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
   if(!drag&&!s.blockPick&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
-  if(!drag){s.blockPick?.move(q);inspectPoint(e,p,raw)}
+  if(!drag&&s.alignment){s.routePreview=routeStep(p,q,e);map.redraw()}
+  else if(!drag){s.blockPick?.move(q);inspectPoint(e,p,raw)}
   if(!drag||drag.id!==e.pointerId)return
   if(drag.pin){drag.pin.move(p,e.shiftKey);return}
   if(drag.boundary){
@@ -691,6 +735,11 @@ canvas.onpointerup=e=>{
     if(hit.base){s.base=hit.base;refresh()}
     return
   }
+  if(s.alignment){
+    const {next,error}=routeStep(p,q,e)
+    if(error)return toast(error)
+    return setAlignment(next)
+  }
   if(!inside(s.city,q))return toast('Stay within the city boundary.')
   const prev=s.ink.at(-1)
   if(prev&&Math.hypot(prev[0]-q[0],prev[1]-q[1])<.05)return
@@ -716,6 +765,9 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){drag=null;run(handle('cancel'));return}
   if(e.target.matches('input,textarea,select'))return
+  if(s.alignment&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+    e.preventDefault();return run(handle('back'))
+  }
   if(e.key==='Enter'&&s.ink.length&&!s.buffer)finish()
   if(e.key==='Backspace'&&s.ink.length&&!s.buffer)run(handle('back'))
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){

@@ -252,10 +252,15 @@ export function mutate(city,current,action,author='player'){
   let features=structuredClone(current),focus
   if(author==='agent'&&!['propose','proposeGroup'].includes(action.op))throw Error('The agent may only submit review proposals.')
   if(action.op==='create'){
-    const a=createSchema.parse(action)
+    const a=createSchema.extend({cubics:z.array(cubic).min(1).max(350).optional()}).parse(action)
     const f={...a,id:randomUUID(),status:'draft',author,when:when(),snapshot:city.id}
     if(isLine(f.kind)){
-      f.cubics=fitStroke(f.points,{tolerance:2})
+      if(f.cubics){
+        const knots=[f.cubics[0][0],...f.cubics.map(c=>c[3])]
+        if(f.points.length!==knots.length||knots.some((p,i)=>distance(p,f.points[i])>.001))
+          throw Error('Route points must match the cubic endpoints.')
+        f.points=knots
+      }else f.cubics=fitStroke(f.points,{tolerance:2})
       validateShape(city,f)
       f.analysis=checkRoute(city,features,f)
     }
