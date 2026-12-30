@@ -55,10 +55,55 @@ try{
     engine.buildings.clear()
     engine.draw(camera)
     const released=gl.getError()
-    return {first,steady,changed,released}
+    // A single broad quad whose vertices all lie on dry land. The small
+    // inland lake can only appear if depth is sampled in the fragment shader.
+    const b=7168
+    const city={bounds:{minX:-b,maxX:b,minZ:-b,maxZ:b},seaLevel:130,
+      terrain:{width:3,height:3,scale:1/16},water:{width:3,height:3,scale:1},
+      heights:new Uint16Array(9).fill(130*16),
+      depths:Float32Array.of(0,0,0,0,10,0,0,0,0)}
+    const texImage=gl.texImage2D.bind(gl)
+    let uploads=0
+    gl.texImage2D=(...args)=>{uploads++;return texImage(...args)}
+    engine.flat(city,camera,{water:true},width,height)
+    engine.ground(Float32Array.of(-b,-b,b,-b,b,b,b,b,-b,b,-b,-b),city)
+    function pixel(y,options){
+      engine.draw({...camera,h:city.seaLevel,z:4,...options})
+      const rgb=new Uint8Array(4)
+      gl.readPixels(width/2,height-y-1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgb)
+      return [...rgb]
+    }
+    const report={first,steady,changed,released,uploads,
+      lake:pixel(160,{layers:{water:true}}),dry:pixel(160,{}),
+      distant:pixel(42,{tilt:73,perspective:true}),near:pixel(305,{tilt:73}),
+      terrainError:gl.getError()}
+    // A non-square off-centre map with a single northern water texel.
+    // At 7 px/m the near bank should retain a smooth sub-texel gradient.
+    const lake={...city,bounds:{minX:100,maxX:140,minZ:200,maxZ:260},
+      water:{width:5,height:3,scale:1},depths:new Float32Array(15)}
+    lake.depths[12]=10
+    function flat(y,water){
+      engine.flat(lake,{x:120,y,z:7},{water,relief:true,contours:true},width,height)
+      const rgba=new Uint8Array(width*4)
+      gl.readPixels(0,height/2,width,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+      const reds=Array.from({length:55},(_,i)=>rgba[(width/2+i)*4])
+      return {center:reds[0],shades:new Set(reds).size}
+    }
+    return {...report,north:flat(-250,true),south:flat(-230,true),hidden:flat(-250,false),
+      flatUploads:uploads,flatError:gl.getError()}
   },source)
   for(const [name,rebuilt] of [['first',64],['steady',0],['changed',1]])
     assert.deepEqual(report[name],{batches:64,textured:384,rebuilt,mismatches:0,error:0})
   assert.equal(report.released,0)
-  console.log('384 texture pages verified on initial draw, redraw and one-building change. Rebuilt 64, 0 and 1 groups.')
+  assert.equal(report.terrainError,0)
+  assert.equal(report.flatError,0)
+  assert.equal(report.uploads,2,'Share the height and water uploads across flat and 3D')
+  assert.equal(report.flatUploads,4,'Only a new city uploads a second pair')
+  assert.ok(report.north.center<125&&report.north.shades>24,'Water shading should be smooth at street zoom')
+  assert.ok(report.south.center>230&&report.hidden.center>230,'Respect north, camera motion and the water toggle')
+  assert.ok(report.lake[0]<60&&report.lake[2]>150)
+  assert.ok(report.dry[0]>230)
+  assert.ok(report.distant[0]>212,'Perspective should show land beyond the former far plane')
+  assert.deepEqual(report.near,report.dry,'Orthographic foreground should extend to the viewport edge')
+  console.log('Verified 384 texture pages, fragment-level water, distant perspective terrain and near orthographic ground.')
 }finally{await browser.close()}

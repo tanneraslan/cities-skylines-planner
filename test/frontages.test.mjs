@@ -4,7 +4,8 @@ import {detectFrontages} from '../src/frontages.mjs'
 import {zoneOptions} from '../src/lot-zones.mjs'
 import {selection} from '../src/region.mjs'
 import {siteCheck} from '../src/site-check.mjs'
-import {planBlock} from '../src/block-plan.mjs'
+import {planBlock,previewBlock} from '../src/block-plan.mjs'
+import {fitLots} from '../src/lot-fit.mjs'
 
 const city={bounds:{minX:-1000,maxX:1000,minZ:-1000,maxZ:1000},network:[]}
 const plan={features:[]}
@@ -246,4 +247,101 @@ test('a shoreline in the last partial cell shortens the estimate',()=>{
   const {zones}=detectFrontages(map,plan,{points,depth:1})
   assert.equal(zones.length,1)
   assert.equal(zones[0].lengthM,16)
+})
+
+const site=rectangle(0,8,96,40)
+const saved={grid:[{size:[12,4],pos:[48,0,-24],direction:[0,1],runs:[0,1,2,3].map(i=>[i,0,12])}]}
+function rowAcross(network,features=[]){
+  const house={name:'Townhouse',lotCells:{width:1,depth:2},assetId:'pdx_mods:10:000000000000000000000001',
+    packageId:'pdx_mods:10',packageName:'Test',version:'1'}
+  return planBlock({...city,id:'test',network},{features,revision:0,snapshot:'test'},
+    {start:site[0],end:site[1],side:'right',depth:4,polygon:site},[house])
+}
+
+test('cross streets cut their full width from saved cells, manual rows and movement guides',()=>{
+  const network=[east,edge([43,-80],[43,80])]
+  const run=options=>detectFrontages({...city,network},plan,{points:site,...options},saved)
+  const auto=run()
+  // The side street spans x=35..51, cutting three 8 m columns.
+  assert.deepEqual(auto.zones.map(z=>[z.start[0],z.end[0]]),[[56,96],[0,32]])
+  assert.ok(auto.zones.every(z=>z.source==='zoning'))
+  const row=rowAcross(network)
+  assert.deepEqual(row.placement.reserved,[[32,56,0]])
+  assert.deepEqual(row.lots.map(l=>l.offsetM),[0,8,16,24,56,64,72,80,88])
+  // Only the east-west grid was saved. Selecting a different street is
+  // opt-in and must not invent any alternative in the saved-only view.
+  const alternatives=auto.orientations.filter(o=>o.source==='road')
+  assert.deepEqual(alternatives.map(o=>o.start[0]),[35,51])
+  assert.ok(run({frontageMode:'saved'}).orientations.every(o=>o.source==='zoning'))
+  for(const {start,end} of alternatives){
+    const {zones}=run({preferred:[start,end]})
+    assert.ok(zones[0].preferred)
+    assert.deepEqual([zones[0].start,zones[0].end],[start,end])
+    verify(site,network,zones)
+  }
+})
+
+test('shared-node intersection gaps protect their street corridor but never invent a building line',()=>{
+  const left={...edge([48,-80],[48,-12],'Medium Road'),nodes:[1,2]}
+  const right={...edge([48,60],[48,90],'Medium Road'),nodes:[2,3]}
+  const network=[east,left,right]
+  const {zones,orientations}=detect(site,network,4,saved)
+  assert.deepEqual(zones.map(z=>[z.start[0],z.end[0]]),[[0,32],[64,96]])
+  assert.ok(orientations.every(o=>o.segmentId==='base-0'))
+  assert.deepEqual(rowAcross(network).placement.reserved,[[32,64,0]])
+  const disconnected=[east,left,{...right,nodes:[4,3]}]
+  assert.equal(detect(site,disconnected,4,saved).zones[0].lengthM,96)
+  assert.deepEqual(rowAcross(disconnected).placement.reserved,[])
+})
+
+test('irregular downtown lots stop at both curbs of an oblique avenue even with no interior centerline',()=>{
+  const points=[[0,8],[96,8],[89,40],[12,40]]
+  const avenue=edge([24,-50],[72,100],'Custom four-lane boulevard')
+  const network=[east,avenue]
+  const distance=([x,y])=>((x-24)*150-(y+50)*48)/Math.hypot(150,48)
+  for(const zoning of [saved,undefined]){
+    const {zones}=detect(points,network,4,zoning)
+    assert.ok(zones.length>=2)
+    for(const {polygon} of zones){
+      const d=polygon.map(distance)
+      assert.ok(Math.min(...d)>=12-1e-6||Math.max(...d)<=-12+1e-6)
+    }
+  }
+  // The road centre is outside, but its 10 m half-width enters the last
+  // six metres of the site. An explicit width takes priority over type.
+  const beyond={...edge([100,-80],[100,80],'Large Road'),width:20}
+  assert.deepEqual(rowAcross([east,beyond]).placement.reserved,[[88,96,0]])
+})
+
+test('millimetre-level float errors on a saved curb do not erase a whole block',()=>{
+  const network=[edge([-150,.002],[150,.002])]
+  const {zones}=detect(site,network,4,saved)
+  assert.equal(zones[0].source,'zoning')
+  assert.equal(zones[0].lengthM,96)
+  assert.deepEqual(rowAcross(network).placement.reserved,[])
+})
+
+test('an end lot may shrink to the cross street curb but cannot extend across it',async()=>{
+  const points=rectangle(0,8,31,40)
+  const corner={name:'Corner',lotCells:{width:4,depth:2},assetId:'pdx_mods:10:000000000000000000000001',
+    packageId:'pdx_mods:10',packageName:'Test',version:'1'}
+  const request={start:points[0],end:points[1],side:'right',depth:4,polygon:points}
+  const run=async x=>previewBlock({...city,id:'test',network:[east,edge([x,-80],[x,80])]},
+    {...plan,revision:0,snapshot:'test'},request,[corner],({lots,...options})=>fitLots(lots,options))
+  const fitted=await run(39)
+  assert.equal(fitted.fit?.adjustedCount,1)
+  assert.equal(Math.max(...fitted.fit.lots[0].outline.map(p=>p[0])),31)
+  assert.equal(fitted.action,null)
+  assert.equal((await run(38)).lots.length,0)
+})
+
+test('active planned streets protect their future right of way without treating alternatives as built',()=>{
+  const street={id:'new',name:'West Street',kind:'road',status:'accepted',mode:'ground',
+    cubics:[[[48,-50],[48,0],[48,40],[48,90]]]}
+  const result=detectFrontages({...city,network:[east]},{features:[street]},{points:site},saved)
+  assert.ok(result.orientations.some(o=>o.name===street.name&&o.segmentId==='new'))
+  assert.deepEqual(result.zones.map(z=>z.lengthM),[40,40])
+  assert.deepEqual(rowAcross([east],[street]).placement.reserved,[[40,56,0]])
+  for(const delta of [{status:'review'},{status:'archived'},{mode:'tunnel'},{mode:'bridge'},{snapshot:'other'}])
+    assert.deepEqual(rowAcross([east],[{...street,...delta}]).placement.reserved,[])
 })

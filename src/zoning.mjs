@@ -1,3 +1,16 @@
+// Use the full right of way for estimated cells and parcel clearance. A
+// map's schematic ink width (which changes with zoom) is not the curb.
+export function networkHalfWidth(edge){
+  if(Number.isFinite(edge.width)&&edge.width>0)return edge.width/2
+  if(edge.kind==='rails')return 5
+  const name=edge.prefab??''
+  const lanes=Number(/(\d+)\s*[- ]?lanes?\b/i.exec(name)?.[1]||0)
+  if(/large/i.test(name)||lanes>=6)return 16
+  if(/medium|avenue|boulevard/i.test(name)||lanes>=4)return 12
+  if(/alley|gravel|dirt|narrow/i.test(name)||lanes===1)return 4
+  return 8
+}
+
 // Zoning blocks store raw game XYZ and a unit vector pointing toward the
 // fronting road in XZ. The plan is [east, south] and each cell spans 8 m.
 export function runCorners(block, run) {

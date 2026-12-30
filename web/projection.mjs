@@ -1,7 +1,12 @@
 // CPU counterpart to the city vertex shader. Distances are CSS pixels.
-export function projection({x,y,z,h,yaw,tilt,perspective,width,height},ground){
+export function projection({x,y,z,h,yaw,tilt,perspective,width,height,city},ground){
   const rad=Math.PI/180,c=Math.cos(yaw*rad),s=Math.sin(yaw*rad)
   const a=Math.cos(tilt*rad),b=Math.sin(tilt*rad),f=1.25*height,D=f/z,P=+perspective
+  // Grazing rays can reach the far side of the city even at maximum zoom.
+  // Parallel rays also cover ground behind the nominal camera origin.
+  const box=city?.bounds
+  const span=box?Math.hypot(box.maxX-box.minX,box.maxZ-box.minZ):32768
+  const far=D+span+2048,near=P?Math.max(.5,D*.01):-far
   function screen(p,alt=ground(p)){
     const u=p[0]-x,v=p[1]-y,t=c*v-s*u,d=alt-h
     const scale=f/Math.max(D*.01,D-P*(t*b+d*a))
@@ -29,8 +34,7 @@ export function projection({x,y,z,h,yaw,tilt,perspective,width,height},ground){
     const right=r*D*(1-P),south=b*D+a*m*D*(1-P)
     const origin=[x+c*right-s*south,y+s*right+c*south,h+a*D-b*m*D*(1-P)]
     const t=a*m*P-b,dir=[c*r*P-s*t,s*r*P+c*t,-a-b*m*P]
-    const near=P?Math.max(.5,D*.01):0
-    let best=null,depth=6*D+1000
+    let best=null,depth=far
     for(const entry of entries){
       const hit=entry.surface
         ?surfaceDepth(entry.surface,origin,dir,near,depth)
@@ -41,9 +45,9 @@ export function projection({x,y,z,h,yaw,tilt,perspective,width,height},ground){
   }
   function inFront([u,v],alt){
     const depth=D-((c*(v-y)-s*(u-x))*b+(alt-h)*a)
-    return depth>=(P?Math.max(.5,D*.01):0)&&depth<=6*D+1000
+    return depth>=near&&depth<=far
   }
-  return {screen,world,pick,at,inFront}
+  return {screen,world,pick,at,inFront,far}
 }
 
 // An oblique view has no linear pixel-to-ground scale. Sample all four sides

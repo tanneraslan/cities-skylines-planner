@@ -1,7 +1,7 @@
 import {projection,groundBounds} from './projection.mjs'
 import {sample} from '/spatial.mjs'
 import {pinEnvelope} from '/asset-pin.mjs'
-import {baseMesh,planMesh,massMesh,visiblePlans} from './city-mesh.mjs'
+import {terrainMesh,baseMesh,planMesh,massMesh,visiblePlans} from './city-mesh.mjs'
 import {api} from './host.mjs'
 import {unpackModel,roofMask,modelKey} from '/building-model.mjs'
 import {composeRow} from '/composition.mjs'
@@ -61,7 +61,7 @@ export function setupCamera(s,map,{remember,toast}){
   const pitch=bar.querySelector('input'),compass=bar.querySelector('[data-orbit=north]')
   const isolate=bar.querySelector('[data-orbit=isolate]'),focus=document.querySelector('#modelFocus')
   const trigger=document.querySelector('#view3d'),cam=map.cam
-  let engine,baseKey,planKey,editKey,tile,frame,modelNet
+  let engine,baseKey,planKey,editKey,tile,groundTile,frame,modelNet
   let decks
   let yaw=0,tilt=49,perspective=true,showInk=true,solo=false
   const active=()=>!canvas.hidden
@@ -83,12 +83,12 @@ export function setupCamera(s,map,{remember,toast}){
       el.textContent='Model unverified'
     map.redraw()
   }
-  const ground=([x,y])=>(sample(s.city,'terrain',x,y)??s.city.seaLevel)+(sample(s.city,'water',x,y)||0)
+  const ground=([x,y])=>(sample(s.city,'terrain',x,y)??s.city.seaLevel)+(s.layers.water&&sample(s.city,'water',x,y)||0)
   function view(){
     const {x,y,z}=cam,width=canvas.clientWidth,height=canvas.clientHeight
     if(cache&&cache.x===x&&cache.y===y&&cache.z===z&&cache.width===width&&cache.height===height&&
-        cache.yaw===yaw&&cache.tilt===tilt&&cache.perspective===perspective&&cache.city===s.city)return cache
-    cache={x,y,z,width,height,yaw,tilt,perspective,city:s.city,h:ground([x,y])}
+        cache.yaw===yaw&&cache.tilt===tilt&&cache.perspective===perspective&&cache.city===s.city&&cache.water===s.layers.water)return cache
+    cache={x,y,z,width,height,yaw,tilt,perspective,city:s.city,water:s.layers.water,h:ground([x,y])}
     Object.assign(cache,projection(cache,ground))
     return cache
   }
@@ -111,7 +111,7 @@ export function setupCamera(s,map,{remember,toast}){
   function capture(ctx){
     if(!active()||!engine||!canvas.width)throw Error('Wait for 3D to load and try again.')
     const v=view()
-    engine.draw({...v,opacity:s.opacity})
+    engine.draw({...v,opacity:s.opacity,layers:s.layers})
     ctx.drawImage(canvas,0,0,ctx.canvas.width,ctx.canvas.height)
     return {kind:perspective?'perspective':'orthographic',yawDegrees:((yaw%360)+360)%360,
       tiltDegrees:tilt,target:[v.x,v.y,v.h],plansVisible:showInk,isolated:solo}
@@ -180,6 +180,8 @@ export function setupCamera(s,map,{remember,toast}){
       const settled=entries.filter(e=>e.model!==undefined).length
       focus.textContent=loading?'Reading shapes · '+settled+' of '+entries.length:total+' of '+entries.length+' models · '+(textured?textured+' textured':'Study colors')+
         (entries.some(e=>e.fit?.adjusted)?' · Fit preview':'')+(total<entries.length?' · '+(entries.length-total)+' estimated boxes':'')
+      const stale=block.zones?.filter(z=>z.dirty&&z.row).length
+      if(stale)focus.textContent+=' · '+stale+' pending '+(stale===1?'street':'streets')
       focus.hidden=false
     }
   }
@@ -191,15 +193,26 @@ export function setupCamera(s,map,{remember,toast}){
       const {x,y,z}=cam,{city,layers:l}=s
       const b=city.bounds,w=canvas.clientWidth,h=canvas.clientHeight
       const extent=Math.max(w,h)/z
+      // Retain sub-metre geometry near the target without rebuilding a huge
+      // city-wide mesh when the player pans, rotates or switches projection.
+      const spacing=clamp(.4*2**Math.floor(Math.log2(extent/128)),.4,96)
+      if(!groundTile||spacing!==groundTile.spacing||groundTile.city!==city||
+         Math.hypot(groundTile.x-x,groundTile.y-y)>spacing*48){
+        engine.ground(terrainMesh(b,x,y,spacing),city)
+        groundTile={spacing,x,y,city}
+      }
       const step=clamp(2**Math.ceil(Math.log2(extent/145)),4,96)
       const radius=step*158
-      const key=[city.id,step,l.relief,l.water,l.roads,l.rails,l.lots].join()
-      if(baseKey!==key||!tile||Math.hypot(tile.x-x,tile.y-y)>radius*.32||modelNet!==map.network){
-        const rect=[Math.max(x-radius,b.minX),Math.max(y-radius,-b.maxZ),Math.min(x+radius,b.maxX),Math.min(y+radius,-b.minZ)]
-        const base=baseMesh(s,map.network,rect,step)
+      const key=[city.id,step,l.water,l.roads,l.rails,l.lots].join()
+      const visible=bounds()
+      if(baseKey!==key||!tile||Math.hypot(tile.x-x,tile.y-y)>radius*.32||modelNet!==map.network||
+        visible.some((v,i)=>i<2?v<tile.rect[i]:v>tile.rect[i])){
+        const focus=[x-radius,y-radius,x+radius,y+radius]
+        const rect=focus.map((v,i)=>i<2?Math.min(v,visible[i]-radius*.5):Math.max(v,visible[i]+radius*.5))
+        const base=baseMesh(s,map.network,rect,step,focus)
         decks=base.decks
-        engine.upload(0,base.terrain);engine.upload(1,base.surfaces)
-        tile={x,y};baseKey=key;modelNet=map.network
+        engine.upload(1,base.surfaces)
+        tile={x,y,rect};baseKey=key;modelNet=map.network
         planKey=null
       }
       const block=s.blockPick??s.parkedLots
@@ -225,7 +238,7 @@ export function setupCamera(s,map,{remember,toast}){
         l.pipe&&'Pipes in blue',l.power&&'Power in magenta'].filter(Boolean).join(' · ')
       focus.hidden=!focus.textContent
       syncBuildingMesh(block)
-      engine.draw({...view(),opacity:s.opacity})
+      engine.draw({...view(),opacity:s.opacity,layers:s.layers})
       compass.querySelector('img').style.transform='rotate('+(-yaw)+'deg)'
       pitch.value=tilt
       bar.querySelector('output').textContent=Math.round(tilt)+'°'
@@ -292,7 +305,24 @@ export function setupCamera(s,map,{remember,toast}){
     s.clearHover?.()
     yaw-=dx*.36;tilt=clamp(tilt+dy*.28,0,73);map.redraw()
   }
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();engine=null;close();baseKey=null;toast('Graphics paused. Reopen 3D to try again.')})
+  let flatUnavailable=false
+  // Reuse one context and texture pair across flat and tilted views.
+  // The 2D overlay copies the result before the drawing buffer expires.
+  s.flatTerrain=(w,h)=>{
+    if(active()||flatUnavailable)return
+    try{
+      engine??=renderer(canvas)
+      return engine.flat(s.city,cam,s.layers,w,h)
+    }catch{
+      flatUnavailable=true
+    }
+  }
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault();engine=null;flatUnavailable=true;baseKey=groundTile=null
+    if(active()){close();toast('Graphics paused. Reopen 3D to try again.')}
+    else map.relief()
+  })
+  canvas.addEventListener('webglcontextrestored',()=>{flatUnavailable=false;map.relief()})
   new ResizeObserver(()=>map.redraw()).observe(canvas)
   new ResizeObserver(()=>{
     if(active())bar.parentElement.style.setProperty('--camera-height',bar.offsetHeight+'px')

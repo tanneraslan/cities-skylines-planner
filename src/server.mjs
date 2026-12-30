@@ -3,6 +3,7 @@ import {worldGuide} from './world-guide.mjs'
 import {buildScene} from './scene.mjs'
 import {survey} from './survey.mjs'
 import {searchBuildings,buildingFacets,saveAssetTags} from './building-search.mjs'
+import {gameIcon} from '../tools/inventory/game-icons.mjs'
 import {getView,setView} from './agent-view.mjs'
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
@@ -33,6 +34,7 @@ function staticFile(path){
   if(path==='/composition.mjs'||path==='/lot-fit.mjs'||path==='/row-state.mjs')return join(root,'src',path.slice(1))
   if(path==='/building-filters.mjs'||path==='/building-filters.css'||path==='/lot-drawing.mjs')return join(root,'web',path.slice(1))
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')
+  if(path==='/src/network-joins.mjs')return join(root,'src','network-joins.mjs')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
   if(/^\/(app|map|overlay|ui|style|pins|pin-picking|art|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
   if(/^\/(scene|world-guide|asset-pin|rail-trace|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile|topology))\.mjs$/.test(path))return join(root,'src',path.slice(1))
@@ -60,6 +62,17 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       }
       if(!path.startsWith('/api/'))return send(404,{error:'Unknown route.'})
       if(req.headers['x-planner']!=='1')return send(403,{error:'Use the planner client.'})
+      if(path==='/api/game-icon'&&req.method==='GET'){
+        const image=!readManifest().demo&&await gameIcon(url.searchParams.get('id'))
+        return image?ok(image,'image/svg+xml'):ok({available:false})
+      }
+      if(path==='/api/pack-icon'&&req.method==='GET'){
+        const {readPackIcon}=await import('../tools/inventory/index.mjs')
+        const opts={id:url.searchParams.get('id'),version:url.searchParams.get('version')}
+        if(readManifest().demo||!opts.version)return ok({available:false})
+        const image=await readPackIcon(opts)??await readThumbnail(opts)
+        return image?ok(image.bytes,image.mimeType):ok({available:false})
+      }
       if(req.method==='POST'&&['/api/extension','/api/block-plan','/api/asset-tags','/api/lot-zones','/api/edit','/api/agent-view','/api/watch'].includes(path)){
         if(req.headers['content-type']!=='application/json')return send(415,{error:'Expected JSON.'})
         const chunks=[];let n=0

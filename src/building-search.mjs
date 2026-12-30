@@ -148,7 +148,7 @@ function indexBuildings(catalog,reviews,tags){
     const assets=(pkg.assets??[]).filter(a=>a.type==='BuildingPrefab')
     if(!assets.length)continue
     const standalone=assets.length===1
-    collections.push({id:pkg.id,name:pkg.name,count:assets.length,standalone})
+    collections.push({id:pkg.id,name:pkg.name,count:assets.length,standalone,version:pkg.version})
     for(const a of assets){
       const key=assetKey({packageId:pkg.id,version:pkg.version,assetId:a.id})
       const review=index.get(key)
@@ -187,6 +187,14 @@ function indexBuildings(catalog,reviews,tags){
       if(!groups.has(facets.groupId))groups.set(facets.groupId,{id:facets.groupId,name:facets.groupName,
         packageId:pkg.id,packageName:pkg.name,zoneName:facets.zoneName,count:0,density:facets.density,use:facets.rowUse})
       const group=groups.get(facets.groupId)
+      if(facets.theme)for(const source of [group,pack]){
+        source.themes??=[]
+        if(!source.themes.includes(facets.theme))source.themes.push(facets.theme)
+      }
+      if(!collision&&a.lotCells&&!group.preview){
+        group.preview={packageId:pkg.id,version:pkg.version,assetId:a.id,assetName:a.name,packageName:pkg.name}
+        pack.preview??=group.preview
+      }
       group.count++
       if(group.density!==facets.density)group.density='unknown'
       if(group.use!==facets.rowUse)group.use=null

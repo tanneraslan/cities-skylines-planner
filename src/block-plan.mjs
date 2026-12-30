@@ -3,6 +3,7 @@
 import {z} from 'zod'
 import {point,proposalSchema} from './plan.mjs'
 import {searchBuildingPool} from './building-search.mjs'
+import {streetStyle} from './street-style.mjs'
 import {buildingFilters,buildingMix} from './asset-tags.mjs'
 import {rankInfill,infillPin,assetFamily as family} from './palette.mjs'
 import {boundary,fitLots,placementCheck} from './lot-fit.mjs'
@@ -12,6 +13,7 @@ import {footprint,namedFloors,nearestLotGap} from './asset-pin.mjs'
 import {inside,extents,intersects} from './spatial.mjs'
 import {lotOutline} from './transit.mjs'
 import {siteCheck} from './site-check.mjs'
+import {networkClearance,curbPoint} from './frontages.mjs'
 
 const offset=z.number().min(0).max(8184).multipleOf(.5)
 const slot=z.strictObject({assetId:z.string().min(1).max(128),offsetM:offset,version:z.string().regex(/^\d{1,16}$/).optional()})
@@ -73,6 +75,8 @@ const uses={
   industrial:/\b(industrial|warehouses?|manufacturing|factor(?:y|ies)|foundr(?:y|ies))\b/
 }
 const matchesUse=(words,use)=>uses[use].test(words)||use==='commercial'&&retail.test(words)
+const requestedUse=(p,words=tokens(p.character+' '+p.query))=>
+  p.use==='any'?Object.keys(uses).find(use=>matchesUse(words,use)):p.use
 const uncertain=/\b(no|not|non|without|former|ex|unconfirmed|unverified|unknown|unclear|unlikely|possible|possibly|converted|maybe|might|could|fake|decorative)\b/
 function evidence(asset,requested,wantsRetail){
   const name=tokens(asset.name)
@@ -197,15 +201,18 @@ function clip(poly,axis,value,side){
 }
 function space(city,plan,p){
   const {at,slots,step,depth,local}=p
-  const strip=[at(0,0),at(slots*step,0),at(slots*step,depth*CELL),at(0,depth*CELL)]
+  // Unsquare may validate a shortened end lot. The nominal last cell can
+  // extend past the actual property line, but its verified outline cannot.
+  const length=Math.min(p.length,slots*step)
+  const strip=[at(0,0),at(length,0),at(length,depth*CELL),at(0,depth*CELL)]
   const box=extents(strip),available=new Array(slots).fill(depth)
   const obstructions=new Set()
-  function reserve(points,label){
+  function reserve(points,label,curb=false){
     if(!intersects(box,extents(points)))return
-    const localPoly=points.map(local)
+    const localPoly=curb?points.map(q=>curbPoint(local(q))):points.map(local)
     const [l,,r,b]=extents(localPoly)
-    if(b<=EPS||r<=EPS||l>=slots*step-EPS)return
-    const poly=clip(localPoly,1,0,1)
+    if(b<=EPS||r<=EPS||l>=length-EPS)return
+    const poly=clip(clip(localPoly,1,0,1),0,length,-1)
     let blocked=false
     for(let i=Math.max(0,Math.floor((l+EPS)/step));i<Math.min(slots,Math.ceil((r-EPS)/step));i++){
       const slice=clip(clip(poly,0,i*step,1),0,(i+1)*step,-1)
@@ -226,28 +233,17 @@ function space(city,plan,p){
     else if(place.kind==='building'&&place.pos){
       // Keep a mapped building's anchor free when no reliable size is known.
       const [s,t]=local([place.pos[0],-place.pos[2]])
-      if(s>=0&&s<slots*step&&t>=0&&t<depth*CELL){
+      if(s>=0&&s<length&&t>=0&&t<depth*CELL){
         const i=Math.floor(s/step)
         available[i]=Math.min(available[i],Math.floor(t/CELL))
         obstructions.add('buildings with unknown footprints')
       }
     }
   }
-  const survey=siteCheck(city,{kind:'area',points:strip})
-  for(const hit of survey?.overlaps??[]){
-    for(const line of hit.paths)for(let i=1;i<line.length;i++){
-      const a=local(line[i-1]),b=local(line[i])
-      const label=hit.kind==='roads'?'roads':'tracks'
-      // A centerline exactly on a cell boundary can still cross wider lots.
-      if(Math.abs(a[0]-b[0])<=EPS&&Math.abs(a[0]/step-Math.round(a[0]/step))<EPS){
-        const j=Math.round(a[0]/step)
-        if(j>0&&j<slots){
-          available[j]=Math.min(available[j],Math.floor((Math.min(a[1],b[1])+EPS)/CELL))
-          obstructions.add(label)
-        }
-      }else reserve([line[i-1],line[i]],label)
-    }
-  }
+  // The curb may enter a parcel even if its centreline misses the entire
+  // block. Keep the same reservation when drawing directly or dragging.
+  for(const {points,kind} of networkClearance(city,plan,box))
+    reserve(points,kind==='roads'?'roads':'tracks',true)
   return {available,obstructions:[...obstructions]}
 }
 
@@ -443,7 +439,7 @@ function prepare(city,plan,input,matches,canWarp){
   const zone=frontage(p)
   const {bearing}=p
   const words=tokens(p.character+' '+p.query)
-  const requested=p.use==='any'?Object.keys(uses).find(use=>matchesUse(words,use)):p.use
+  const requested=requestedUse(p,words)
   const wantsRetail=retail.test(words)
   const keep=new Set(p.anchors.map(l=>l.assetId))
   const fixedFamilies=new Set(matches.filter(a=>p.anchors.some(slot=>(slot.pinned||slot.held)&&slot.assetId===a.assetId)).map(family))
@@ -686,12 +682,18 @@ export async function previewBlock(city,plan,input,matches,fitRow){
 }
 
 export async function searchBlock(city,plan,options,fitRow){
-  const {query,filters,anchors}=frame(city,plan,options,!!fitRow)
+  const p=frame(city,plan,options,!!fitRow)
+  const {query,filters,anchors}=p
   const {matches,places,snapshot,warnings}=await searchBuildingPool({
     query,filters,match:'prefer',keepIds:anchors.map(l=>l.assetId),width:1023,depth:1023,fit:'within',rotate:false
   })
   if(snapshot!==city.id)throw Error('The map changed. Reopen the block.')
-  const result=await previewBlock({...city,places},plan,options,matches,fitRow)
+  const palette=streetStyle(matches,{...p,requestedUse:requestedUse(p)},
+    a=>!ancillary(a)&&(p.use==='any'||evidence(a,p.use,false).supports))
+  const result=await previewBlock({...city,places},plan,options,palette.matches,fitRow)
+  result.autoStyle=palette.autoStyle
+  if(result.autoStyle&&!result.lots.length)
+    result.warnings.unshift('No fits in '+result.autoStyle.name+'. Choose a different group to change the street style.')
   result.inventoryWarnings=warnings
   if(!places)result.warnings.push('Saved building footprints unavailable.')
   return result

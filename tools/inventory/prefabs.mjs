@@ -162,6 +162,13 @@ async function iconIndex(entries,load,stamp){
   iconTables.set(stamp,table)
   return table
 }
+async function linkedImage(entries,load,stamp,cid){
+  const index=(await iconIndex(entries,load,stamp))?.get(cid.toLowerCase())
+  if(index==null)return null
+  const match=entries[index].name.slice(0,-4)
+  const pictures=entries.filter(e=>e.name===match)
+  return pictures.length===1?rasterPreview(await load(pictures[0],4*1024**2)):null
+}
 async function iconFor(entries,load,id,archive,assetId,stamp){
   const matches=entries.filter(e=>/\.Prefab$/i.test(e.name)&&memberId(id,archive,e.name)===assetId)
   if(matches.length!==1)return null
@@ -178,13 +185,54 @@ async function iconFor(entries,load,id,archive,assetId,stamp){
     const ui=components?.filter(c=>c?.active===true&&/^(?:\d+\|)?Game\.Prefabs\.UIObject, Game$/.test(c.$type))
     const cid=ui?.length===1&&/^assetdb:\/\/global\/([0-9a-f]{32})$/i.exec(ui[0].m_Icon)?.[1]
     if(!cid)return fallback
-    const index=(await iconIndex(entries,load,stamp))?.get(cid.toLowerCase())
-    if(index==null)return fallback
-    const match=entries[index].name.slice(0,-4)
-    const pictures=entries.filter(e=>e.name===match)
-    if(pictures.length!==1)return fallback
-    return {building,image:rasterPreview(await load(pictures[0],4*1024**2))}
+    return {building,image:await linkedImage(entries,load,stamp,cid)}
   }catch{return fallback}
+}
+
+const iconId=value=>typeof value==='string'&&/^assetdb:\/\/global\/([0-9a-f]{32})$/i.exec(value)?.[1]
+function packReference(raw){
+  if(readHeader(raw,raw)?.type!=='AssetPackPrefab')return
+  if(raw[0]!==2){
+    const root=JSON.parse(raw.toString('utf8').trimStart().replace(/([:,\[]\s*)\$fstrref:(?=")/g,'$1'))
+    if(root.active!==true||!/^(?:\d+\|)?Game\.Prefabs\.AssetPackPrefab, Game$/.test(root.$type))return
+    const ui=root.components?.$rcontent?.filter(c=>c?.active===true&&/^(?:\d+\|)?Game\.Prefabs\.UIObject, Game$/.test(c.$type))
+    return ui?.length===1&&iconId(ui[0].m_Icon)
+  }
+  // Binary regional packs use tagged UTF-16 strings. Require the active
+  // component itself to own the icon, never a loose URL in other metadata.
+  const tag=(kind,key)=>Buffer.concat([Buffer.from([kind,1,key.length,0,0,0]),binaryTag(key)])
+  const active=tag(0x2b,'active'),components=tag(1,'components')
+  const root=raw.indexOf(active),list=raw.indexOf(components)
+  const type=binaryTag('Game.Prefabs.UIObject, Game'),ui=raw.indexOf(type)
+  if(raw[1]!==47||raw.toString('utf16le',11,11+2*raw.readUInt32LE(7))!=='Game.Prefabs.AssetPackPrefab, Game'||
+     root<0||raw[root+active.length]!==1||list<=root||ui<=list||raw.lastIndexOf(type)!==ui||
+     raw[ui-11]!==2||raw[ui-10]!==47||raw[ui-5]!==1||raw.readUInt32LE(ui-4)!==type.length/2)return
+  const body=raw.subarray(ui+type.length)
+  const enabled=body.indexOf(active),icon=tag(0x27,'m_Icon'),at=body.indexOf(icon)
+  if(enabled<0||body[enabled+active.length]!==1||at<=enabled||body.lastIndexOf(icon)!==at||
+     body.subarray(0,at).includes(binaryTag('Game.Prefabs.'))||body.subarray(0,at).includes(Buffer.from([2,47])))return
+  const start=at+icon.length
+  if(body[start]!==1||body.readUInt32LE(start+1)!==49)return
+  return iconId(body.toString('utf16le',start+5,start+103))
+}
+export function packIcon(filename){
+  return inspectArchive(filename,{previewId:true,index:async({entries,contents,stamp})=>{
+    // Pack definitions are compact. Ignore large building and geometry
+    // records, and reject ambiguous, oversized or duplicate definitions.
+    const defs=entries.filter(e=>/\.Prefab$/i.test(e.name)&&e.plain<=8192)
+    if(defs.length>2048||defs.reduce((n,e)=>n+Math.max(e.bytes,e.plain),0)>8388608)return null
+    const ids=new Set()
+    for(let i=0;i<defs.length;i+=8){
+      const batch=await Promise.all(defs.slice(i,i+8).map(e=>contents(e,16384)))
+      for(const raw of batch){
+        const id=packReference(raw)
+        if(id)ids.add(id.toLowerCase())
+      }
+      if(ids.size>1)return null
+    }
+    if(ids.size)return linkedImage(entries,contents,filename+'|'+stamp,[...ids][0])
+    return null
+  }})
 }
 
 // The game stores render references, geometry and texture pages in separate

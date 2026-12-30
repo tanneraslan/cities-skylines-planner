@@ -1,6 +1,6 @@
 // Visible cell corners drive both the grid and snapping. An older save has
 // only painted cells, so estimate guides separately from street tangents.
-export function zoningGuide({runCorners,intersects,cubicOf}){
+export function zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth}){
   const buckets=new Map(),bin=x=>Math.floor(x/16)
   let cache,source
   const near=(pixel,limit=9)=>{
@@ -86,7 +86,7 @@ export function zoningGuide({runCorners,intersects,cubicOf}){
         const [a,b,c,d]=cubicOf(r),dx=d[0]-a[0],dy=d[1]-a[1],len=Math.hypot(dx,dy)
         if(len<8||!intersects(box,[Math.min(a[0],d[0])-80,Math.min(a[1],d[1])-80,Math.max(a[0],d[0])+80,Math.max(a[1],d[1])+80]))continue
         if([b,c].some(p=>Math.abs((p[0]-a[0])*dy-(p[1]-a[1])*dx)>len*1.8))continue
-        const half=r.width>0?r.width/2:/large road/i.test(r.prefab)?16:/medium road/i.test(r.prefab)?12:/alley|gravel|1 lane/i.test(r.prefab)?4:8
+        const half=networkHalfWidth(r)
         const shift=(p,sign)=>[p[0]-sign*dy/len*half,p[1]+sign*dx/len*half]
         strip(shift(a,1),shift(d,1),6,estimate)
         strip(shift(d,-1),shift(a,-1),6,estimate)

@@ -43,28 +43,39 @@ function path(c,step=6){
     return c[0].map((x,k)=>x*u**3+3*c[1][k]*u*u*t+3*c[2][k]*u*t*t+c[3][k]*t**3)
   })
 }
-function terrain(m,city,box,l,step){
-  const [x,y,r,d]=box
-  const sea=city.seaLevel||0
-  let last
-  for(let b=y;b<=d+step;b+=step){
-    const row=[]
-    for(let a=x;a<=r+step;a+=step){
-      const h=sample(city,'terrain',a,b),water=l.water?sample(city,'water',a,b):0
-      if(h==null){row.push(null);continue}
-      const j=row.length,up=last?.[j],left=row[j-1],diag=last?.[j-1]
-      const slope=(h-(left?.h??h)+h-(up?.h??h))/step
-      const relief=clamp((h-sea)/40,0,1)
-      const land=[.92-.23*relief,.90-.09*relief,.8-.16*relief]
-      const depth=clamp(water/10,0,1)
-      const color=water>.12?[.38-.20*depth,.72-.15*depth,.76-.12*depth]:
-        tint(land,l.relief?clamp(1-slope*.6,.65,1.13):1)
-      const item={p:[a,b,h+water],h,color}
-      row.push(item)
-      if(up&&left&&diag)for(const v of [diag,up,item,item,left,diag])m.vertex(v.p,v.color)
-    }
-    last=row
+// The GPU samples the saved height and water fields. Only the horizontal
+// grid changes as the viewport moves. A fine patch under the target is
+// surrounded by coarser rings extending to the actual city boundary.
+export function terrainMesh({minX,maxX,minZ,maxZ},x,y,step){
+  if(!(step>0&&Number.isFinite(step)))throw Error('Invalid ground spacing')
+  const reach=Math.max(x-minX,maxX-x,y+maxZ,-minZ-y)
+  const levels=[]
+  let hole=0,n=128,cells=0
+  for(;;){
+    const rim=n*step<reach
+    levels.push({n,hole,step,rim})
+    cells+=4*(n*n-hole*hole)
+    if(!rim)break
+    hole=n/4;n=64;step*=4
   }
+  const data=new Float32Array(cells*12)
+  let k=0
+  for(const {n,hole,step,rim} of levels){
+    // Four fine edges meet one coarse edge. Collapse rim vertices onto
+    // their coarse neighbours to prevent cracks even on steep banks.
+    function vertex(i,j){
+      const u=rim&&Math.abs(j)===n?Math.round(i/4)*4:i
+      const v=rim&&Math.abs(i)===n?Math.round(j/4)*4:j
+      data[k++]=clamp(x+u*step,minX,maxX)
+      data[k++]=clamp(y+v*step,-maxZ,-minZ)
+    }
+    for(let j=-n;j<n;j++)for(let i=-n;i<n;i++){
+      if(i>=-hole&&i<hole&&j>=-hole&&j<hole)continue
+      vertex(i,j);vertex(i+1,j);vertex(i+1,j+1)
+      vertex(i+1,j+1);vertex(i,j+1);vertex(i,j)
+    }
+  }
+  return data
 }
 function ribbon(m,points,width,color,edge,thick=0){
   let old
@@ -84,8 +95,8 @@ function ribbon(m,points,width,color,edge,thick=0){
     old=v
   }
 }
-function ground(city,[x,y]){
-  return (sample(city,'terrain',x,y)??city.seaLevel)+(sample(city,'water',x,y)||0)
+function ground(city,[x,y],water){
+  return (sample(city,'terrain',x,y)??city.seaLevel)+(water&&sample(city,'water',x,y)||0)
 }
 
 // Anchor a dash at both abutments. Skipping every fourth sampled vertex used
@@ -113,16 +124,17 @@ function bridge(m,points,width,color){
     ribbon(m,dash,width,color,[1,1,1])
   }
 }
-export function baseMesh(s,network,box,step){
-  const m=meshBuilder(),city=s.city,l=s.layers
-  terrain(m,city,box,l,step)
+export function baseMesh(s,network,box,step,focus){
+  const city=s.city,l=s.layers
   const surfaces=meshBuilder(),decks=new Map()
   const inBox=([x,y])=>x>=box[0]&&x<=box[2]&&y>=box[1]&&y<=box[3]
   for(const part of [...network.parts,...network.joins]){
     if(!l[part.edge.kind]||!intersects(part.bounds,box))continue
     const {type,width}=part.style,rail=type==='rail',style=styles[type]
-    const pts=path(part.c,clamp(step,5,25))
-    const projected=pts.map(p=>ground(city,p))
+    const [x,y,r,d]=part.bounds
+    const far=focus&&(x>focus[2]||r<focus[0]||y>focus[3]||d<focus[1])
+    const pts=path(part.c,far?50:clamp(step,5,25))
+    const projected=pts.map(p=>ground(city,p,l.water))
     const w=Math.max(step*.28,width)
     const road=pts.map(([x,y,h])=>[x,y,h+.55])
     // Reuse the same deck elevations and display joins for selection in 3D.
@@ -130,12 +142,12 @@ export function baseMesh(s,network,box,step){
     decks.get(part.edge).push(road)
     if(road.some((p,i)=>p[2]-projected[i]>3)){
       const shadow=road.map(([x,y,h],i)=>[x+(h-projected[i])*.32,y+(h-projected[i])*.35,projected[i]+.15])
-      ribbon(m,shadow,w+1,[.53,.56,.49])
+      ribbon(surfaces,shadow,w+1,[.53,.56,.49])
     }
     // Road deck colors follow the flat map. Bed edges and shallow sides
     // make vertical separation legible from an oblique view.
     ribbon(surfaces,road,w,rail?[.69,.65,.61]:rgb(style.fill),rgb(style.edge),1.25)
-    if(step<8)for(const p of [road[0],road.at(-1)]){
+    if(!far&&step<8)for(const p of [road[0],road.at(-1)]){
       const c=rail?[.69,.65,.61]:rgb(style.fill)
       for(let j=0;j<10;j++){
         const rim=k=>offset(p,[Math.sin(k*Math.PI/5),Math.cos(k*Math.PI/5)],w*.405,p[2]+.02)
@@ -146,10 +158,10 @@ export function baseMesh(s,network,box,step){
   if(l.lots)for(const place of city.places||[]){
     const outline=lotOutline(place)
     if(!outline||!inBox(outline[0]))continue
-    const h=ground(city,outline[0])
+    const h=ground(city,outline[0],l.water)
     surfaces.box(outline,h-2,h+5,[.98,.97,.92])
   }
-  return {terrain:m.result(),surfaces:surfaces.result(),decks}
+  return {surfaces:surfaces.result(),decks}
 }
 export function massMesh(entries){
   const m=meshBuilder(true),layers=new Map(),surfaces=[]
@@ -217,7 +229,7 @@ export function planMesh(s,zoom,options={}){
   const m=meshBuilder(false,options.editOnly?512:undefined),l=s.layers,city=s.city
   const editing=s.buffer?.assetRef?s.buffer:null
   if(options.editOnly&&(!editing||l.buildings===false||options.showInk===false))return m.result()
-  const terrain=p=>ground(city,p)
+  const terrain=p=>ground(city,p,l.water)
   const point=p=>[p[0],p[1],terrain(p)+2]
   const width=clamp(3/zoom,1.4,36)
   for(const edge of options.editOnly?[]:city.utilities||[]){

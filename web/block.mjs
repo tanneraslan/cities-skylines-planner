@@ -1,5 +1,7 @@
 import {api,copyText} from './host.mjs'
+import {networkHalfWidth} from '/zoning.mjs'
 import {esc,icon} from './controls.mjs'
+import {pointer} from './canvas.mjs'
 import {observeArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
@@ -20,17 +22,34 @@ const types={residential:'Residential',mixed:'Mixed use',commercial:'Commercial'
 const fill={residential:'#73bf9c',mixed:'#ad9bdb',commercial:'#6cacde',office:'#db8cab',industrial:'#e5be62',unknown:'#91a7af'}
 const useOf=lot=>lot.facets?.rowUse||'unknown'
 const streetLetter=i=>(i>=26?streetLetter(Math.floor(i/26)-1):'')+String.fromCharCode(65+i%26)
+function direction({start:[x,y],end:[u,v]}){
+  return ['N','NE','E','SE','S','SW','W','NW'][(Math.round(Math.atan2(v-y,u-x)*4/Math.PI)+8)%8]
+}
+// Pick the curb in screen space. Adjacent sides of the same street have
+// different outward arrows, even on a foreshortened block in 3D.
+function streetAt(options,p,screen){
+  let hit=-1,nearest=16
+  for(const [i,f] of options.entries()){
+    const [x,y]=screen(f.start),[u,v]=screen(f.end)
+    const dx=u-x,dy=v-y
+    const t=Math.max(0,Math.min(1,((p[0]-x)*dx+(p[1]-y)*dy)/(dx*dx+dy*dy||1)))
+    const d=Math.hypot(p[0]-x-t*dx,p[1]-y-t*dy)
+    if(d<nearest){hit=i;nearest=d}
+  }
+  return hit
+}
 // The same unnamed road may border several blocks. Match the displayed
 // street letters by distance along the oriented edge, including split rows.
-function orientationLabel({name,start,end},zones){
+function orientationLabel(f,zones){
+  const {name,start,end}=f
   const d=length(start,end),dx=(end[0]-start[0])/d,dy=(end[1]-start[1])/d
-  const side=['N','NE','E','SE','S','SW','W','NW'][(Math.round(Math.atan2(dy,dx)*4/Math.PI)+8)%8]
   const letters=[]
   for(const [i,z] of zones.entries()){
     const [a,b]=[z.start,z.end].map(([x,y])=>[(x-start[0])*dx+(y-start[1])*dy,(y-start[1])*dx-(x-start[0])*dy])
     if(a[0]<b[0]&&a[0]<d-.1&&b[0]>.1&&Math.max(Math.abs(a[1]),Math.abs(b[1]))<.1)letters.push(streetLetter(i))
   }
-  return (letters.length?letters.join('/')+' · ':'')+name+' · faces '+side+' · '+Math.round(d)+' m'
+  return direction(f)+' · '+(letters.length?letters.join('/')+' · ':'')+name+' · '+Math.round(d)+' m'+
+    (f.source==='road'?' · estimated':f.source==='boundary'?' · boundary':'')
 }
 const btn=(op,label)=>'<button type="button" class="outline" data-block="'+op+'">'+label+'</button>'
 function strip(o){
@@ -53,8 +72,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     '<div data-draft><p></p><div class="row">'+btn('undo','Undo corner')+btn('finish','Find streets')+'</div></div>'+
     '<div data-sites hidden><div class="row"><strong data-count></strong><div class="spacer"></div>'+btn('frame','See all')+'</div>'+
     '<div class="zone-select">'+btn('prev','‹')+'<select aria-label="Frontage zone"></select>'+btn('next','›')+'</div>'+
-    '<label class="lot-orient">Frontage priority<select data-orient aria-label="Frontage priority"></select></label>'+
-    '<small data-source></small><details data-notes><summary>Street checks</summary>'+
+    '<div class="lot-orient"><button type="button" data-block="face" aria-pressed="false" title="Choose a street on the map to face first">'+icon('map-pin')+'Face street</button>'+
+    '<select data-orient aria-label="Street to face first"></select></div>'+
+    '<div class="face-help" role="status" hidden>Click a highlighted curb to give it the corner lots. Esc cancels.</div>'+
+    '<details data-notes><summary>Street checks</summary><small data-source></small>'+
     '<label>Find frontage from<select data-frontage-mode><option value="auto">Automatic</option><option value="saved">Saved cells only</option><option value="estimated">Estimate without the grid</option></select></label>'+
     '<small></small></details></div>'+
     '<div class="lot-layout" hidden>'+
@@ -66,14 +87,14 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     '<form><div class="block-set"><small data-location></small>'+
     '<div class="row" data-manual><strong data-distance></strong>'+btn('flip','Flip side')+'</div>'+
     '<div class="row"><label title="Lot depth in 8 m cells">Cells deep<input type="number" required name="depth" min="1" max="128" value="4"></label>'+
-    '<label title="Distance back from the selected street edge">Setback · m<input type="number" required name="setback" min="0" max="1000" step=".5" value="'+(edge?8:0)+'"></label>'+
+    '<label title="Distance back from the selected street edge">Setback · m<input type="number" required name="setback" min="0" max="1000" step=".5" value="'+(edge?Math.ceil(networkHalfWidth(edge)*2)/2:0)+'"></label>'+
     '<label title="Minimum open space between lot edges. Use zero for attached lots.">Gap · m<input type="number" required name="spacingM" min="0" max="100" step=".5" value="0"></label></div>'+
     '<label>Asset search<input name="query" type="search" maxlength="100" placeholder="Name, collection or tag"></label>'+
     '<details class="lot-mix"><summary>Building mix</summary>'+
     '<label>Max plots<input type="number" required name="maxCount" min="1" max="12" value="12"></label>'+
-    '<small>Give each type a weight. Use 3 and 1 for roughly three to one. Leave all blank for any infill.</small>'+
+    '<small>Leave blank for a consistent style. Use 3 and 1 for roughly three to one.</small>'+
     Object.entries(types).map(([id,name])=>'<label class="lot-weight">'+name+'<span data-pct="'+id+'"></span><input type="number" data-type="'+id+'" min="0" max="100" placeholder="0"></label>').join('')+
-    '<button type="button" data-block="resetMix">Any infill</button></details>'+
+    '<button type="button" data-block="resetMix">Reset mix</button></details>'+
     '<details class="lot-style"><summary>Building preferences</summary>'+
     '<div class="row">'+
     '<label>Max floors<input type="number" min="1" max="180" name="maxFloors" placeholder="Any"></label></div>'+
@@ -89,7 +110,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   const result=el('[data-row]'),status=el('output'),search=el('[type=submit]'),zonePick=el('.zone-select select')
   const snapshot=s.city.id
   let stopArt
-  let revision=s.plan.revision,generation=0,building=false,custom=false,manual=null,requesting=false
+  let revision=s.plan.revision,generation=0,building=false,custom=false,manual=null,requesting=false,filling=false
   const model=s.blockPick={pick,close,cells:true,snap:true,start:null,end:null,side:'right',hover:-1,zones:[],active:-1,draft:[],site:null}
   model.refreshArt=()=>{
     stopArt?.()
@@ -106,6 +127,25 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   const filters=mountBuildingFilters(form,{initial:area?.buildingStyle?.filters,onChange:dirty})
   const zone=()=>model.zones[model.active]??manual
   const orient=el('[data-orient]')
+  const canvas=document.querySelector('#map')
+  function focusStreet(i){
+    if(i!==model.streetHover){model.streetHover=i;map.redraw()}
+  }
+  function hoverStreet(e){
+    focusStreet(e.buttons?-1:streetAt(model.orientations,pointer(canvas,e),map.screen))
+  }
+  const leaveStreet=()=>focusStreet(-1)
+  model.faceStreet=on=>{
+    if(!on&&!model.facing)return
+    model.facing=on
+    model.streetHover=-1
+    button('face').setAttribute('aria-pressed',String(on))
+    el('.face-help').hidden=!on
+    const listen=on?'addEventListener':'removeEventListener'
+    canvas[listen]('pointermove',hoverStreet)
+    canvas[listen]('pointerleave',leaveStreet)
+    map.redraw()
+  }
   const frontageMode=el('[data-frontage-mode]')
   const grid=el('[data-cells]'),snap=el('[data-snap]')
   const source=el('[data-grid-source]')
@@ -159,7 +199,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   }
   function control(){
     const row=model.report
-    if(!row||requesting||building||zone()?.dirty||model.drawing||changed()||model.fit?.adjustedCount||
+    if(!row||model.facing||requesting||building||zone()?.dirty||model.drawing||changed()||model.fit?.adjustedCount||
       model.fit?.blockedCount||result.querySelector('.lotFit[open]'))return
     const selected=selectedLots()
     if(selected.length!==1)return
@@ -175,7 +215,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   }
   model.paintControl=ctx=>{
     const c=control()
-    if(model.dragHint)actions.style.visibility='hidden'
+    if(model.dragHint||model.facing)actions.style.visibility='hidden'
     else{
       actions.style.visibility=''
       const at=placeActions(ctx.canvas,c)
@@ -423,6 +463,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   document.body.classList.add('blocking')
   if(innerWidth<=720)document.body.classList.add('fold')
   function close(){
+    model.faceStreet(false)
     generation++;stopArt?.();panel.remove()
     if(s.blockPick===model)s.blockPick=null
     if(s.parkedLots===model)s.parkedLots=null
@@ -432,6 +473,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     refresh()
   }
   model.pause=()=>{
+    el('.buildingFilters').open=false
+    model.faceStreet(false)
     if(model.drawing==='lasso')model.brushCancel()
     if(!model.site&&!model.start&&!model.draft.length)return close()
     model.cursor=null
@@ -462,11 +505,12 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     if(model.site&&!model.zones.length&&el('[data-sites]').hidden)detect(model.site)
   }
   function cancel(){
-    generation++;requesting=false
+    generation++;requesting=filling=false
     historyControls()
-    search.disabled=false;button('all').textContent='Fill all zones'
+    search.disabled=false;fillControls()
   }
   function clear(){
+    model.faceStreet(false)
     clearHistory()
     stopArt?.()
     actions.classList.remove('on-map')
@@ -498,6 +542,11 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     panel.scrollTop=0
   }
   function pick(p,pin=false,add=false,hit){
+    if(model.facing){
+      const i=streetAt(model.orientations,map.screen(p),map.screen)
+      if(i<0)return toast('Click a highlighted street edge or arrow.')
+      return face(i)
+    }
     if(model.drawing){if(model.drawing==='polygon')model.addPoint(p);return}
     if(model.zones.length||manual){
       const index=manual?-1:hit?.zi??model.zones.findIndex(v=>contains(v.polygon,p))
@@ -536,7 +585,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     const uses=Object.fromEntries(typeFields.filter(f=>+f.value>0).map(f=>[f.dataset.type,+f.value]))
     const total=Object.values(uses).reduce((a,b)=>a+b,0)
     for(const [id] of Object.entries(types))el('[data-pct="'+id+'"]').textContent=uses[id]?Math.round(uses[id]*100/total)+'%':''
-    el('.lot-mix summary').textContent=total?'Building mix · '+Object.keys(uses).map(id=>types[id]).join(', '):'Building mix · Any infill'
+    el('.lot-mix summary').textContent=total?'Building mix · '+Object.keys(uses).map(id=>types[id]).join(', '):'Mix building types'
     const collections=filters.weights()
     const groups=filters.groupWeights?.()
     return total||collections||groups?{...(total?{uses}:{}),collections,groups}:undefined
@@ -563,9 +612,11 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     if(!zone())return
     clearHistory()
     if(preserveStyle!==true)custom=true
+    const newlyDirty=model.zones.some(z=>!z.dirty)
     for(const z of model.zones)z.dirty=true
     if(manual)manual.dirty=true
     if(requesting)cancel()
+    if(newlyDirty)zoneList()
     if(!form.checkValidity())return
     model.options=options(zone())
     if(model.report){
@@ -574,21 +625,30 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     }
     map.redraw()
   }
+  function fillControls(){
+    const all=button('all'),ready=model.zones.every(z=>z.row&&!z.dirty)
+    // Find buildings applies changed site preferences to the entire preview.
+    // Avoid a second, identical action while those changes are pending.
+    all.hidden=model.zones.length<2||(!filling&&model.zones.some(z=>z.dirty))
+    all.textContent=filling?'Stop':ready?'Shuffle all':'Fill all zones'
+    all.disabled=requesting&&!filling
+  }
   function zoneList(){
-    const lots=(model.zones.length?model.zones:[manual]).flatMap(z=>z?.row?.lots??[])
+    const lots=rows().flatMap(z=>z.dirty?[]:z.row?.lots??[])
     const counts=new Map()
     for(const l of lots)counts.set(useOf(l),(counts.get(useOf(l))??0)+1)
     el('.lot-key').innerHTML=Object.keys(fill).filter(k=>counts.has(k)).map(k=>
       '<span><i style="background:'+fill[k]+'"></i>'+counts.get(k)+' '+(types[k]||'Unclassified')+'</span>').join('')
-    zonePick.replaceChildren(...model.zones.map((z,i)=>new Option(streetLetter(i)+' · '+z.name+' · '+format(z.lengthM)+(z.row?' · '+z.row.lots.length+(z.row.lots.length===1?' lot':' lots'):''),String(i))))
+    zonePick.replaceChildren(...model.zones.map((z,i)=>new Option(streetLetter(i)+' · Faces '+direction(z)+' · '+z.name+' · '+format(z.lengthM)+(z.dirty?' · Pending':z.row?' · '+z.row.lots.length+(z.row.lots.length===1?' lot':' lots'):''),String(i))))
     zonePick.selectedIndex=model.active
     el('[data-count]').textContent=model.zones.length+' street '+(model.zones.length===1?'edge':'edges')
     button('prev').disabled=button('next').disabled=model.zones.length<2
-    button('all').hidden=model.zones.length<2
-    if(!requesting)button('all').textContent=model.zones.every(z=>z.row)?'Shuffle all':'Fill all zones'
+    fillControls()
   }
   function select(index,auto=true){
-    cancel();clear()
+    // Inspecting a street while the block fills must not discard the queue.
+    if(!filling)cancel()
+    clear()
     model.active=index
     const z=zone()
     Object.assign(model,{start:z.start,end:z.end,side:z.side,fitSettings:z.fitSettings??null})
@@ -598,7 +658,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     el('[data-draft]').hidden=true
     el('[data-manual]').hidden=index>=0
     el('[data-distance]').textContent=format(length(z.start,z.end))+' · '+z.side
-    const basis=z.evidence==='painted-cells'?'Painted cells':({road:'Estimated road edge',zoning:'Saved zoning grid',boundary:'Boundary only · verify road access'}[z.source]||'Manual frontage')
+    const basis=z.evidence==='painted-cells'?'Painted cells':z.evidence==='planned-road'?'Planned street':({road:'Estimated road edge',zoning:'Saved zoning grid',boundary:'Boundary only · verify road access'}[z.source]||'Manual frontage')
     el('[data-source]').textContent=basis+' · '+(z.depth||+fields.depth.value)*8+' m deep'
     zoneList()
     form.hidden=false
@@ -613,27 +673,50 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     }
     map.redraw()
   }
-  async function detect(points){
-    cancel();clear()
+  // A different street may claim a shared corner without changing the far
+  // side of the block. Keep exact matches and refuse to drop a protected row.
+  function keepRows(next){
+    for(const [i,old] of model.zones.entries()){
+      if(!old.row)continue
+      const z=next.find(z=>z.id===old.id&&JSON.stringify(z.polygon)===JSON.stringify(old.polygon))
+      if(z)Object.assign(z,{row:old.row,dirty:old.dirty,fitSettings:old.fitSettings})
+      else if(old.row.lots.some(l=>l.pinned||l.lockedFields?.length))
+        throw Error('Street '+streetLetter(i)+' has pinned choices. Unpin them to move that corner.')
+    }
+  }
+  async function detect(points,realign=false){
+    model.faceStreet(false)
+    cancel()
+    if(!realign)clear()
     const id=++generation
     status.textContent='Finding open street edges…'
     try{
       const mode=frontageMode.value,depth=+fields.depth.value
-      const data=await api('lot-zones',{snapshot,revision,options:{points,depth,preferred:model.preferred,
+      const choice=realign&&model.orientations[orient.value]
+      const preferred=realign?(choice?[choice.start,choice.end]:undefined):model.preferred
+      const data=await api('lot-zones',{snapshot,revision,options:{points,depth,preferred,
         ...(mode==='auto'?{}:{frontageMode:mode})}})
       if(!current(id))return
+      const {zones,warnings,orientations=[]}=data
+      if(realign){
+        if(!zones.length||preferred&&!zones.some(z=>z.preferred))
+          throw Error('No open lots on that edge. The previous layout is unchanged.')
+        keepRows(zones)
+        clear()
+      }
       model.requestedDepth=depth
       model.frontageMode=mode
-      const {zones,warnings,orientations=[]}=data
       const saved=zones.filter(z=>z.source==='zoning').length
       const label=data.gridSource==='painted-cells'?'Painted':'Saved'
       source.textContent=!zones.length?sourceLabel():!saved?'Estimated grid':saved===zones.length?label+' grid':label+' + estimated'
       model.orientations=orientations
-      orient.parentElement.hidden=orientations.length<2
-      orient.replaceChildren(new Option('Automatic · longest first',''),
+      orient.parentElement.hidden=!orientations.length
+      orient.replaceChildren(new Option('Automatic',''),
         ...orientations.map((o,i)=>new Option(orientationLabel(o,zones),i)))
-      if(!zones.some(z=>z.preferred))model.preferred=model.orientationIndex=undefined
-      orient.value=String(model.orientationIndex??'')
+      model.preferred=zones.some(z=>z.preferred)?preferred:undefined
+      const match=model.preferred?orientations.findIndex(o=>length(o.start,preferred[0])<.05&&length(o.end,preferred[1])<.05):-1
+      model.orientationIndex=match<0?'':String(match)
+      orient.value=model.orientationIndex
       Object.assign(model,{site:points,draft:[],drawing:null,cursor:null,zones,active:-1,start:null,end:null})
       updateHistory()
       manual=null
@@ -642,9 +725,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       el('.zone-select').hidden=!zones.length
       el('[data-source]').textContent=''
       el('[data-notes]').open=el('[data-notes]').open||!zones.length
-      el('[data-notes] small').textContent=warnings.join(' ')
+      el('[data-notes] small:last-child').textContent=warnings.join(' ')
       for(const b of panel.querySelectorAll('.lot-tools button'))b.setAttribute('aria-pressed','false')
-      zoneList();frame()
+      zoneList()
+      if(!realign)frame()
       if(!zones.length){
         form.hidden=true
         naming(false)
@@ -652,11 +736,16 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
         return
       }
       const first=zones.some(z=>z.preferred)?zones.findIndex(z=>z.preferred):zones.reduce((a,z,i)=>z.lengthM>zones[a].lengthM?i:a,0)
-      select(first)
+      // Every street gets a preview. Previously only visiting a zone created
+      // its row, leaving the rest of the site empty in both map projections.
+      select(first,false)
+      if(zones.some(z=>!z.row||z.dirty))find(false,zones.length>1)
     }catch(error){
       if(id===generation){
         frontageMode.value=model.frontageMode??'auto'
+        orient.value=model.orientationIndex??''
         status.textContent=error.message
+        if(realign)toast(error.message)
       }
     }
   }
@@ -669,17 +758,15 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     model.preferred=model.orientationIndex=undefined
     detect(model.site)
   }
-  orient.onchange=()=>{
-    if(locked()){
-      orient.value=String(model.orientationIndex??'')
-      status.textContent='Release building and property pins before realigning the streets.'
-      return
-    }
-    model.orientationIndex=orient.value
-    const f=model.orientations[orient.value]
-    model.preferred=f?[f.start,f.end]:undefined
-    detect(model.site)
+  function face(index){
+    const value=String(index)
+    model.faceStreet(false)
+    orient.value=model.orientationIndex??''
+    if(building||value===orient.value||changed())return
+    orient.value=value
+    detect(model.site,true)
   }
+  orient.onchange=()=>face(orient.value)
   function lockLabels(lot){
     const f=lot.facets??{}
     return {package:'Pack',group:f.groupId&&'Group',use:f.rowUse&&'Use',zone:f.zoneName&&'Zone',
@@ -692,6 +779,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       '<small>Keep these traits at this address. Pin freezes the whole building.</small></details>'
   }
   function display(r,replaceIndex){
+    filters.automatic(r.autoStyle?.name)
     model.report=r;model.fit=r.fit??null
     model.fitRevision=(model.fitRevision??0)+1
     zoneList()
@@ -767,15 +855,17 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     if(building||requesting||!zone()||!form.reportValidity())return
     if(changed()){status.textContent='Map changed. Reopen the site.';return}
     const id=++generation
-    requesting=true;search.disabled=true
+    if(!shuffle&&!only&&!edit&&model.zones.length>1&&model.zones.some(z=>z.dirty))all=true
+    requesting=true;search.disabled=true;filling=all
     historyControls()
-    if(all)button('all').textContent='Stop'
-    const reroll=all&&model.zones.every(z=>z.row)
+    fillControls()
+    const reroll=all&&model.zones.every(z=>z.row&&!z.dirty)
     const queue=only?rows().filter(z=>z.row?.lots.some(l=>l.selected&&!l.pinned)):all?[zone(),...model.zones.filter(z=>z!==zone())]:[zone()]
     let failed=0,reason='',replaced=0,total=0
     for(const [i,z] of queue.entries()){
       status.textContent=all?'Filling '+(i+1)+' of '+queue.length+' zones…':'Matching local buildings to this street…'
       try{
+        if(all&&!reroll&&z.row&&!z.dirty)continue
         const data=payload(z,shuffle||reroll,only)
         if(edit){
           // Freeze every choice for this validation request only. A drag must
@@ -785,7 +875,6 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
           data.unsquare=false
           status.textContent='Checking the new position…'
         }
-        if(all&&!reroll&&z.row&&!z.dirty)continue
         const r=await api('block-plan',data)
         if(!current(id)||r.snapshot!==snapshot||r.revision!==revision)break
         if(edit){
@@ -830,12 +919,17 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       selection()
       status.textContent='Changed '+replaced+' of '+total+' selected.'+(replaced<total?' No matching alternative for the rest.':' Other addresses stayed fixed.')
     }
-    else if(all)status.textContent=model.zones.reduce((n,z)=>n+(z.row?.lots.length||0),0)+' lots across '+model.zones.filter(z=>z.row?.lots.length).length+' of '+queue.length+' zones. '+(failed?failed+' failed. '+reason:'Select a zone on the map.')
+    else if(all){
+      const ready=model.zones.filter(z=>!z.dirty&&z.row?.lots.length)
+      const count=ready.reduce((n,z)=>n+z.row.lots.length,0)
+      status.textContent=count+' lots across '+ready.length+' of '+queue.length+' zones.'+
+        (failed?' '+failed+' failed. '+reason:'')
+    }
     else if(failed){status.textContent=reason;if(edit)toast(reason)}
-    requesting=false;search.disabled=false
+    requesting=filling=false;search.disabled=false
     historyControls()
     if(edit)map.redraw()
-    button('all').textContent=model.zones.every(z=>z.row)?'Shuffle all':'Fill all zones'
+    fillControls()
     if(!all&&shuffle&&model.report?.lots.every(l=>l.pinned)&&model.report?.lots.length)status.textContent='All buildings pinned. Unpin one to change it.'
   }
   zonePick.onchange=()=>select(+zonePick.value)
@@ -886,6 +980,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     if(op==='finish')return model.finish()
     if(op==='undo')return model.undo()
     if(op==='frame'){return frame()}
+    if(op==='face')return model.faceStreet(!model.facing)
     if(op==='next'||op==='prev')return select((model.active+(op==='next'?1:-1)+model.zones.length)%model.zones.length)
     if(op==='resetMix'){for(const field of typeFields)field.value='';getMix();dirty();return}
     if(op==='flip'){
@@ -985,6 +1080,48 @@ export function paintBlock(ctx,s,screen){
     ctx.strokeStyle='white';ctx.lineWidth=radius<10?1:2;ctx.stroke()
     ctx.font='bold '+Math.min(12,Math.round(radius*1.35))+'px Segoe UI';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='white';ctx.fillText(text,x,y)
   }
+  function arrow(f,color,offset=0){
+    const {start:a,end:d}=f,p=mid(a,d),[x,y]=screen(p),k=4/length(a,d)
+    // Project the outward normal too, so the arrow still points out of
+    // the parcel when the camera is tilted or rotated.
+    const [u,v]=screen([p[0]+(d[1]-a[1])*k,p[1]-(d[0]-a[0])*k])
+    ctx.save()
+    ctx.translate(x,y);ctx.rotate(Math.atan2(v-y,u-x));ctx.translate(offset,0)
+    ctx.lineWidth=1.5;ctx.strokeStyle='#fff';ctx.fillStyle=color
+    if(!offset){
+      ctx.beginPath();ctx.arc(0,0,11,0,2*Math.PI);ctx.fill();ctx.stroke()
+      ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.lineCap='round'
+      ctx.beginPath();ctx.moveTo(-5,0);ctx.lineTo(5,0);ctx.moveTo(0,-5);ctx.lineTo(5,0);ctx.lineTo(0,5);ctx.stroke()
+    }else{
+      ctx.beginPath();ctx.moveTo(-3,-6);ctx.lineTo(4,0);ctx.lineTo(-3,6);ctx.closePath()
+      ctx.fill();ctx.stroke()
+    }
+    ctx.restore()
+  }
+  function activeBadge(){
+    if(b.facing||!b.site||b.active<0)return
+    const z=b.zones[b.active]
+    if(length(screen(z.start),screen(z.end))<24)return
+    badge(mid(z.start,z.end),streetLetter(b.active),true,s.orbiting?9:11)
+    arrow(z,'#a44c18',15)
+  }
+  function faceGuide(){
+    if(!b.facing)return
+    const highlight=(f,i)=>{
+      const over=i===b.streetHover
+      const color=over?'#076da7':String(i)===b.orientationIndex?'#a44c18':'#07695c'
+      const line=[f.start,f.end]
+      polygon(line,null,'#fff',over?10:7,false)
+      polygon(line,null,color,over?7:4,false)
+      if(over||length(...line.map(p=>screen(p)))>=22)arrow(f,color)
+    }
+    b.orientations.forEach(highlight)
+    const f=b.orientations[b.streetHover]
+    if(f){
+      highlight(f,b.streetHover)
+      paintReadout(ctx,screen(mid(f.start,f.end)),orientationLabel(f,b.zones))
+    }
+  }
   if(b.drawing){
     const pts=b.cursor&&b.draft.length?[...b.draft,b.cursor]:b.draft
     if(pts.length>1)polygon(pts,'#188f7333','#166653',2.5,pts.length>2)
@@ -999,7 +1136,7 @@ export function paintBlock(ctx,s,screen){
       if(!z.polygon){if(z.start)badge(z.start,'A');continue}
       if(!z.row?.lots.length)polygon(z.polygon,active?'#f4c36338':'#a5c6d044','#28575a',1.3)
       polygon([z.start,z.end],null,active?'#dd7018':'#1d6265',active?3:1.6,false)
-      if(b.site&&length(screen(z.start),screen(z.end))>24)badge(mid(z.start,z.end),streetLetter(zi),active,9)
+      if(!b.facing&&!active&&b.site&&length(screen(z.start),screen(z.end))>24)badge(mid(z.start,z.end),streetLetter(zi),false,9)
       for(const [i,l] of (z.row?.lots??[]).entries()){
         const hover=active&&i===b.hover,locked=l.pinned||l.lockedFields?.length
         const shape=(active?b.fit:z.row.fit)?.lots[i]?.outline??l.outline
@@ -1009,7 +1146,7 @@ export function paintBlock(ctx,s,screen){
         }
       }
     }
-    b.paintControl?.(ctx)
+    activeBadge();faceGuide();b.paintControl?.(ctx)
     ctx.restore();return
   }
   if(b.site){
@@ -1022,10 +1159,10 @@ export function paintBlock(ctx,s,screen){
         if(lot.plot?.length)polygon(lot.plot,fill[useOf(lot)]+'aa',lot.selected?'#006cc5':lot.pinned?'#a44c18':'#ffffff',lot.selected||lot.pinned?2:1)
       }
       const [x,y]=screen(z.start),[u,v]=screen(z.end)
-      if(!active&&Math.hypot(u-x,v-y)>20)badge(mid(z.start,z.end),streetLetter(i))
+      if(!b.facing&&!active&&Math.hypot(u-x,v-y)>20)badge(mid(z.start,z.end),streetLetter(i))
     }
   }
-  if(!b.start){ctx.restore();return}
+  if(!b.start){faceGuide();ctx.restore();return}
   if(b.options&&!b.site)polygon(strip(b.options),'#39b4994a','#0c7969',1.5)
   if(b.fit&&b.fitBoundary)polygon(b.fitBoundary,null,'#0c7969',2.5)
   if(!b.site){
@@ -1063,7 +1200,6 @@ export function paintBlock(ctx,s,screen){
     const radius=Math.min(11,(length(a,d)-2)/2)
     if(radius>=6||lot.pinned||on)badge(fit?.adjusted?quadPoint(outline,.5,.5):lot.center,lot.pinned?'◆':i+1,on||lot.pinned||fit?.blocked,Math.max(6,radius))
   }
-  if(b.site&&b.active>=0)badge(mid(b.start,b.end),streetLetter(b.active),true)
-  b.paintControl?.(ctx)
+  activeBadge();faceGuide();b.paintControl?.(ctx)
   ctx.restore()
 }

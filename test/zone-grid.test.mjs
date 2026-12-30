@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {runCorners,gridCellAt} from '../src/zoning.mjs'
+import {runCorners,gridCellAt,networkHalfWidth} from '../src/zoning.mjs'
 import {intersects,cubicOf} from '../src/spatial.mjs'
 import {projection} from '../web/projection.mjs'
 import {zoningGuide} from '../web/zone-grid.mjs'
@@ -13,7 +13,7 @@ function drawing(t,zoning,network=[]){
     moveTo(...p){this.from=p}
     lineTo(...p){this.lines.push([this.from,p]);this.from=p}
   }
-  const guide=zoningGuide({runCorners,intersects,cubicOf})
+  const guide=zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth})
   const state={layers:{zoneGrid:true},city:{zoning,network}}
   const strokes=[]
   const ctx={save(){},restore(){},clip(){},setLineDash(d){this.dash=d},stroke(path){

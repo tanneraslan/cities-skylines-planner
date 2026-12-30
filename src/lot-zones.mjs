@@ -33,7 +33,9 @@ export function lotZones(m,plan,input){
   const city=loadCity(m),{places,zoning}=frontageLayers(m,city)
   const result=detectFrontages({...city,places},plan,{points:site.sides.map(([a])=>a),depth,preferred,frontageMode},zoning)
   const gridSource=zoning?.grid?'saved-grid':zoning?.blocks?.length?'painted-cells':'unavailable'
-  const evidence=({source})=>source==='zoning'?gridSource:source==='road'?'road-estimate':'boundary'
+  const planned=new Set(plan.features.filter(f=>f.kind==='road').map(f=>f.id))
+  const evidence=({source,segmentId})=>source==='zoning'?gridSource:source==='road'?
+    (planned.has(segmentId)?'planned-road':'road-estimate'):'boundary'
   return {...result,snapshot:m.id,revision:plan.revision,areaM2:Math.round(site.area),gridSource,frontageMode,
     orientations:result.orientations.map(o=>({...o,evidence:evidence(o)})),
     zones:result.zones.map(zone=>{

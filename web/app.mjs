@@ -607,6 +607,7 @@ let hintTimer
 function clearHint(){clearTimeout(hintTimer);hint.hidden=true}
 function inspectPoint(e,p,raw){
   clearHint()
+  if(s.blockPick?.facing)return
   if(e.pointerType==='touch'||busy)return
   const {clientX:x,clientY:y}=e
   hintTimer=setTimeout(()=>{
@@ -788,6 +789,7 @@ document.addEventListener('keydown',e=>{
   if($('#handoff').open||$('#updates').open)return
   if(drag?.boundary&&e.key==='Escape'){drag.boundary.end(true);drag=null;return}
   if(drag?.pin&&e.key==='Escape'){drag.pin.end(true);drag=null;return}
+  if(s.blockPick?.facing&&e.key==='Escape'){s.blockPick.faceStreet(false);return}
   if(s.blockPick&&e.key==='Escape'){drag=null;s.blockPick.pause();return}
   if(camera.active()&&e.key==='Escape'&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.selection){camera.close();return}
   if(camera.active()&&e.key.startsWith('Arrow')&&e.target===canvas){

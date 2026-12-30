@@ -217,7 +217,7 @@ export function gameBuildings(src,scriptNames,zoneRefs=new Map(),renderRefs=new 
   return list
 }
 
-const defaultRoots=()=>{
+export const defaultRoots=()=>{
   if(process.env.PLANNER_CS2_GAME)return [resolve(process.env.PLANNER_CS2_GAME)]
   if(process.platform!=='win32')return []
   const libraries=[join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Steam'),

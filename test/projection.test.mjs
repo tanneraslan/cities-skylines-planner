@@ -21,6 +21,17 @@ const quad=(a,b,c,d)=>[...a,...b,...c,...c,...d,...a]
 const roof=(x,y,z,w,d)=>quad([x-w,y-d,z],[x+w,y-d,z],[x+w,y+d,z],[x-w,y+d,z])
 const wall=(x,y,w,h)=>quad([x-w,y,140],[x-w,y,140+h],[x+w,y,140+h],[x+w,y,140])
 const object=vertices=>({surface:pickSurface(vertices)})
+test('grazing views keep far ground and the near orthographic foreground visible and selectable',()=>{
+  for(const perspective of [true,false]){
+    const view=projection({...camera,z:10,yaw:0,tilt:73,perspective},()=>140)
+    const y=perspective?-5500:13
+    const point=[62,y],pixel=view.screen(point,140)
+    assert.ok(pixel[1]>=0&&pixel[1]<camera.height)
+    const hit=object(roof(...point,140,8,8))
+    assert.ok(view.inFront(point,140))
+    assert.equal(view.pick(pixel,[hit]),hit)
+  }
+})
 for(const perspective of [false,true]){
   const mode=perspective?'Perspective':'Orthographic'
   test(mode+' keeps edits aligned over sloping terrain after rotation',()=>{

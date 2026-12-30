@@ -10,6 +10,7 @@ export const buildingFilters=z.strictObject({
   collections:z.array(z.string().trim().min(1).max(100)).max(32).optional(),
   tags:z.array(tagText).max(16).optional(),
   use:z.enum([...mixUses,'unknown']).optional(),
+  theme:z.enum(['NA','EU']).optional(),
   infill:z.boolean().optional(),
   density:z.enum(['low','medium','high','unknown']).optional(),
   position:z.enum(['corner','center','unknown']).optional(),
@@ -79,13 +80,18 @@ export function facetsFor(pkg,a,review,manualTags=[],standalone=false){
   const creatorTags=(a.creatorTags??[]).filter(t=>tagText.safeParse(t).success)
   const tags=uniqueTags([...own,...creatorTags,...reviewTags,...uses,...packageTags])
   const result={access:actual??null,density,densitySource,position,uses,role,rowEligible,rowUse,standalone,tags,manualTags:own,creatorTags,packageTags,reviewTags}
-  return {...result,...category(pkg,a,result)}
+  // Only use explicit theme markers, never infer the continent from a creator.
+  const labels=[a.zoneName,a.name].filter(Boolean)
+  const theme=labels.map(s=>/^(?:North American|NA)(?:[ _-]|[A-Z])/.test(s)?'NA':
+    /^(?:European|EU)(?:[ _-]|[A-Z])/.test(s)?'EU':null).find(Boolean)
+  return {...result,...category(pkg,a,result),...(theme?{theme}:{})}
 }
 
 export function matchesFilters(facets,packageId,f={}){
   return ((!f.collections?.length&&!f.groups?.length)||f.collections?.includes(packageId)||
     (facets.rowEligible&&!!f.groups?.includes(facets.groupId)))&&
     (!f.use||f.use===(facets.rowUse??'unknown'))&&
+    (!f.theme||f.theme===facets.theme)&&
     (f.infill==null||f.infill===facets.rowEligible)&&
     (!f.density||f.density===facets.density)&&
     (!f.position||f.position===facets.position)&&
@@ -94,6 +100,6 @@ export function matchesFilters(facets,packageId,f={}){
 }
 
 export function hasFilters(f={}){
-  return !!(f.groups?.length||f.collections?.length||f.tags?.length||f.density||f.position||f.use||
+  return !!(f.groups?.length||f.collections?.length||f.tags?.length||f.density||f.position||f.use||f.theme||
     typeof f.infill==='boolean'||typeof f.standalone==='boolean')
 }

@@ -3,7 +3,8 @@
 import {selection} from './region.mjs'
 import {cubicOf,extents,intersects,sample} from './spatial.mjs'
 import {distance,subdivide} from './geometry/curves.mjs'
-import {runCorners} from './zoning.mjs'
+import {runCorners,networkHalfWidth} from './zoning.mjs'
+import {junctionLinks} from './network-joins.mjs'
 import {footprint} from './asset-pin.mjs'
 import {lotOutline} from './transit.mjs'
 
@@ -11,6 +12,14 @@ const CELL=8, EPS=1e-6, MAX_ZONES=100
 const edges=p=>p.map((a,i)=>[a,p[(i+1)%p.length]])
 const pad=([x,y,u,v],r)=>[x-r,y-r,u+r,v+r]
 const round=n=>Math.round(n*100)/100
+
+// Zoning block coordinates and road curves are serialized independently.
+// Allow the same 25 mm tolerance used to join adjacent saved blocks, so
+// float noise at a shared curb doesn't cost a whole frontage or corner.
+export function curbPoint([x,y]){
+  const align=v=>Math.abs(v-Math.round(v/CELL)*CELL)<.025?Math.round(v/CELL)*CELL:v
+  return [align(x),align(y)]
+}
 
 function frame(start,end){
   const length=distance(start,end)
@@ -84,8 +93,8 @@ function envelope(f,site,d,occupied){
   let gaps=[[0,f.length]]
   for(const barrier of occupied){
     if(!intersects(box,barrier.box))continue
-    // A grid's own saved alignment supersedes an estimated curb width.
-    const points=(f.source==='zoning'&&barrier.center?barrier.center:barrier.points).map(f.local)
+    // Primary cells establish the grid, not clearance from a side street.
+    const points=barrier.kind&&f.source==='zoning'?barrier.points.map(p=>curbPoint(f.local(p))):barrier.points.map(f.local)
     let lo=Infinity,hi=-Infinity
     for(const [a,b] of edges(points)){
       const interval=projectEdge(a,b,d)
@@ -119,16 +128,8 @@ function chords(c,emit,level=0){
     for(const half of subdivide(c,.5))chords(half,emit,level+1)
   }else if(f)emit(f,bend)
 }
-function halfWidth(e){
-  if(Number.isFinite(e.width)&&e.width>0)return e.width/2
-  if(e.kind==='rails')return 5
-  if(/large road/i.test(e.prefab))return 16
-  if(/medium road/i.test(e.prefab))return 12
-  if(/alley|gravel|1 lane/i.test(e.prefab))return 4
-  return 8
-}
-function barrier(points,center){
-  return {points,box:extents(points),center}
+function barrier(points,kind){
+  return {points,box:extents(points),kind}
 }
 
 // The obstacle needs short chords to follow a bend closely. On a cul-de-sac
@@ -195,27 +196,79 @@ function shortRows(short,joins,rows){
     curvedRows(parts,piece.fields,rows)
   }
 }
-function readRoads(city,plan,site,occupied){
+const networks=new WeakMap()
+function roadIndex(edges){
+  if(!networks.has(edges)){
+    const list=[]
+    for(const [i,e] of edges.entries()){
+      if(!['roads','rails'].includes(e.kind)||e.pts?.length!==12)continue
+      const curve=cubicOf(e),width=networkHalfWidth(e)
+      list.push({e,curve,width,key:'base-'+i,box:pad(extents(curve),width)})
+    }
+    networks.set(edges,list)
+  }
+  return networks.get(edges)
+}
+
+// Drawn ground routes have real plan geometry but no saved prefab or exact
+// width. Reserve a provisional corridor only for the player's active layout.
+function* routes(city,plan){
+  yield* roadIndex(city.network??[])
+  for(const route of plan.features??[]){
+    if(!['road','rail'].includes(route.kind)||!['draft','accepted'].includes(route.status)||
+      route.mode!=='ground'||route.snapshot&&route.snapshot!==city.id)continue
+    const e={kind:route.kind+'s'},width=networkHalfWidth(e)
+    for(const curve of route.cubics??[])
+      yield {e,curve,width,key:route.id,planned:route,box:pad(extents(curve),width)}
+  }
+}
+
+// Reserve shared-node gaps using the same topology and deck checks as the
+// renderer. These connectors can obstruct parcels but never create frontage.
+function readRoads(city,plan,site,occupied,clearanceOnly=false){
   const titles=new Map(),rows=[]
   const short=new Set(),joins=new Map()
-  for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
-  const box=pad(site.bounds,40)
-  for(const [i,e] of (city.network??[]).entries()){
-    if(!['roads','rails'].includes(e.kind)||e.pts?.length!==12)continue
-    const curve=cubicOf(e)
-    if(!intersects(box,extents(curve)))continue
-    const key='base-'+i,title=titles.get(key)
-    const elevated=city.heights&&city.terrain&&[0,3].every(k=>{
+  if(!clearanceOnly)for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
+  const box=pad(site.bounds,40),nearby=pad(box,160),arms=[]
+  const add=(points,kind)=>{
+    occupied.push(barrier(points,kind))
+    if(occupied.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
+  }
+  function reserve(curve,kind,half,emit,flush){
+    let previous
+    chords(curve,(f,bend)=>{
+      const width=half+bend
+      if(!intersects(box,pad(extents([f.start,f.end]),width))){
+        previous=null;flush?.();return
+      }
+      const strip=[f.at(0,-width),f.at(f.length,-width),f.at(f.length,width),f.at(0,width)]
+      add(strip,kind)
+      // Adjacent chords leave a wedge on the outside of a bend.
+      if(previous){
+        for(const [i,j] of [[1,0],[2,3]])if(distance(previous[i],strip[j])>.001)
+          add([previous[i],f.start,strip[j]],kind)
+      }
+      previous=strip
+      emit?.({f,width,strip})
+    })
+  }
+  for(const {e,curve,key,width,box:bounds,planned} of routes(city,plan)){
+    if(!intersects(nearby,bounds))continue
+    if(e.nodes?.length)arms.push(e)
+    if(!intersects(box,bounds))continue
+    if(clearanceOnly){reserve(curve,e.kind,width);continue}
+    const title=titles.get(key)
+    const elevated=!planned&&city.heights&&city.terrain&&[0,3].every(k=>{
       const h=sample(city,'terrain',...curve[k])
       return h!=null&&Math.abs(e.pts[k*3+1]-h)>3
     })
     const through=e.kind==='rails'||elevated||/highway|motorway|freeway|ramp|bridge|tunnel/i.test(e.prefab)||
       ['mainline','ramp'].includes(title?.role)
-    const fields={name:title?.title||e.prefab||'Road',source:'road',segmentId:key}
+    const fields={name:planned?.name||title?.title||e.prefab||'Road',source:'road',segmentId:key}
     const ends=[curve[0],curve[3]],length=distance(...ends)
     const nodes=Array.isArray(e.nodes)?e.nodes:[]
     const piece=!through&&length>EPS&&length<CELL&&nodes.length===2?
-      {ends,fields,width:halfWidth(e),nodes,heights:[e.pts[1],e.pts[10]],parts:[]}:null
+      {ends,fields,width,nodes,heights:[e.pts[1],e.pts[10]],parts:[]}:null
     if(e.kind==='roads')for(const id of nodes){
       if(!Number.isSafeInteger(id)||id<=0)continue
       if(!joins.has(id))joins.set(id,[])
@@ -229,22 +282,24 @@ function readRoads(city,plan,site,occupied){
           {...frame(f.at(f.length,-width),f.at(0,-width)),...fields})
       pieces=[]
     }
-    chords(curve,(f,bend)=>{
-      if(!intersects(box,extents([f.start,f.end]))){flush();return}
-      const width=halfWidth(e)+bend
-      const strip=r=>[f.at(0,-r),f.at(f.length,-r),f.at(f.length,r),f.at(0,r)]
-      const curb=strip(width)
-      occupied.push(barrier(curb,e.kind==='roads'?strip(.4):null))
-      if(occupied.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
-      if(!through)pieces.push({f,width,strip:curb})
-    })
+    reserve(curve,e.kind,width,through?null:p=>pieces.push(p),flush)
     if(piece&&pieces.length&&distance(pieces[0].f.start,ends[0])<EPS&&distance(pieces.at(-1).f.end,ends[1])<EPS){
       piece.parts=pieces.map(p=>({...p,fields}))
       short.add(piece)
     }else flush()
   }
+  if(arms.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
+  for(const {c,edge} of junctionLinks(arms)){
+    reserve(c.map(([x,y])=>[x,y]),edge.kind,networkHalfWidth(edge))
+  }
   shortRows(short,joins,rows)
   return rows
+}
+
+export function networkClearance(city,plan,bounds){
+  const occupied=[]
+  readRoads(city,plan,{bounds},occupied,true)
+  return occupied
 }
 
 // Convert row runs into uninterrupted street-facing columns. A hole in the
@@ -468,6 +523,21 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
   }
   add(grid,Math.min(depth,64))
   if(frontageMode!=='saved'&&(!zoning?.grid||!sources.length))add(roads)
+  else if(frontageMode==='auto'&&sources.length&&roads.length){
+    // Some streets have no primary cells after a corner is assigned to
+    // another street. Offer the missing facing on request, without filling
+    // unsaved gaps or duplicating a saved edge in the automatic layout.
+    const saved=sources[0].choices.map(o=>frame(o.start,o.end))
+    const choices=orientationsFor(roads,site,occupied,city).filter(o=>{
+      site.spend(saved.length)
+      return !saved.some(f=>{
+        const [u,v]=f.local(o.start),[x,y]=f.local(o.end)
+        return x>u&&Math.max(Math.abs(v),Math.abs(y))<6&&Math.abs(y-v)<1&&
+          Math.min(x,f.length)-Math.max(0,u)>EPS
+      })
+    })
+    if(choices.length)sources.push({rows:roads,limit:depth,choices,explicit:true})
+  }
   if(frontageMode!=='saved'&&!sources.length){
     const boundary=boundaryRows(site)
     add(nearStreets(boundary,roads))
@@ -484,7 +554,8 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     }
     if(!zones.length)warnings.push('That frontage is no longer available. Showing automatic alignment.')
   }
-  for(const {rows,limit} of sources){
+  for(const {rows,limit,explicit} of sources){
+    if(explicit)continue
     if(zones.length&&rows[0]?.source==='boundary')continue
     distribute(rows,site,limit,occupied,city,zones)
   }
@@ -496,7 +567,7 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
   if(!zoning?.grid&&zones.some(z=>z.source==='zoning'))
     warnings.push('Only painted cells were saved. Unpainted zoning space is unknown.')
   if(zones.some(z=>z.source==='boundary'))warnings.push('Using your boundary. Check the street connection.')
-  if(zones.some(z=>z.source==='road'))warnings.push('Street edges are estimated from saved road curves. Verify curb widths and access.')
+  if(zones.some(z=>z.source==='road'))warnings.push('Street edges are estimated. Verify curb widths and access.')
   if(zones.some(z=>z.depth<depth))warnings.push('Some strips are shallower than requested to stay inside the site.')
   if(zones.length>=MAX_ZONES)warnings.push('Showing the first '+MAX_ZONES+' zones. Narrow the selection for more detail.')
   zones.sort((a,b)=>Number(!!b.preferred)-Number(!!a.preferred)||b.lengthM*b.depth-a.lengthM*a.depth)

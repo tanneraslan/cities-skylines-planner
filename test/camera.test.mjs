@@ -12,7 +12,7 @@ const hooks=registerHooks({resolve(specifier,context,next){
   return next(specifier,context)
 }})
 const {modelQueue}=await import('../web/camera.mjs')
-const {baseMesh,massMesh,planMesh,visiblePlans}=await import('../web/city-mesh.mjs')
+const {baseMesh,terrainMesh,massMesh,planMesh,visiblePlans}=await import('../web/city-mesh.mjs')
 hooks.deregister()
 
 const ref={packageId:'demo',version:'1',assetId:'a',assetName:'Shop',lotCells:{width:2,depth:2}}
@@ -99,6 +99,23 @@ const raster={width:2,height:2,scale:1}
 const city={bounds:{minX:-150,maxX:150,minZ:-150,maxZ:150},seaLevel:0,terrain:raster,water:raster,
   heights:[3,3,3,3],depths:[0,0,0,0]}
 const vertices=data=>Array.from({length:data.length/6},(_,i)=>data[i*6])
+test('near terrain is sub-metre and stitched rings cover the map without an enormous full-resolution mesh',()=>{
+  const bounds={minX:-7168,maxX:7168,minZ:-7168,maxZ:7168}
+  for(const [x,y] of [[0,0],[7160,-7090]]){
+    const grid=terrainMesh(bounds,x,y,.4)
+    assert.ok(grid.byteLength<8*1024*1024)
+    let area=0,detail=false
+    for(let i=0;i<grid.length;i+=6){
+      const a=grid[i],b=grid[i+1],c=grid[i+2],d=grid[i+3],u=grid[i+4],v=grid[i+5]
+      const twice=(c-a)*(v-b)-(d-b)*(u-a)
+      assert.ok(twice>=-.001)
+      area+=twice/2
+      if(a===x&&b===y&&c>a&&c-a<.401)detail=true
+    }
+    assert.ok(detail)
+    assert.ok(Math.abs(area-14336**2)<1)
+  }
+})
 test('moving a saved building draws only its live preview and cancelling brings the original back',()=>{
   const pin={id:'a',kind:'pin',status:'draft',points:[[0,0]],assetRef:ref}
   const s={city,plan:{features:[pin]},selection:pin.id,layers:{draft:true},buffer:{...pin,points:[[80,0]]}}

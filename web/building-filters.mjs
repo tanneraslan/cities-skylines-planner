@@ -1,5 +1,6 @@
 import {api} from './host.mjs'
-import {esc} from './controls.mjs'
+import {esc,icon} from './controls.mjs'
+import {picture,observeArt} from './art.mjs'
 
 const fold=s=>String(s).normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().trim()
 const tagOrder={personal:0,building:1,package:2}
@@ -16,138 +17,250 @@ function compact(o){
   return Object.fromEntries(Object.entries(o??{}).filter(([,v])=>Array.isArray(v)?v.length:v!=null&&v!==''))
 }
 
+const symbols={residential:'ZoneResidential',commercial:'ZoneCommercial',mixed:'ZoneResidentialMixed',office:'ZoneOffice',industrial:'ZoneIndustrial'}
+const categoryIcons={groups:'layers',collections:'package',tags:'tag'}
+const labels={groups:'Groups',collections:'Packs',tags:'Tags'}
+const themes={NA:'North American',EU:'European'}
+const themeOf=r=>r.themes?.length===1?r.themes[0]:/^North American\b/i.test(r.name)?'NA':/^European\b/i.test(r.name)?'EU':''
+const gameImages=new Map()
+function gameImage(name){
+  if(!gameImages.has(name))gameImages.set(name,api('game-icon?id='+encodeURIComponent(name))
+    .then(b=>b instanceof Blob&&b.type==='image/svg+xml'?URL.createObjectURL(b):null).catch(()=>null))
+  return gameImages.get(name)
+}
+const sprite=(name,fallback)=>'<span class="bf-icon" data-sprite="'+esc(name)+'">'+icon(fallback)+'</span>'
+function paintSprites(root){
+  for(const node of root.querySelectorAll('[data-sprite]')){
+    const key=node.dataset.sprite
+    gameImage(key).then(url=>{if(url&&node.isConnected){node.firstChild.src=url;node.classList.add('native')}})
+  }
+}
+function zoneIcon(r){
+  const base=symbols[r.use]||'ZoneResidential'
+  const tier=['low','medium','high'].includes(r.density)?r.density:''
+  const type=base+(tier&&(['residential','commercial','office'].includes(r.use))&&
+    (r.use==='residential'||tier!=='medium')?tier[0].toUpperCase()+tier.slice(1):'')
+  return sprite(themeOf(r)==='NA'&&['commercial','residential','mixed'].includes(r.use)&&type!=='ZoneResidential'&&type!=='ZoneCommercial'
+    ?type.replace('Zone','ZoneNA'):type,'building-2')
+}
 export function mountBuildingFilters(form,{initial,onChange}={}){
   const host=document.createElement('details')
   host.className='buildingFilters'
-  host.innerHTML='<summary></summary><div class="bf-wrap"></div>'
+  host.innerHTML='<summary></summary><div class="bf-wrap" popover="manual" role="dialog" aria-label="Building library"></div>'
   const area=form.querySelector('.block-set')
-  const choicesForForm=Object.entries(selects).filter(([k])=>!area||!['use','infill'].includes(k))
-  if(area)area.append(host)
+  if(area)area.prepend(host)
   else if(form.querySelector('.ip-controls'))form.querySelector('.ip-controls').before(host)
   else if(form.querySelector('[type=submit]'))form.querySelector('[type=submit]').before(host)
   else form.append(host)
   const summary=host.querySelector('summary'),wrap=host.querySelector('.bf-wrap')
-  let active=structuredClone(initial??{}),catalog,pending=false,query=''
-  let weights=new Map()
+  let active=structuredClone(initial??{}),catalog,pending=false,query='',tab='groups',stopArt,autoName=''
+  let weights=new Map(),edited=false
   const sources=()=>[...(active.groups??[]),...(active.collections??[])]
   const weighted=()=>area&&sources().length>1?Object.fromEntries(sources().map(id=>[id,weights.get(id)??1])):undefined
+  const value=()=>structuredClone(compact(active))
+  const row=(k,id)=>catalog?.[k]?.find(c=>c.id===id)
   function selected(){
-    const ids=sources(),mix=weighted()
-    return (mix?'<small>Mix weights · 2 and 1 gives roughly two to one</small>':'')+ids.map(id=>{
+    const mix=weighted()
+    return sources().map(id=>{
       const key=active.groups?.includes(id)?'groups':'collections'
-      const item=catalog?.[key]?.find(c=>c.id===id)
+      const item=row(key,id)
       const title=item?item.name+(item.packageName?' · '+item.packageName:''):catalog?'Unavailable source':'Loading…'
       return '<div class="bf-selection">'+badge(title,key,id)+
         (mix?'<input type="number" required min="1" max="100" aria-label="'+esc('Weight for '+title)+'" data-weight="'+esc(id)+'" value="'+(weights.get(id)??1)+'">':'')+'</div>'
-    }).join('')
+    }).join('')+(active.tags??[]).map(t=>badge('#'+t,'tags',t)).join('')
   }
-  const value=()=>structuredClone(compact(active))
   function title(){
     const n=Object.values(value()).reduce((sum,v)=>sum+(Array.isArray(v)?v.length:1),0)
-    summary.textContent='Ploppable groups & filters'+(n?' · '+n+' active':'')
+    const first=row('groups',active.groups?.[0])??row('collections',active.collections?.[0])
+    const traits=[themes[active.theme],active.density,active.use,active.position].filter(Boolean).join(' · ')
+    const title=first?first.name+(sources().length>1?' + '+(sources().length-1):''):
+      traits||autoName||(n?n+' filters':area?'Auto · One street style':'All buildings')
+    summary.innerHTML=icon('layout-grid')+'<span><strong>Building library</strong><small>'+esc(title)+'</small></span>'+icon('sliders-horizontal')
+    summary.title=title
   }
-  function changed(){
-    title()
-    if(host.open)render()
-    onChange?.(value())
-  }
+  const press=(attr,txt,art,on,caption='')=>'<button type="button" '+attr+' aria-pressed="'+!!on+'" aria-label="'+esc(txt)+'" title="'+esc(txt)+'">'+art+esc(caption)+'</button>'
   function list(){
     const holder=wrap.querySelector('[data-list]')
+    stopArt?.()
     if(!holder||!catalog)return
-    const terms=fold(query).split(/\s+/).filter(Boolean)
-    let html=''
-    for(const [k,label] of [['groups','Ploppable groups'],['collections','Whole packs'],['tags','Tags']]){
-      const rows=(catalog[k]??[]).filter(row=>(!area||k!=='collections'||row.eligible)&&!active[k]?.includes(row.id??row.name)&&
-        terms.every(term=>fold([row.name,row.packageName,row.use,row.density,row.id,
-          row.packageId==='cs2:game'?'base game':'',row.name.startsWith('North American')?'NA':''].join(' ')).includes(term)))
+    const terms=fold(query).split(/\s+/).filter(Boolean),refs=[]
+    let html='',count=0
+    for(const k of terms.length?Object.keys(labels):[tab]){
+      const rows=(catalog[k]??[]).filter(r=>(!area||k!=='collections'||r.eligible)&&
+        (k==='tags'||!active.theme||r.themes?.includes(active.theme)||themeOf(r)===active.theme)&&
+        (k!=='groups'||(!active.density||active.density===r.density)&&(!active.use||active.use===r.use))&&
+        terms.every(term=>fold([r.name,r.packageName,r.use,r.density,r.id,themeOf(r),r.packageId==='cs2:game'?'base game vanilla':''].join(' ')).includes(term)))
       if(!rows.length)continue
-      if(k==='groups')rows.sort((a,b)=>Number(b.packageId==='cs2:game')-Number(a.packageId==='cs2:game')||a.name.localeCompare(b.name))
+      if(k==='groups')rows.sort((a,b)=>Number(b.packageId==='cs2:game')-Number(a.packageId==='cs2:game')||
+        Number(themeOf(b)==='NA')-Number(themeOf(a)==='NA')||a.name.localeCompare(b.name))
       else if(k==='collections')rows.sort((a,b)=>Number(!fold(a.name).startsWith(fold(query)))-Number(!fold(b.name).startsWith(fold(query)))||b.count-a.count)
       else rows.sort((a,b)=>Number(fold(a.name)!==fold(query))-Number(fold(b.name)!==fold(query))||
         tagOrder[a.scope]-tagOrder[b.scope]||b.count-a.count)
-      html+='<section><b>'+label+' · '+rows.length+'</b><div class="bf-scroll">'+
-        rows.map(r=>'<button type="button" title="'+esc(r.name+(r.id?' · '+r.id:''))+'" data-pick-filter="'+k+'" data-value="'+esc(r.id??r.name)+'">'+
-          '<span>'+esc(r.name)+(area&&r.minDepth>+form.elements.depth.value?' · needs '+r.minDepth+' deep':'')+
-          (r.packageName?'<em>'+esc(r.packageName+(r.use&&!fold(r.name).includes(r.use)?' · '+r.use:''))+'</em>':'')+'</span><small>'+(tagLabel[r.scope]?tagLabel[r.scope]+' · ':'')+(area?r.eligible??r.count:r.count).toLocaleString()+'</small></button>').join('')+'</div></section>'
+      count+=rows.length
+      if(terms.length)html+='<b>'+labels[k]+' · '+rows.length+'</b>'
+      html+='<div class="bf-grid '+k+'">'+rows.map(r=>{
+        const id=r.id??r.name,n=area?r.eligible??r.count:r.count
+        const label=r.name+(r.packageName?' · '+r.packageName:'')+' · '+n.toLocaleString()+
+          (area&&r.minDepth>+form.elements.depth.value?' · needs '+r.minDepth+' cells deep':'')
+        const selected=active[k]?.includes(id)
+        const attr='data-pick-filter="'+k+'" data-value="'+esc(id)+'"'
+        if(k==='tags')return press(attr,label+' · '+(tagLabel[r.scope]||'Tag'),icon('tag'),selected,r.name)
+        const preview=k==='collections'&&r.id.startsWith('pdx_mods:')?
+          {...r.preview,packageId:r.id,packageName:r.name,version:r.version,packIcon:true}:r.preview
+        if(preview)refs.push(preview)
+        const name=r.name.replace(/^(North American|European) /,'')
+        const badge=themeOf(r)
+        const art='<span class="bf-thumb">'+(preview?picture:'')+(k==='groups'?zoneIcon(r):icon('package'))+
+          (badge?sprite(badge,'globe-2'):'')+'<small>'+n.toLocaleString()+'</small></span>'
+        return press(attr,label,art+'<span class="bf-caption">'+esc(name)+'</span>'+
+          (r.packageName?'<small>'+esc(badge?themes[badge]:r.packageName)+'</small>':''),selected)
+      }).join('')+'</div>'
     }
-    holder.innerHTML=html||'<small>No other matches. Try a shorter term.</small>'
+    holder.innerHTML=html||'<p>No matches. Try another source or clear filters.</p>'
+    wrap.querySelector('[data-bf-status]').textContent=count+' '+(terms.length?'matches':labels[tab].toLowerCase())
+    paintSprites(holder)
+    if(refs.length)stopArt=observeArt(holder,refs)
   }
-  function render(){
-    const focused=wrap.querySelector('[data-bf-search]')===document.activeElement
-    wrap.innerHTML=selected()+'<div class="bf-chips">'+
-      (active.tags??[]).map(t=>badge('#'+t,'tags',t)).join('')+(Object.keys(value()).length?'<button type="button" data-clear-filters>Clear filters</button>':'')+'</div>'+
-      '<input type="search" maxlength="100" aria-label="Search collections and tags" placeholder="Search groups, packs or tags" data-bf-search value="'+esc(query)+'">'+
-      '<small data-bf-status>'+(catalog?catalog.groups.length+' groups · '+(area?catalog.rowEligible:catalog.total).toLocaleString()+' buildings':'Reading local buildings…')+'</small>'+
-      '<div class="bf-selects">'+choicesForForm.map(([k,[label,...choices]])=>
-      '<label>'+label+'<select data-filter="'+k+'"><option value="">Any</option>'+choices.map(([v,t])=>
-        '<option value="'+v+'">'+t+(catalog?.[k]?.[v]!=null?' · '+catalog[k][v].toLocaleString():'')+'</option>').join('')+'</select></label>').join('')+'</div>'+
-      '<small>Match any selected source and all selected tags.</small><div data-list></div>'
+  function controls(){
+    const bar=wrap.querySelector('.bf-tools')
+    bar.innerHTML='<div class="bf-tabs">'+Object.keys(labels).map(k=>press('data-tab="'+k+'"',labels[k],icon(categoryIcons[k]),k===tab,labels[k])).join('')+
+      '<span class="bf-break"></span>'+
+      Object.entries(themes).map(([k,name])=>press('data-theme="'+k+'"',name+' theme',sprite(k,'globe-2'),active.theme===k,k)).join('')+'</div>'+
+      '<div class="bf-types">'+Object.entries(symbols).map(([k,name])=>press('data-kind="'+k+'"',selects.use.find(v=>v[0]===k)[1],sprite(name,'building-2'),active.use===k)).join('')+
+      '<span class="bf-break"></span>'+['low','medium','high'].map(k=>press('data-tier="'+k+'"',k+' density',zoneIcon({name:'',use:'residential',density:k}),active.density===k,k[0].toUpperCase()+k.slice(1))).join('')+
+      press('data-more','More filters',icon('sliders-horizontal'),!wrap.querySelector('.bf-selects').hidden)+'</div>'
+    paintSprites(bar)
+    wrap.querySelector('.bf-chips').innerHTML=selected()
     for(const select of wrap.querySelectorAll('select')){
       const key=select.dataset.filter,v=active[key]
       select.value=v==null?'':key==='standalone'?v?'single':'many':v
     }
-    if(focused)wrap.querySelector('[data-bf-search]').focus()
-    list()
+    wrap.querySelector('[data-clear-filters]').disabled=!Object.keys(value()).length&&!query
+  }
+  function changed(refresh=true){
+    edited=true
+    title()
+    if(host.open){
+      controls()
+      if(refresh)list()
+      else for(const btn of wrap.querySelectorAll('[data-pick-filter]'))
+        btn.setAttribute('aria-pressed',String(!!active[btn.dataset.pickFilter]?.includes(btn.dataset.value)))
+    }
+    onChange?.(value())
+  }
+  function render(){
+    const extra=!!(active.infill!=null||active.position||active.standalone!=null||active.use==='unknown'||active.density==='unknown')
+    wrap.innerHTML='<div class="bf-top">'+icon('search')+'<input type="search" maxlength="100" aria-label="Search collections and tags" placeholder="Search groups, packs or tags" data-bf-search value="'+esc(query)+'">'+
+      '<button type="button" data-clear-filters title="Clear filters">'+icon('rotate-ccw')+'Reset</button><button type="button" data-close title="Close library" aria-label="Close library">'+icon('x')+'</button></div>'+
+      '<div class="bf-tools"></div><div class="bf-selects" '+(extra?'':'hidden')+'>'+Object.entries(selects).filter(([k])=>!area||k!=='infill').map(([k,[label,...choices]])=>
+      '<label>'+label+'<select data-filter="'+k+'"><option value="">Any</option>'+choices.map(([v,t])=>
+        '<option value="'+v+'">'+t+'</option>').join('')+'</select></label>').join('')+'</div>'+
+      '<div class="bf-chips"></div><div data-list></div><div class="bf-foot"><span data-bf-status>Loading…</span>'+
+      '<span class="bf-break"></span><small>'+(area?'Select groups to mix styles':'Select sources and tags')+'</small><button type="button" data-close data-apply>'+(area?'Apply to preview':'Done')+'</button></div>'
+    controls();list()
   }
   async function load(){
-    if(pending)return
+    if(pending||catalog)return
     pending=true
-    try{catalog=await api('building-facets');if(host.open)render()}
+    try{catalog=await api('building-facets');title();if(host.open){controls();list()}}
     catch(e){const status=wrap.querySelector('[data-bf-status]');if(status)status.textContent=e.message}
     finally{pending=false}
   }
-  host.ontoggle=()=>{if(host.open){render();load()}}
-  host.onkeydown=e=>{if(e.target.hasAttribute('data-bf-search')&&e.key==='Enter')e.preventDefault();e.stopPropagation()}
+  function close(){
+    const invalid=wrap.querySelector('input:invalid')
+    if(invalid){invalid.reportValidity();return false}
+    host.open=false
+    if(wrap.matches(':popover-open'))wrap.hidePopover()
+    stopArt?.()
+    summary.focus({preventScroll:true})
+    return true
+  }
+  host.ontoggle=()=>{
+    if(!host.open){stopArt?.();if(wrap.matches(':popover-open'))wrap.hidePopover();return}
+    render();wrap.showPopover();load()
+    wrap.querySelector('[data-bf-search]').focus({preventScroll:true})
+  }
+  host.onkeydown=e=>{
+    if(e.key==='Escape'){e.preventDefault();close()}
+    if(e.target.hasAttribute('data-bf-search')&&e.key==='Enter')e.preventDefault()
+    e.stopPropagation()
+  }
   host.oninput=e=>{
     e.stopPropagation()
-    if(e.target.hasAttribute('data-bf-search')){query=e.target.value;list()}
-    if(e.target.dataset.weight){weights.set(e.target.dataset.weight,+e.target.value);onChange?.(value())}
+    if(e.target.hasAttribute('data-bf-search')){
+      query=e.target.value
+      wrap.querySelector('[data-clear-filters]').disabled=false
+      list();wrap.querySelector('[data-list]').scrollTop=0
+    }
+    if(e.target.dataset.weight){
+      edited=true
+      weights.set(e.target.dataset.weight,+e.target.value)
+      onChange?.(value())
+    }
+  }
+  const filter=(k,v)=>{
+    if(v)active[k]=k==='standalone'?v==='single':k==='infill'?v==='true':v
+    else delete active[k]
+    changed()
   }
   host.onchange=e=>{
     e.stopPropagation()
     const k=e.target.dataset.filter
-    if(!k)return
-    const v=e.target.value
-    if(v)active[k]=k==='standalone'?v==='single':k==='infill'?v==='true':v
-    else delete active[k]
-    changed()
-    wrap.querySelector('[data-filter="'+k+'"]')?.focus({preventScroll:true})
+    if(k)filter(k,e.target.value)
   }
   host.onclick=e=>{
     const button=e.target.closest('button')
     if(!button)return
     e.stopPropagation()
-    const {clearFilters,pickFilter,remove,value:v}=button.dataset
-    if(clearFilters!=null){active={};query='';weights.clear()}
-    else if(remove)active[remove]=active[remove].filter(t=>t!==v)
+    const d=button.dataset,{clearFilters,pickFilter,remove,value:v}=d
+    if(d.close!=null){
+      if(close()&&area&&d.apply!=null&&edited){
+        edited=false
+        form.requestSubmit()
+      }
+      return
+    }
+    if(d.more!=null){
+      const extra=wrap.querySelector('.bf-selects')
+      extra.hidden=!extra.hidden;button.setAttribute('aria-pressed',String(!extra.hidden));return
+    }
+    if(d.theme)return filter('theme',active.theme===d.theme?'':d.theme)
+    if(d.tab){
+      tab=d.tab
+      query=wrap.querySelector('[data-bf-search]').value=''
+      controls();list();wrap.querySelector('[data-list]').scrollTop=0
+      return
+    }
+    if(d.kind||d.tier){
+      const key=d.kind?'use':'density',val=d.kind||d.tier
+      filter(key,active[key]===val?'':val)
+      wrap.querySelector(d.kind?'[data-kind="'+val+'"]':'[data-tier="'+val+'"]').focus({preventScroll:true})
+      return
+    }
+    if(clearFilters!=null){
+      active={};weights.clear();query=wrap.querySelector('[data-bf-search]').value=''
+    }else if(remove)active[remove]=active[remove].filter(t=>t!==v)
     else if(pickFilter){
       const selected=active[pickFilter]??=[]
+      if(selected.includes(v)){selected.splice(selected.indexOf(v),1);changed(false);return}
       if(pickFilter==='tags'?selected.length>=16:sources().length>=32){
-        wrap.querySelector('[data-bf-status]').textContent='Remove a filter first.'
-        return
+        wrap.querySelector('[data-bf-status]').textContent='Remove a filter first.';return
       }
-      // Selecting a narrower group replaces its own whole pack, leaving
-      // unrelated picks untouched. Whole pack selection does the reverse.
       if(pickFilter==='groups'&&active.collections){
-        const pkg=catalog.groups.find(g=>g.id===v)?.packageId
+        const pkg=row('groups',v)?.packageId
         active.collections=active.collections.filter(k=>k!==pkg)
       }else if(pickFilter==='collections'&&active.groups){
-        active.groups=active.groups.filter(k=>catalog.groups.find(g=>g.id===k)?.packageId!==v)
+        active.groups=active.groups.filter(k=>row('groups',k)?.packageId!==v)
       }
-      if(!selected.includes(v))selected.push(v)
-      if(pickFilter==='tags')query=''
-    }
-    changed()
-    if(pickFilter){
-      const search=wrap.querySelector('[data-bf-search]')
-      search.focus({preventScroll:true})
-      search.select()
-    }
+      selected.push(v)
+    }else return
+    changed(clearFilters!=null)
   }
   title()
   return {value,weights:()=>active.groups?.length?undefined:weighted(),
     groupWeights:()=>active.groups?.length?weighted():undefined,
-    set(filters,w,g){weights=new Map(Object.entries(g??w??{}));active=structuredClone(filters??{});title();if(host.open)render()},
+    automatic(name){autoName=name??'';title()},
+    set(filters,w,g){edited=false;autoName='';weights=new Map(Object.entries(g??w??{}));active=structuredClone(filters??{});title();if(host.open)render()},
     reload(){catalog=null;if(host.open)load()}}
 }
 

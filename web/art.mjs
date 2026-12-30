@@ -33,6 +33,12 @@ export function previewCache(request,limit=20){
   async function resolve(ref){
     const current=generation
     const pair=new URLSearchParams({id:ref.packageId,version:ref.version}).toString()
+    if(ref.packIcon){
+      const url=await get('pack:'+pair,()=>request('pack-icon?'+pair))
+      if(current!==generation)return null
+      if(url&&url!=='cover')return {url,label:'Pack image'}
+      if(!ref.assetId)return null
+    }
     const key=pair+'&assetId='+encodeURIComponent(ref.assetId)
     const result=await get(key,()=>request('building-preview?'+key))
     if(current!==generation||!result)return null

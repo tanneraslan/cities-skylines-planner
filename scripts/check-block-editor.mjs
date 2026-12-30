@@ -28,7 +28,7 @@ try{
   const action={op:'create',kind:'area',name:'Test square',points:[[350,-560],[550,-560],[550,-330],[350,-330]]}
   const edit=await fetch(url+'/api/edit',{headers,method:'POST',body:JSON.stringify({snapshot:before.snapshot,revision:before.revision,action})})
   assert.ok(edit.ok,await edit.text())
-  const plan=await read()
+  let plan=await read()
   const assets=Array.from({length:9},(_,i)=>({
     assetId:'pdx_mods:13:'+String(i).padStart(24,'0'),packageId:'pdx_mods:13',packageName:'Test pack',
     version:'1',name:'Shop '+i,lotCells:{width:2,depth:4}
@@ -38,7 +38,7 @@ try{
   const page=await browser.newPage({viewport:{width:1470,height:900}})
   const errors=[],rows=[]
   const models=process.argv.includes('--models')
-  let generation=0,polled=false
+  let generation=0,polled=false,modelReads=0
   if(models){
     const meta=await (await fetch(url+'/api/city',{headers})).json()
     assert.equal(meta.buildingModels,false)
@@ -55,6 +55,7 @@ try{
   await page.route('**/api/building-facets',r=>r.fulfill({json:{snapshot:plan.snapshot,collections:[],groups:[],tags:[],total:9,rowEligible:9}}))
   await page.route('**/api/building-preview?*',r=>r.fulfill({json:{source:'unavailable'}}))
   await page.route('**/api/building-model?*',r=>{
+    modelReads++
     if(!models)errors.push('Read attempted on a companion without model support')
     const q=Object.fromEntries(new URL(r.request().url()).searchParams)
     const ref=assets.find(a=>a.assetId===q.assetId&&a.version===q.version&&a.packageId===q.id)
@@ -67,8 +68,10 @@ try{
     const data=packModel({building:ref,parts:[{positions,indices}]},ref)
     return r.fulfill({contentType:'application/octet-stream',body:Buffer.from(data)})
   })
-  await page.route('**/api/block-plan',r=>{
+  const nextStreet=Promise.withResolvers()
+  await page.route('**/api/block-plan',async r=>{
     try{
+      if(rows.length===1)await nextStreet.promise
       const {options}=r.request().postDataJSON()
       const row=planBlock(city,plan,options,assets)
       rows.push(row)
@@ -93,13 +96,28 @@ try{
   await act('planBlock')
   await page.waitForSelector('.frontage [data-lot]')
   assert.equal(await page.locator('[data-orient] option').count(),5)
-  await op('all')
-  await page.locator('.frontage output').filter({hasText:'across'}).waitFor()
+  // Enter 3D midway through the fill. No interaction with a street or the
+  // queue should be needed to see the other three rows arrive.
+  const focus=text=>page.locator('#modelFocus').filter({hasText:text}).waitFor()
+  await page.click('#view3d')
+  try{await focus(models?'5 of 5 models':'5 estimated boxes')}
+  finally{nextStreet.resolve()}
+  const filled=()=>page.locator('.frontage output').filter({hasText:'across'}).waitFor()
+  await filled()
   assert.equal(rows.length,4)
   assert.ok(rows.every(r=>r.lots.length===5))
-  await page.click('#view3d')
-  const focus=text=>page.locator('#modelFocus').filter({hasText:text}).waitFor()
   await focus(models?'20 of 20 models':'20 estimated boxes')
+  const reads=modelReads
+  await page.click('[data-orbit=flat]')
+  await page.click('#view3d')
+  await wait()
+  await focus(models?'20 of 20 models':'20 estimated boxes')
+  if(models)assert.ok(modelReads>reads,'Opening 3D reloads every visible row')
+  await op('face')
+  assert.equal(await page.getAttribute('[data-block=face]','aria-pressed'),'true')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getAttribute('[data-block=face]','aria-pressed'),'false')
+  assert.ok(await lots.isVisible())
   await page.click('[data-orbit=roof]')
   await wait()
   const z=Math.min((box.width-354)/200,box.height/230)/1.2
@@ -153,7 +171,30 @@ try{
   assert.equal(await page.locator('[data-action=layer-zoneGrid]').getAttribute('aria-pressed'),'true')
   const undone=page.waitForResponse(r=>r.url().endsWith('/api/edit'))
   await act('undo');await undone
-  assert.deepEqual((await read()).features,plan.features)
+  const restored=await read()
+  assert.deepEqual(restored.features,plan.features)
+  // The mock solver must use the undo's new revision, just like the server.
+  plan=restored
+  await page.reload()
+  await act('tab-Plans')
+  await act('select-'+plan.features.find(f=>f.name==='Test square').id)
+  await act('planBlock')
+  await filled()
+  if(await page.locator('#view3d').isVisible())await page.click('#view3d')
+  await op('next')
+  const start=rows.length
+  await page.locator('[name=maxCount]').evaluate(input=>{
+    input.value='2'
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    input.form.requestSubmit()
+  })
+  await filled()
+  await focus(models?'8 of 8 models':'8 estimated boxes')
+  assert.equal(rows.length,start+4,'Changing shared preferences updates other streets too')
+  assert.ok(rows.slice(start).every(r=>r.lots.length===2))
+  const aligned=page.waitForRequest(r=>r.url().endsWith('/api/lot-zones'))
+  await page.selectOption('[data-orient]',{index:1})
+  assert.equal((await aligned).postDataJSON().options.preferred.length,2)
   assert.deepEqual(errors,[])
   console.log('Passed draft resume, 4 frontages, '+(models?'20 meshes and playset changes':'20 selectable boxes')+', locks, selected shuffle, tool switch, review and undo.')
 }finally{

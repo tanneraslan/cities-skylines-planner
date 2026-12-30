@@ -30,8 +30,14 @@
 .frontage .lot-locks{margin-top:7px}
 .frontage .raw-id{font-size:10px;color:#627675;display:none}
 .frontage .lot-locks[open]+.raw-id{display:block}
-.frontage .lot-orient{display:flex;align-items:center;gap:6px;font-size:11px;margin-top:4px}
-.frontage .lot-orient select{width:60%;margin-left:auto;font-size:12px}
+.frontage .lot-orient{display:flex;align-items:stretch;gap:5px;margin:4px 0}
+.frontage .lot-orient select{min-width:0;flex:1;font-size:12px}
+.frontage [data-block=face]{background:#e5f1eb;gap:4px;white-space:nowrap}
+.frontage [data-block=face] img{width:15px;height:15px}
+.frontage [data-block=face]:hover{background:#cae7df}
+.frontage [data-block=face][aria-pressed=true]{background:#076da7;color:white}
+.frontage [data-block=face][aria-pressed=true] img{filter:invert(1)}
+.frontage .face-help{margin:6px 0;font-size:12px;color:#14597a}
 .frontage [data-selection]{display:block;background:#e0efec;border-radius:8px;padding:10px;margin-bottom:12px}
 .selection-info{font-size:14px;line-height:1.25;overflow-wrap:anywhere}
 .frontage .quick-locks{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:11px;padding:6px 0}

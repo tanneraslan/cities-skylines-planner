@@ -12,7 +12,7 @@ import {colors,filterScene} from '/scene.mjs'
 export {colors}
 import {cubicOf,sample,extents,featureBounds,intersects} from '/spatial.mjs'
 import {zoningGuide} from './zone-grid.mjs'
-import {zoningRuns,zoneAt,runCorners} from '/zoning.mjs'
+import {zoningRuns,zoneAt,runCorners,networkHalfWidth} from '/zoning.mjs'
 import {drawServices} from './transport.mjs'
 import {lotOutline} from '/transit.mjs'
 export const zoneColors={residential:'#63a761',commercial:'#458ec9',industrial:'#dc9c38',office:'#946ac2',other:'#9c8674'}
@@ -33,7 +33,7 @@ export function moveHandle(f,{i,j,p},q){
   c[i][j]=q
   f.points=[c[0][0],...c.map(s=>s[3])]
 }
-// Generate one shaded raster per layer combination. Heights and water remain full resolution for analysis.
+// Software fallback for the guide, graphics resets and browsers without WebGL.
 function relief(city,layers){
   const a=document.createElement('canvas'),n=Math.min(2048,city.terrain.width)
   a.width=a.height=n
@@ -66,7 +66,7 @@ export function makeMap(canvas,state){
   let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[],serviceHits=[],lots=[],lotHits=[]
   const world=([x,y])=>state.orbiting?state.projection.view().world([x,y]):[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
   const screen=([x,y])=>state.orbiting?state.projection.view().screen([x,y]):[(x-cam.x)*cam.z+w/2,(y-cam.y)*cam.z+h/2]
-  const cells=zoningGuide({runCorners,intersects,cubicOf})
+  const cells=zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth})
   function resize(){
     w=canvas.clientWidth;h=canvas.clientHeight;dpr=Math.min(devicePixelRatio,2)
     canvas.width=w*dpr;canvas.height=h*dpr;redraw()
@@ -325,17 +325,38 @@ export function makeMap(canvas,state){
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
     paintBoundary()
   }
+  function paintTerrain(city,layers){
+    const b=city.bounds,[left,top]=screen([b.minX,-b.maxZ])
+    const width=(b.maxX-b.minX)*cam.z,height=(b.maxZ-b.minZ)*cam.z
+    // Hover and editing repaint the vector overlay frequently. Only redraw
+    // the base when the camera, layers or source change. Keep one viewport.
+    const key=[w,h,cam.x,cam.y,cam.z,layers.relief,layers.water,layers.contours].join()
+    if(!raster?.fallback&&raster?.key!==key){
+      const surface=state.flatTerrain?.(w,h)
+      if(surface){
+        const image=raster?.image??document.createElement('canvas')
+        if(image.width!==surface.width)image.width=surface.width
+        if(image.height!==surface.height)image.height=surface.height
+        image.getContext('2d',{alpha:false}).drawImage(surface,0,0)
+        raster={image,key}
+      }else raster={image:relief(city,layers),fallback:true}
+    }
+    if(raster.fallback)return ctx.drawImage(raster.image,left,top,width,height)
+    ctx.save()
+    ctx.beginPath();ctx.rect(left,top,width,height);ctx.clip()
+    ctx.drawImage(raster.image,0,0,w,h)
+    ctx.restore()
+  }
   function draw(){
     pending=false
     if(!state.city||!w||!h)return
-    const {city,layers:l,plan,selection,buffer}=state,b=city.bounds,z=cam.z
+    const {city,layers:l,plan,selection,buffer}=state,z=cam.z
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h)
     ctx.lineJoin='round';ctx.lineCap='round'
     pinHits=[]
     if(state.orbiting)return overlay3D(z)
     const box=[...world([-30,-30]),...world([w+30,h+30])]
-    raster??=relief(city,l)
-    ctx.drawImage(raster,...screen([b.minX,-b.maxZ]),(b.maxX-b.minX)*z,(b.maxZ-b.minZ)*z)
+    paintTerrain(city,l)
     if(l.districts)for(const district of city.districts){
       const ring=path(district)
       ctx.fillStyle='#a3bc5224';ctx.fill(ring)

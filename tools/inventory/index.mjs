@@ -1,7 +1,7 @@
 import { lstat, open, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { archiveStamp, buildingAssets } from './prefabs.mjs';
+import { archiveStamp, buildingAssets, packIcon } from './prefabs.mjs';
 import { rasterPreview } from './preview.mjs';
 import { cachedHeaders, evidenceIndex } from './evidence.mjs';
 
@@ -90,6 +90,25 @@ export async function readThumbnail(options={}) {
     const file = (await directory(dir))?.find(e=>e.isFile() && thumbnailName.test(e.name));
     return file ? rasterPreview(await boundedFile(dir,file.name,4*1024**2)) : null;
   } catch { return null; }
+}
+
+export async function readPackIcon({id,version,gameRoot}={}){
+  if(!numeric(version))return null
+  const options={id,version,gameRoot,enabled:true}
+  const dir=await resolvePackage(options)
+  if(!dir)return null
+  try{
+    const {archives,truncated}=await payload(dir)
+    if(truncated||archives.length>12)return null
+    let image=null
+    for(const file of archives){
+      const found=await packIcon(file)
+      if(!found)continue
+      if(image)return null
+      image=found
+    }
+    return image&&await resolvePackage(options)===dir?image:null
+  }catch{return null}
 }
 
 export async function inventoryStamp(gameRoot){
