@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {planBlock,previewBlock} from '../src/block-plan.mjs'
-import {fitLots} from '../src/lot-fit.mjs'
+import {fitLots,placementCheck} from '../src/lot-fit.mjs'
 import {extensions} from '../src/extensions.mjs'
 import {facetsFor} from '../src/asset-tags.mjs'
 import {readBuildingHeader} from '../tools/inventory/prefabs.mjs'
@@ -30,6 +30,10 @@ test('a turned house survives validation, rerolls and proposal review at its ori
   const next=planBlock(city,plan,{...request,...held,selectionOnly:true},homes)
   assert.deepEqual(next.lots.map(slot),row.lots.map(slot))
   assert.deepEqual(next.lots[1].pose,pose)
+  const measured=next.lots[1].measured
+  assert.equal(measured.nearestLot,3)
+  assert(measured.nearestGapM>0&&measured.nearestGapM<8)
+  assert.equal(measured.streetEdgeM,Math.round(Math.min(...next.lots[1].outline.map(p=>p[1]))*100)/100)
   assert.deepEqual(next.action.items[1].points,[pose.center])
   const proposed=mutate(city,[],next.action,'agent')
   assert.deepEqual(proposed.features[1].points,[pose.center])
@@ -46,6 +50,47 @@ test('a turned house survives validation, rerolls and proposal review at its ori
   assert.equal(reroll.nextShuffle.pinned.length,1)
   kept.pinned=false
   assert.deepEqual(rowShuffle(reroll.lots).pinned,[])
+})
+
+test('drag guides match setbacks and clipped edges on either side of an angled downtown street',()=>{
+  const house=asset(1,1,2)
+  for(const side of ['left','right']){
+    const sign=side==='left'?-1:1
+    const at=(x,y)=>[70+.6*x-.8*y*sign,-33+.8*x+.6*y*sign]
+    const request={...options,start:at(0,0),end:at(96,0),side,setback:3,maxCount:1,
+      polygon:[at(0,0),at(96,0),at(0,48)]}
+    const row=planBlock(city,plan,request,[house])
+    const check=(x,y)=>placementCheck(JSON.parse(JSON.stringify(row.placement)),
+      [at(x,y),at(x+8,y),at(x+8,y+16),at(x,y+16)])
+    const front=check(8,2.5)
+    assert.equal(front.violation.kind,'setback')
+    assert(Math.abs(front.gapM+.5)<1e-6)
+    assert(Math.abs(front.violation.overM-.5)<1e-6)
+    assert.equal(check(8,3).violation,null)
+    assert.equal(check(48,4).violation,null)
+    const {violation}=check(48,5)
+    assert.equal(violation.kind,'boundary')
+    assert(Math.abs(violation.overM-2/Math.sqrt(5))<1e-6)
+    const distance=Math.hypot(...violation.from.map((x,i)=>x-violation.to[i]))
+    assert(Math.abs(distance-violation.overM)<1e-6)
+    assert.throws(()=>planBlock(city,plan,{...request,pinned:[{...slot(row.lots[0]),
+      pose:{center:at(52,13),bearing:Math.atan2(.8,.6)*180/Math.PI+(sign<0?180:0)}}]},[house]),/four corners/)
+  }
+})
+
+test('drag guides honor a narrow obstruction even when all corners clear it',()=>{
+  const place={pos:[28,0,-12],rotation:[0,0,0,1],lot:[1,1],kind:'building'}
+  const request={...options,spacingM:2.5,maxCount:1}
+  const row=planBlock({...city,places:[place]},plan,request,[asset(1,2,1)])
+  assert.deepEqual(row.placement.reserved,[[24,32,8]])
+  assert.equal(placementCheck(row.placement,rect(48,8)).violation,null)
+  const hit=placementCheck(row.placement,rect(48,12)).violation
+  assert.equal(hit.kind,'reserved')
+  assert.equal(hit.overM,4)
+  assert.equal(placementCheck(row.placement,rect(24,16)).violation,null)
+  const short=planBlock(city,plan,{...options,end:[93,0]},[asset(1,2,1)])
+  assert.deepEqual(short.placement.reserved,[[88,93,0]])
+  assert.equal(placementCheck(short.placement,rect(92,8)).violation.kind,'reserved')
 })
 
 test('manual placement checks the actual rotated corners, adjacent lots and occupied space',()=>{

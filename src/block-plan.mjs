@@ -5,10 +5,10 @@ import {point,proposalSchema} from './plan.mjs'
 import {searchBuildingPool} from './building-search.mjs'
 import {buildingFilters,buildingMix} from './asset-tags.mjs'
 import {rankInfill,infillPin,assetFamily as family} from './palette.mjs'
-import {boundary,fitLots} from './lot-fit.mjs'
+import {boundary,fitLots,placementCheck} from './lot-fit.mjs'
 import {verifiedFit} from './row-fit.mjs'
 import {rowShuffle} from './row-state.mjs'
-import {footprint,namedFloors,conflictingPin} from './asset-pin.mjs'
+import {footprint,namedFloors,nearestLotGap} from './asset-pin.mjs'
 import {inside,extents,intersects} from './spatial.mjs'
 import {lotOutline} from './transit.mjs'
 import {siteCheck} from './site-check.mjs'
@@ -178,7 +178,7 @@ function frame(city,plan,input,canWarp=false){
   // stay in whole game cells, even when a yard shifts the next address.
   const step=p.spacingM%CELL ? .5 : CELL
   const slots=warp?width*CELL/step:Math.floor((length+EPS)/step)
-  return {...p,length,bearing,width,at,local,warp,shape,step,slots,anchors:anchors(p)}
+  return {...p,length,bearing,width,at,local,along:[dx,dy],back:[nx,ny],warp,shape,step,slots,anchors:anchors(p)}
 }
 
 // Clip occupied footprints in the street's own axes. Touching a shared party
@@ -292,8 +292,7 @@ function frontage(p){
     cache.set(key,cost)
     return cost
   }
-  const covers=outline=>outline.map(p.local).every(([x,y])=>planes.every(({a,b,c})=>a*x+b*y>=c-EPS))
-  return {assess,plot,covers,polygon:poly.map(world)}
+  return {assess,plot,planes,polygon:poly.map(world)}
 }
 
 // Filter before the per-size shortlist. A rare building that satisfies all
@@ -488,9 +487,19 @@ function prepare(city,plan,input,matches,canWarp){
     return [{...c,hits,...cues,pinnedOnly,family:group,score:c.score+rowBonus-penalty-5*(c.hits.length-hits.length)-(cues.supports?0:4)}]
   }).sort((a,b)=>b.score-a.score)
   const {available,obstructions}=space(city,plan,p)
+  // Send the same limits used on drop to the map once per row. Merge
+  // adjacent intervals so long, unobstructed streets need no cell arrays.
+  const reserved=[]
+  for(let i=0;i<available.length;){
+    const start=i,depth=available[i++]
+    while(i<available.length&&available[i]===depth)i++
+    if(depth<p.depth)reserved.push([start*p.step,i*p.step,depth*CELL])
+  }
+  if(p.slots*p.step<p.length-EPS)reserved.push([p.slots*p.step,p.length,0])
+  const placement={origin:p.at(0,0),along:p.along,back:p.back,planes:zone.planes,reserved}
   const ranked=varied(choices,p.variant)
   const locked=reservations(ranked,eligible,p,mix)
-  return {p,city,plan,matches:eligible,zone,fits,ranked,locked,available,obstructions,mix,manualOnly:matches.length-eligible.length}
+  return {p,city,plan,matches:eligible,zone,placement,fits,ranked,locked,available,obstructions,mix,manualOnly:matches.length-eligible.length}
 }
 
 function whyOpen({p,fits,matches,available,obstructions,manualOnly,mix}){
@@ -514,17 +523,10 @@ function whyOpen({p,fits,matches,available,obstructions,manualOnly,mix}){
 // Keep the solver's street address stable when a player edits a pose. Recheck
 // the actual rectangle against the same setback, clipped zone and reserved
 // cells as the solver. An edited lot can use a gap but cannot displace a peer.
-function checkPose(context,outline){
-  const {p,available,zone}=context
-  if(!zone.covers(outline))throw Error('Keep all four corners inside the buildable zone and behind the setback.')
-  const points=outline.map(p.local)
-  const [left,,right]=extents(points)
-  for(let i=Math.max(0,Math.floor((left+EPS)/p.step));i*p.step<right-EPS;i++){
-    if(available[i]===p.depth)continue
-    const slice=clip(clip(points,0,i*p.step,1),0,(i+1)*p.step,-1)
-    if(slice.some(q=>q[1]>(available[i]??0)*CELL+EPS))
-      throw Error('That move crosses reserved space. Keep clear of existing buildings, roads and tracks.')
-  }
+function checkPose({placement},outline){
+  const {violation}=placementCheck(placement,outline)
+  if(violation?.kind==='reserved')throw Error('That move crosses reserved space. Keep clear of existing buildings, roads and tracks.')
+  if(violation)throw Error('Keep all four corners inside the buildable zone and behind the setback.')
 }
 
 function assemble(context,row,fit=null){
@@ -627,13 +629,19 @@ function assemble(context,row,fit=null){
   if(blocked)warnings.push('Resolve flagged sites before sending the row for review.')
   const items=lots.map(l=>l.item)
   if(poses.size){
-    for(const l of lots)if(l.pose&&conflictingPin(l.item,items))throw Error('That position overlaps another building in this row.')
+    for(const l of lots)if(l.pose){
+      const gap=nearestLotGap(l.item,items)
+      if(gap?.overlap)throw Error('That position overlaps another building in this row.')
+      const {gapM}=placementCheck(context.placement,l.outline)
+      l.measured={streetEdgeM:round(p.setback+gapM),nearestLot:gap?.other.assetRef.siteNumber??null,
+        nearestGapM:gap?round(gap.gapM):null}
+    }
     warnings.push('Edited buildings keep their street addresses. Spacing and gaps describe the original lots. Check street access.')
   }
   const action=blocked||!lots.length||fit?.adjustedCount||fit?.blockedCount?null:lots.length===1?{op:'propose',...items[0]}:{op:'proposeGroup',title:p.title,items}
   return {snapshot:city.id,revision:plan.revision,title:p.title,variant:p.variant,use:p.use,lengthM:round(p.length),bearing:round(bearing)%360,
     nextShuffle:lots.length?rowShuffle(lots,{snapshot:city.id,revision:plan.revision,variant:p.variant}):null,
-    fitMode:fit?'unsquare':p.polygon?'rectangular':'none',fit,
+    fitMode:fit?'unsquare':p.polygon?'rectangular':'none',fit,placement:context.placement,
     spacingM:p.spacingM,setback:p.setback,gapM:round(gaps.reduce((sum,g)=>sum+g.lengthM,0)),gaps,matched:choices.length,warnings,lots,action}
 }
 

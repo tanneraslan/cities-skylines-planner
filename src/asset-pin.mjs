@@ -44,6 +44,30 @@ export function conflictingPin(pin,features){
   })
 }
 
+// Selected row peers only. For disjoint rectangles the closest pair has
+// at least one vertex. Test both directions for unequal depths and rotations.
+export function nearestLotGap(pin,peers){
+  const overlap=conflictingPin(pin,peers)
+  if(overlap)return {other:overlap,overlap:true}
+  const outline=footprint(pin)
+  let best
+  function measure(corners,edges,other,reverse){
+    for(const point of corners)for(let i=0;i<edges.length;i++){
+      const [x,y]=edges[i],[u,v]=edges[(i+1)%edges.length],dx=u-x,dy=v-y
+      const t=Math.max(0,Math.min(1,((point[0]-x)*dx+(point[1]-y)*dy)/(dx*dx+dy*dy)))
+      const q=[x+dx*t,y+dy*t],gapM=Math.hypot(point[0]-q[0],point[1]-q[1])
+      if(!best||gapM<best.gapM)best={other,gapM,from:reverse?q:point,to:reverse?point:q}
+    }
+  }
+  for(const other of peers){
+    const next=footprint(other)
+    if(!outline||!next||other===pin||pin.id&&other.id===pin.id||['archived','declined'].includes(other.status))continue
+    measure(outline,next,other,false)
+    measure(next,outline,other,true)
+  }
+  return best
+}
+
 // One envelope for the renderer and its picking ray. A roof here is an
 // estimate. Missing lot dimensions get a marker, never a parcel boundary.
 export function pinEnvelope(city,pin,zoom){

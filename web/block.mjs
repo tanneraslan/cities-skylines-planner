@@ -4,13 +4,13 @@ import {observeArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
 import {rowShuffle} from '/row-state.mjs'
-import {footprint,conflictingPin} from '/asset-pin.mjs'
+import {footprint,conflictingPin,nearestLotGap} from '/asset-pin.mjs'
 import {rotationGrip,pinDrag,pinBearing} from './pin-picking.mjs'
-import {paintGrip} from './pins.mjs'
+import {paintGrip,paintReadout} from './pins.mjs'
 import {mountBuildingFilters,mountTagEditor,facetLabel} from './building-filters.mjs'
 import {inside,extents} from '/spatial.mjs'
 import {mountFit,fittedRoof} from '/lot-fit-ui.mjs'
-import {quadPoint} from '/lot-fit.mjs'
+import {quadPoint,placementCheck} from '/lot-fit.mjs'
 import {modelKey} from '/building-model.mjs'
 
 const length=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
@@ -131,11 +131,43 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     const project=q=>view?view.screen(q,top):map.screen(q)
     const [x,y]=project(lot.center)
     const item={pin:lot.item,x,y,markerY:y,top,outline:lot.outline,corners:lot.outline.map(project)}
-    return {item,view,lot,index,grip:rotationGrip(item,view)}
+    return {item,view,lot,index,project,grip:rotationGrip(item,view)}
   }
   model.paintControl=ctx=>{
     const c=control()
-    if(c?.grip)paintGrip(ctx,c.grip,model.delta)
+    if(!c)return
+    const hint=model.dragHint
+    if(!hint?.problem&&hint?.gap?.gapM>.05){
+      const a=map.screen(hint.gap.from),b=map.screen(hint.gap.to)
+      ctx.save()
+      ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b)
+      ctx.lineWidth=4;ctx.strokeStyle='#ffffffe0';ctx.stroke()
+      ctx.lineWidth=2;ctx.strokeStyle='#103f40';ctx.setLineDash([4,3]);ctx.stroke()
+      ctx.fillStyle='#103f40'
+      for(const q of [a,b]){ctx.beginPath();ctx.arc(...q,3,0,Math.PI*2);ctx.fill()}
+      ctx.restore()
+    }
+    if(hint?.problem){
+      // Draw the actual roof-plane rectangle in 3D. The ground shadow can
+      // be many pixels away from the building under the pointer.
+      ctx.save()
+      ctx.beginPath()
+      c.item.corners.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...p))
+      ctx.closePath()
+      ctx.fillStyle='#bc271d42';ctx.fill()
+      ctx.lineWidth=3;ctx.strokeStyle='#c03621';ctx.stroke()
+      if(hint.violation){
+        const from=c.project(hint.violation.from),to=c.project(hint.violation.to)
+        ctx.beginPath();ctx.moveTo(...from);ctx.lineTo(...to)
+        ctx.lineWidth=5;ctx.strokeStyle='white';ctx.stroke()
+        ctx.lineWidth=2.5;ctx.strokeStyle='#c03621';ctx.stroke()
+        ctx.beginPath();ctx.arc(...from,5,0,2*Math.PI)
+        ctx.fillStyle='#c03621';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke()
+      }
+      ctx.restore()
+    }
+    if(c.grip)paintGrip(ctx,c.grip)
+    if(hint)paintReadout(ctx,hint.pixel,hint.label,!!hint.problem)
   }
   model.lotControl=p=>{
     const c=control()
@@ -146,6 +178,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   model.dragLot=(c,p,add)=>{
     const row=model.report,id=generation,fit=model.fit
     const {index,lot}=c,drag=pinDrag(c,p,map.world)
+    const others=row.lots.filter(l=>l!==lot).map(l=>l.item)
+    const neighbors=rows().filter(z=>z.row!==row&&!z.dirty).flatMap(z=>z.row?.lots.map(l=>l.item)??[])
     let pose
     return {
       move(pixel,shift){
@@ -154,21 +188,39 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
         if(!delta)return
         const item={...lot.item,points:delta.points,assetRef:delta.assetRef}
         pose={center:item.points[0],bearing:pinBearing(item.assetRef)}
-        model.delta=delta.label
+        const outline=footprint(item)
+        const {gapM,violation}=row.placement?placementCheck(row.placement,outline):{}
+        const gap=!violation&&nearestLotGap(item,others)
+        let problem
+        if(violation){
+          const edge={setback:'setback',boundary:'zone edge',reserved:'reserved space'}[violation.kind]
+          const by=violation.overM<.05?'<0.1 m':format(violation.overM)
+          problem=violation.kind==='reserved'?'Crosses reserved space':by+' past '+edge
+        }else{
+          if(gap?.overlap)problem='Overlaps lot '+gap.other.assetRef.siteNumber
+          else if(conflictingPin(item,neighbors))problem='Overlaps another street’s building'
+        }
+        const details=[]
+        if(c.rotate||!gap||problem)details.push(delta.label)
+        if(problem)details.push(problem)
+        else{
+          if(gapM!=null)details.push(format(Math.max(0,row.setback+gapM))+' from street edge')
+          if(gap)details.push((gap.gapM<1e-6?'Touches':gap.gapM<.05?'<0.1 m to':format(gap.gapM)+' to')+' lot '+gap.other.assetRef.siteNumber)
+        }
+        model.dragHint={pixel,problem,violation,gap,label:details.join(' · ')}
         model.fit=null
-        row.lots[index]={...lot,item,center:pose.center,outline:footprint(item)}
+        row.lots[index]={...lot,item,center:pose.center,outline}
         map.redraw()
       },
       end(cancelled){
-        const preview=row.lots[index]
+        const problem=model.dragHint?.problem
         if(pose)row.lots[index]=lot
-        model.delta=null
+        model.dragHint=null
         if(model.report===row)model.fit=fit
         map.redraw()
         if(cancelled||!current(id))return
         if(pose){
-          const neighbors=rows().filter(z=>z.row!==row&&!z.dirty).flatMap(z=>z.row?.lots.map(l=>l.item)??[])
-          if(conflictingPin(preview.item,neighbors))return toast('That position overlaps a building on another street.')
+          if(problem)return toast(problem+' · Position restored')
           find(false,false,false,{index,pose})
         }
         else if(!c.rotate)mark(lot,add)
@@ -486,11 +538,12 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     model.fitRevision=(model.fitRevision??0)+1
     zoneList()
     const fit=r.fit?.adjustedCount
-    const positioned=r.lots.some(l=>l.pose)
+    const positioned=r.lots.filter(l=>l.pose).length
     const yards=(r.spacingM||0)*Math.max(0,r.lots.length-1)
-    status.textContent=r.lots.length+(r.lots.length===1?' lot · ':' lots · ')+format(r.lengthM-r.gapM)+' filled · '+
-      (yards?format(yards)+' spacing · ':'')+format(Math.max(0,r.gapM-yards))+' open'+
-      (fit?' · '+fit+' adjusted':'')
+    status.textContent=r.lots.length+(r.lots.length===1?' lot · ':' lots · ')+
+      (positioned?positioned+' manually positioned':format(r.lengthM-r.gapM)+' filled · '+
+        (yards?format(yards)+' spacing · ':'')+format(Math.max(0,r.gapM-yards))+' open'+
+        (fit?' · '+fit+' adjusted':''))
     result.innerHTML='<div class="block-actions">'+btn('again','Shuffle street')+
       (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div>'+(positioned?'':'<div data-composition></div>')+
       (r.warnings||[]).map(w=>'<p class="block-warn">'+esc(w)+'</p>').join('')+
@@ -498,7 +551,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       (!r.lots.length?btn('relax','Clear filters and retry'):'<small>'+r.matched+' size matches · Select a lot. Shift-click to add. Ctrl-click to pin.'+(fit?'':' Drag a selected building or its gold handle to move or rotate and pin it.')+'</small>')+
       r.lots.map((lot,i)=>'<article tabindex="0" data-lot="'+i+'"><figure><img hidden><figcaption></figcaption></figure><div>'+
         '<b>'+(i+1)+' · '+esc(lot.facets?.displayName||lot.name)+'</b><small>'+format(lot.spanM)+' × '+format(lot.depthM)+' · '+Math.round(lot.pose?.bearing??r.bearing)%360+'°</small>'+
-        (lot.pose?'<small>Custom position · Select to reset</small>':'')+
+        (lot.measured?'<small>'+format(lot.measured.streetEdgeM)+' from street edge'+
+          (lot.measured.nearestLot?' · '+format(lot.measured.nearestGapM)+' to lot '+Number(lot.measured.nearestLot):'')+'</small>':'')+
         '<small>'+esc([lot.facets?.zoneName,lot.item.assetRef.packageName].filter(Boolean).join(' · '))+'</small>'+
         (lot.hits.length?'<small>Matched '+esc(lot.hits.join(', '))+'</small>':'')+
         '<small>'+esc(facetLabel(lot.facets)||lot.useEvidence)+'</small>'+

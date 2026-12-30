@@ -96,12 +96,22 @@ export function paintGrip(ctx,grip,label){
   ctx.fillStyle='#ffbd42';ctx.fill();ctx.strokeStyle='white';ctx.stroke()
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#143939'
   ctx.font='bold 15px "Segoe UI Symbol",sans-serif';ctx.fillText('↻',x,y)
-  if(label){
-    ctx.font='bold 12px "Segoe UI",sans-serif'
-    const w=ctx.measureText(label).width+14
-    ctx.beginPath();ctx.roundRect(x+15,y-11,w,22,6);ctx.fill()
-    ctx.fillStyle='#fff';ctx.fillText(label,x+15+w/2,y)
-  }
+  if(label)paintReadout(ctx,grip.center,label)
+  ctx.restore()
+}
+
+export function paintReadout(ctx,[x,y],label,warning=false){
+  ctx.save()
+  ctx.font='bold 12px "Segoe UI",sans-serif'
+  ctx.textAlign='center';ctx.textBaseline='middle'
+  const width=ctx.canvas.clientWidth||ctx.canvas.width,height=ctx.canvas.clientHeight||ctx.canvas.height
+  const w=Math.min(ctx.measureText(label).width+18,width-8)
+  const left=Math.max(4,Math.min(width-w-4,x+18+w<=width-4?x+18:x-18-w))
+  const top=Math.max(4,Math.min(height-28,y-12))
+  ctx.fillStyle=warning?'#9a3023':'#143939'
+  ctx.beginPath();ctx.roundRect(left,top,w,24,6);ctx.fill()
+  ctx.strokeStyle='#ffffffcc';ctx.lineWidth=1;ctx.stroke()
+  ctx.fillStyle='#fff';ctx.fillText(label,left+w/2,top+12,w-10)
   ctx.restore()
 }
 

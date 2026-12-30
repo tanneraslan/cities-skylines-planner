@@ -2,7 +2,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolveObjectURL} from 'node:buffer'
 import {previewCache} from '../web/art.mjs'
-import {memberRef} from '../src/asset-pin.mjs'
+import {memberRef,nearestLotGap} from '../src/asset-pin.mjs'
+
+test('lot gap measures the nearest edge, including diagonal corners and legal party walls',()=>{
+  const pin=(x,y,depth=1)=>({points:[[x,y]],assetRef:{lotCells:{width:1,depth}}})
+  const long=pin(0,0,4),short=pin(11,3)
+  const gap=nearestLotGap(long,[pin(-20,0),short])
+  assert.equal(gap.other,short)
+  assert.equal(gap.gapM,3)
+  assert.equal(gap.from[0],4)
+  assert.equal(gap.to[0],7)
+  assert.equal(nearestLotGap(short,[long]).gapM,3)
+  assert.equal(nearestLotGap(long,[pin(8,0)]).gapM,0)
+  assert.equal(nearestLotGap(long,[pin(7.9,0)]).overlap,true)
+  const diamond=pin(12,0),r=Math.sqrt(32)
+  diamond.assetRef.frontageOffsetM=[[0,-r],[r,0]]
+  assert(Math.abs(nearestLotGap(diamond,[long]).gapM-(8-r))<1e-6)
+  assert.equal(nearestLotGap(long,[long,{...short,status:'archived'}]),undefined)
+})
 
 test('catalog and site presets retain the same member ID, dimensions and package version',()=>{
   const pkg={id:'pdx_mods:2',name:'Collection',version:'2'}

@@ -61,6 +61,41 @@ function clip(poly,{a,b,c}){
   return out
 }
 
+// Distances are in the street's own frame, regardless of camera or road
+// direction. Report the deepest intrusion and its perpendicular to the
+// limiting edge. Touching the edge is legal, as on an attached street.
+export function placementCheck({origin,along,back,planes,reserved},outline){
+  const local=outline.map(([x,y])=>{
+    const dx=x-origin[0],dy=y-origin[1]
+    return [dx*along[0]+dy*along[1],dx*back[0]+dy*back[1]]
+  })
+  const world=(x,y)=>origin.map((v,i)=>v+x*along[i]+y*back[i])
+  const gapM=Math.min(...local.map(q=>q[1]))
+  let violation=null
+  for(const {a,b,c} of planes){
+    for(const [x,y] of local){
+      const overM=c-a*x-b*y
+      if(overM<=(violation?.overM??EPS))continue
+      const kind=Math.abs(a)<EPS&&b>0&&Math.abs(c)<EPS?'setback':'boundary'
+      violation={kind,overM,from:world(x,y),to:world(x+a*overM,y+b*overM)}
+    }
+  }
+  if(violation)return {gapM,violation}
+  // A rotated lot may straddle a narrow reservation without any corner in it.
+  const left=Math.min(...local.map(q=>q[0])),right=Math.max(...local.map(q=>q[0]))
+  for(const [start,end,depth] of reserved){
+    if(start>=right-EPS)break
+    if(end<=left+EPS)continue
+    const slice=clip(clip(local,{a:1,b:0,c:start}),{a:-1,b:0,c:-end})
+    for(const [x,y] of slice){
+      const overM=y-depth
+      if(overM>(violation?.overM??EPS))
+        violation={kind:'reserved',overM,from:world(x,y),to:world(x,depth)}
+    }
+  }
+  return {gapM,violation}
+}
+
 function rearCorner(poly,x,w,d){
   // Closest point in lot-relative units, so a metre on a narrow storefront
   // costs more than a metre removed from a long service yard.
