@@ -1,3 +1,4 @@
+import {prepareNetwork,paintNetwork,hitDeck} from './network.mjs'
 import {drawPath,areaAnchor} from './canvas.mjs'
 import {paintGuide} from './overlay.mjs'
 import {colors,filterScene} from '/scene.mjs'
@@ -53,6 +54,7 @@ function relief(city,layers){
 }
 export function makeMap(canvas,state){
   const ctx=canvas.getContext('2d'),cam={x:0,y:0,z:1}
+  let network,decks=[]
   let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[],serviceHits=[],lots=[],lotHits=[]
   const world=([x,y])=>[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
   const cells=zoningGuide({runCorners,intersects,cubicOf})
@@ -89,9 +91,11 @@ export function makeMap(canvas,state){
       return points?[{feature:{kind:'area',points},bounds:extents(points),place:{id:'place-'+i,point:[p.pos[0],-p.pos[2]],name:p.prefab||'Building',service:p.service,source:p}}]:[]
     })
     edges=state.city.network.concat(state.city.channels,state.city.paths,state.city.utilities).map((e,i)=>{
-      const c=cubicOf(e),rail=e.kind==='rails',main=/Large|Medium|Highway|Bridge/i.test(e.prefab),dirt=/Gravel/.test(e.prefab)
-      return {...e,id:'base-'+i,cubics:[c],bounds:extents(c),main,rail,dirt}
+      const c=cubicOf(e)
+      return {...e,id:'base-'+i,cubics:[c],bounds:extents(c),rail:e.kind==='rails'}
     })
+    network=prepareNetwork(edges)
+    decks=[]
     raster=null;redraw()
   }
   function fit(box,pad=1.17,shift=false){
@@ -144,17 +148,13 @@ export function makeMap(canvas,state){
     const walking=e=>l.walk&&(e.pedestrian||e.kind==='walk'||e.kind==='shared')
     const cycling=e=>l.cycle&&(e.cycle||e.kind==='cycle'||e.kind==='shared')
     visible=edges.filter(e=>(l[e.kind]||walking(e)||cycling(e))&&intersects(e.bounds,box))
-    const groups={rail:new Path2D(),main:new Path2D(),local:new Path2D(),dirt:new Path2D(),water:new Path2D()}
+    const waterways=new Path2D()
     for(const e of visible){
       e.path=path(e)
-      if(!['rails','waterways','roads'].includes(e.kind)||!l[e.kind])continue
-      groups[e.rail?'rail':e.kind==='waterways'?'water':e.main?'main':e.dirt?'dirt':'local'].addPath(e.path)
+      if(e.kind==='waterways'&&l.waterways)waterways.addPath(e.path)
     }
-    const sw=Math.max(1.1,z*13),mw=Math.max(2.5,z*22),rw=Math.max(1.7,z*8)
-    stroke(groups.water,'#266882a8',1.6,[7,6])
-    stroke(groups.dirt,'#ad987d',Math.max(.9,z*8))
-    for(const [p,s] of [[groups.local,sw],[groups.main,mw]])stroke(p,'#86877e',s+(z>.11?1.6:.6))
-    stroke(groups.local,'#fffef9',sw);stroke(groups.main,'#f7ce7e',mw)
+    stroke(waterways,'#266882a8',1.6,[7,6])
+    decks=paintNetwork(ctx,network,l,visible,screen,z,box)
     if(l.walk||l.cycle)for(const e of visible){
       if(cycling(e))stroke(e.path,'#087960',Math.max(2.2,z*4))
       if(walking(e))stroke(e.path,cycling(e)?'#f5f9db':'#98591f',Math.max(1.6,z*2.5),[2,4])
@@ -167,8 +167,6 @@ export function makeMap(canvas,state){
       }
     }
     if(l.tracks)for(const e of visible)if(e.tram)stroke(e.path,'#5c5293',Math.max(1.8,z*4),[4,2])
-    stroke(groups.rail,'#613d36',rw)
-    if(z>.14){stroke(groups.rail,'#f5e6d4',rw*.48);ctx.lineCap='butt';stroke(groups.rail,'#70443a',rw+2,[1.4,Math.max(4,z*8)]);ctx.lineCap='round'}
     if(l.names&&city.cityName.toLowerCase().includes('cheboygan')&&z<.65){
       for(const [x,y,t] of [[0,-5260,'LAKE HURON'],[2950,-4200,'DUNCAN BAY'],[-650,5380,'MULLETT LAKE']])label([x,y],t,'#295d70',13,3)
     }
@@ -272,6 +270,20 @@ export function makeMap(canvas,state){
     const metres=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000].find(m=>m*z>65)||10000
     const scale=document.querySelector('#scale span');scale.style.width=metres*z+'px';scale.textContent=units(metres)
   }
+  function networkUnderPointer(p){
+    let hit=hitDeck(ctx,decks,p,cam.z)
+    for(const width of [2,5,9,15]){
+      if(hit)break
+      ctx.lineWidth=width
+      hit=visible.find(e=>['roads','rails'].includes(e.kind)&&ctx.isPointInStroke(e.path,...p))
+      if(hit)break
+    }
+    return hit||visible.find(e=>{
+      if(!(e.drawWidth>15)||!state.layers[e.kind])return false
+      ctx.lineWidth=e.drawWidth
+      return ctx.isPointInStroke(e.path,...p)
+    })
+  }
   function hitRail(p){
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.setLineDash([])
     const rails=visible.filter(e=>e.rail&&e.path)
@@ -288,7 +300,7 @@ export function makeMap(canvas,state){
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.lineWidth=15;ctx.setLineDash([])
     const hit=serviceHits.slice().reverse().find(i=>i.path?ctx.isPointInStroke(i.path,...p):dist(p,[i.x,i.y])<11)
     const f=hitList.slice().reverse().find(([f,path])=>ctx.isPointInStroke(path,...p)||f.kind==='area'&&ctx.isPointInPath(path,...p))
-    const e=visible.slice().reverse().find(e=>ctx.isPointInStroke(e.path,...p))
+    const e=networkUnderPointer(p)||visible.slice().reverse().find(e=>{ctx.lineWidth=15;return ctx.isPointInStroke(e.path,...p)})
     const lot=lotHits.find(l=>ctx.isPointInPath(l.path,...p))
     ctx.restore()
     if(hit?.place?.feature)return {feature:hit.place.feature}

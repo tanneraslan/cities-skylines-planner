@@ -1,0 +1,126 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {modelKey,modelInfo} from '../src/building-model.mjs'
+import {projection} from '../web/projection.mjs'
+import {prepareNetwork} from '../web/network.mjs'
+
+// The HTTP server exposes this small set of shared modules at the web root.
+const hooks=registerHooks({resolve(specifier,context,next){
+  if(/^\/(spatial|transit|asset-pin|scene|building-model|composition|lot-fit)\.mjs$/.test(specifier))
+    return next(new URL('../src'+specifier,import.meta.url).href,context)
+  return next(specifier,context)
+}})
+const {modelQueue}=await import('../web/camera.mjs')
+const {baseMesh,massMesh,planMesh}=await import('../web/city-mesh.mjs')
+hooks.deregister()
+
+const ref={packageId:'demo',version:'1',assetId:'a',assetName:'Shop',lotCells:{width:2,depth:2}}
+const flush=()=>new Promise(resolve=>setImmediate(resolve))
+function fixture(){
+  let draws=0
+  const requests=[]
+  const q=modelQueue(()=>draws++,r=>new Promise((resolve,reject)=>requests.push({r,resolve,reject})))
+  return {...q,requests,get draws(){return draws}}
+}
+
+test('reshuffling skips obsolete reads and prioritizes the active frontage within two slots',async()=>{
+  const q=fixture()
+  const [a,b,c,d,e]='abcde'.split('').map(assetId=>({...ref,assetId}))
+  q.sync([a,{...a},b,c,d])
+  assert.deepEqual(q.requests.map(job=>job.r),[a,b])
+  q.sync([e,d,b])
+  q.requests[0].resolve('obsolete')
+  await flush()
+  assert.equal(q.draws,0)
+  assert.equal(q.requests[2].r,e)
+  q.requests[1].reject(Error('unavailable'))
+  await flush()
+  assert.equal(q.models.get(modelKey(b)),null)
+  assert.equal(q.requests[3].r,d)
+  q.requests[2].resolve('new')
+  q.requests[3].resolve('visible')
+  await flush()
+  q.sync([d,e,b])
+  assert.equal(q.requests.length,4)
+  assert.equal(q.draws,3)
+  assert.equal(q.models.get(modelKey(e)),'new')
+  assert.equal(q.models.size,3)
+})
+
+test('an old response cannot replace a new package version or a reopened preview',async()=>{
+  const q=fixture(),next={...ref,version:'2'}
+  q.sync([ref])
+  q.sync([next])
+  q.requests[1].resolve('current')
+  q.requests[0].resolve('old')
+  await flush()
+  assert.equal(q.models.get(modelKey(next)),'current')
+  assert.equal(q.models.size,1)
+  assert.equal(q.draws,1)
+  const resized={...next,lotCells:{width:2,depth:4}}
+  q.sync([resized])
+  q.clear()
+  q.sync([resized])
+  q.requests[2].resolve('closed')
+  await flush()
+  assert.equal(q.models.size,0)
+  assert.equal(q.requests[3].r,resized)
+  q.requests[3].resolve('reopened')
+  await flush()
+  assert.equal(q.models.get(modelKey(resized)),'reopened')
+  q.clear()
+  assert.equal(q.models.size,0)
+})
+
+const lot={assetId:'a',outline:[[-8,-8],[8,-8],[8,8],[-8,8]],center:[0,0],spanM:16,depthM:16}
+const fit={adjusted:true,outline:[[-8,-8],[8,-8],[5,8],[-8,8]]}
+const entry={base:0,lot,fit,i:0,zi:0}
+const model={building:{name:'Shop',lotCells:ref.lotCells},parts:[{
+  positions:Float32Array.of(-8,10,8,8,10,8,8,10,-8,-8,10,-8),
+  indices:Uint32Array.of(0,1,2,0,2,3)
+}]}
+model.info=modelInfo(model)
+test('both the fitted mesh and the temporary volume use their visible faces for selection',()=>{
+  for(const shape of [undefined,model]){
+    const {surfaces}=massMesh([{...entry,model:shape}])
+    const visible={surface:surfaces[0]}
+    assert.ok(visible.surface.xyz.length>0)
+    for(const perspective of [true,false]){
+      const v=projection({x:0,y:0,h:0,z:5,yaw:32,tilt:0,perspective,width:500,height:500},()=>0)
+      assert.equal(v.pick(v.screen([0,0]),[visible]),visible)
+      assert.equal(v.pick(v.screen([7,7]),[visible]),null)
+      assert.equal(v.pick(v.screen([7,-6]),[visible]),visible)
+    }
+  }
+})
+
+const raster={width:2,height:2,scale:1}
+const city={bounds:{minX:-150,maxX:150,minZ:-150,maxZ:150},seaLevel:0,terrain:raster,water:raster,
+  heights:[3,3,3,3],depths:[0,0,0,0]}
+const vertices=data=>Array.from({length:data.length/6},(_,i)=>data[i*6])
+test('planned bridges reach both banks at each zoom level, even across short spans',()=>{
+  for(const z of [.02,.25,1,5])for(const length of [3,40,80,120]){
+    const f={id:'b',kind:'road',status:'draft',mode:'bridge',cubics:[[[0,0],[length/3,0],[2*length/3,0],[length,0]]]}
+    const state={city,layers:{draft:true},plan:{features:[f]}}
+    const xs=vertices(planMesh(state,z))
+    assert.equal(Math.min(...xs),0)
+    assert.equal(Math.max(...xs),length)
+    assert.equal(planMesh(state,z,{showInk:false}).length,0)
+    if(z===1&&length===40)assert.ok(xs.some(x=>x>0&&x<length))
+  }
+})
+
+test('shared road nodes cover the saved gap in the terrain mesh without editing the snap curves',()=>{
+  const edge=(x,end,nodes)=>({kind:'roads',nodes,pts:[0,1/3,2/3,1].flatMap(t=>[x+t*(end-x),4,0])})
+  const edges=[edge(-80,-15,[1,2]),edge(15,80,[2,3])]
+  const before=structuredClone(edges)
+  const net=prepareNetwork(edges)
+  const box=[-100,-100,100,100]
+  for(const step of [4,32]){
+    const {surfaces}=baseMesh({city,layers:{roads:true}},net,box,step)
+    assert.ok(vertices(surfaces).some(x=>Math.abs(x)<1))
+    assert.equal(baseMesh({city,layers:{roads:false}},net,box,step).surfaces.length,0)
+  }
+  assert.deepEqual(edges,before)
+})

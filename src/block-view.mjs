@@ -1,6 +1,6 @@
 // Generate the two inspection views inside the local MCP process. No browser,
 // texture files, external service or persistent copy of the models is needed.
-import {modelFaces,modelInfo,roofMask,lotTransform} from './building-model.mjs'
+import {modelFaces,modelInfo,modelKey,roofMask,lotTransform} from './building-model.mjs'
 import {png} from './png.mjs'
 import {composeRow} from './composition.mjs'
 import {fittedTransform} from './lot-fit.mjs'
@@ -14,7 +14,7 @@ export async function blockView(lots,read,fit){
   let triangles=0
   for(const [index,lot] of lots.entries()){
     const ref=lot.item.assetRef
-    const key=JSON.stringify([ref.packageId,ref.version,ref.assetId,ref.assetName,lot.spanM,lot.depthM])
+    const key=modelKey(ref)+':'+lot.spanM+':'+lot.depthM
     let model=cache.get(key)
     if(model===undefined){
       try{

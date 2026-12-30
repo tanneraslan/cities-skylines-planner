@@ -21,13 +21,13 @@ const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.sv
 function staticFile(path){
   if(path==='/')return join(root,'web','index.html')
   if(path==='/guide')return join(root,'web','guide.html')
-  if(path==='/renderer.mjs')return join(root,'web','renderer.mjs')
+  if(['/renderer.mjs','/camera.mjs','/camera.css','/projection.mjs','/network.mjs','/city-mesh.mjs'].includes(path))return join(root,'web',path.slice(1))
   if(path==='/building-model.mjs')return join(root,'src','building-model.mjs')
   if(path==='/composition.mjs'||path==='/lot-fit.mjs')return join(root,'src',path.slice(1))
   if(path==='/zone-grid.mjs')return join(root,'web','zone-grid.mjs')
   if(path==='/mapview.mjs')return join(root,'tools/mapview/reader.mjs')
   if(/^\/(app|map|overlay|ui|style|services|transport|vertical|audit|handoff|explore|host|canvas|guide|controls)\.(mjs|css)$/.test(path))return join(root,'web',path.slice(1))
-  if(/^\/(scene|world-guide|rail-trace|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile|topology))\.mjs$/.test(path))return join(root,'src',path.slice(1))
+  if(/^\/(scene|world-guide|asset-pin|rail-trace|session|spatial|transit|zoning|comparison|geometry\/(index|analysis|curves|snapping|profile|topology))\.mjs$/.test(path))return join(root,'src',path.slice(1))
   if(/^\/icons\/[a-z0-9-]+\.svg$/.test(path))return join(root,'node_modules','lucide-static',path.slice(1))
 }
 export function makeServer(workspace=openWorkspace(),watch=null){

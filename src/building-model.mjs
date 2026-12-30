@@ -4,6 +4,12 @@ const triple=n=>Number.isSafeInteger(n)&&n>0&&n%3===0
 const validLot=lot=>[lot?.width,lot?.depth].every(n=>Number.isSafeInteger(n)&&n>0)
 const maxHeader=1024*1024,maxBytes=64*1024*1024
 
+// A prefab ID can survive an update that changes its mesh or lot dimensions.
+export function modelKey(ref){
+  return JSON.stringify([ref.packageId,ref.version,ref.assetId,ref.assetName,
+    ref.lotCells?.width,ref.lotCells?.depth])
+}
+
 export function modelInfo({building,parts}){
   if(!validLot(building.lotCells))throw Error('Invalid lot size')
   const {width,depth}=building.lotCells

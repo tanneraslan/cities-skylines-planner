@@ -1,0 +1,247 @@
+// All vertices are [east, south, height] in metres. The tilted view is an
+// inspection surface; schematic widths and lot envelopes never become edits.
+import {sample,intersects} from '/spatial.mjs'
+import {styles} from './network.mjs'
+import {lotOutline} from '/transit.mjs'
+import {footprint,namedFloors} from '/asset-pin.mjs'
+import {colors} from '/scene.mjs'
+import {lotTransform,modelFaces} from '/building-model.mjs'
+import {fittedTransform} from '/lot-fit.mjs'
+import {pickSurface} from './projection.mjs'
+const rgb=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)/255)
+const tint=(c,k)=>c.map(n=>Math.min(1,n*k))
+const offset=(p,n,k,h)=>[p[0]+n[0]*k,p[1]+n[1]*k,h]
+const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
+export function meshBuilder(textured=false){
+  let data=new Float32Array(textured?8192:65536),used=0
+  function vertex(a,c,uv,i,layer=0){
+    if(used+9>data.length){const next=new Float32Array(data.length*2);next.set(data);data=next}
+    data[used++]=a[0];data[used++]=a[1];data[used++]=a[2]
+    data[used++]=c[0];data[used++]=c[1];data[used++]=c[2]
+    if(textured){
+      data[used++]=uv?.[i]??0;data[used++]=uv?.[i+1]??0;data[used++]=layer
+    }
+  }
+  function tri(a,b,c,color){vertex(a,color);vertex(b,color);vertex(c,color)}
+  function quad(a,b,c,d,color){tri(a,b,c,color);tri(a,c,d,color)}
+  function box(corners,h,top,color){
+    const upper=corners.map(([x,y])=>[x,y,top])
+    const lower=corners.map(([x,y])=>[x,y,h])
+    for(let i=0;i<4;i++){
+      const j=(i+1)%4
+      quad(lower[i],lower[j],upper[j],upper[i],tint(color,[.72,.58,.76,.62][i]))
+    }
+    quad(...upper,color)
+  }
+  return {vertex,tri,quad,box,result:()=>data.subarray(0,used)}
+}
+function path(c,step=6){
+  const n=clamp(Math.ceil((distance(c[0],c[1])+distance(c[1],c[2])+distance(c[2],c[3]))/step),2,320)
+  return Array.from({length:n+1},(_,i)=>{
+    const t=i/n,u=1-t
+    return c[0].map((x,k)=>x*u**3+3*c[1][k]*u*u*t+3*c[2][k]*u*t*t+c[3][k]*t**3)
+  })
+}
+function terrain(m,city,box,l,step){
+  const [x,y,r,d]=box
+  const sea=city.seaLevel||0
+  let last
+  for(let b=y;b<=d+step;b+=step){
+    const row=[]
+    for(let a=x;a<=r+step;a+=step){
+      const h=sample(city,'terrain',a,b),water=l.water?sample(city,'water',a,b):0
+      if(h==null){row.push(null);continue}
+      const j=row.length,up=last?.[j],left=row[j-1],diag=last?.[j-1]
+      const slope=(h-(left?.h??h)+h-(up?.h??h))/step
+      const relief=clamp((h-sea)/40,0,1)
+      const land=[.92-.23*relief,.90-.09*relief,.8-.16*relief]
+      const depth=clamp(water/10,0,1)
+      const color=water>.12?[.38-.20*depth,.72-.15*depth,.76-.12*depth]:
+        tint(land,l.relief?clamp(1-slope*.6,.65,1.13):1)
+      const item={p:[a,b,h+water],h,color}
+      row.push(item)
+      if(up&&left&&diag)for(const v of [diag,up,item,item,left,diag])m.vertex(v.p,v.color)
+    }
+    last=row
+  }
+}
+function ribbon(m,points,width,color,edge,thick=0){
+  let old
+  for(let i=0;i<points.length;i++){
+    const p=points[i],a=points[i-1]||p,b=points[i+1]||p,len=distance(a,b)||1
+    const n=[(a[1]-b[1])/len,(b[0]-a[0])/len]
+    const w=width/2,k=edge?w*.82:w
+    const v=[offset(p,n,-w,p[2]),offset(p,n,-k,p[2]),offset(p,n,k,p[2]),offset(p,n,w,p[2])]
+    if(old){
+      m.quad(old[1],old[2],v[2],v[1],color)
+      if(edge){
+        m.quad(old[0],old[1],v[1],v[0],edge)
+        m.quad(old[2],old[3],v[3],v[2],edge)
+      }
+      if(thick)for(const j of [0,3])m.quad(old[j],v[j],offset(v[j],n,0,p[2]-thick),offset(old[j],n,0,old[j][2]-thick),[.42,.4,.37])
+    }
+    old=v
+  }
+}
+function ground(city,[x,y]){
+  return (sample(city,'terrain',x,y)??city.seaLevel)+(sample(city,'water',x,y)||0)
+}
+
+// Anchor a dash at both abutments. Skipping every fourth sampled vertex used
+// to erase the last span on certain lengths and left straight bridges solid.
+function bridge(m,points,width,color){
+  const lengths=points.slice(1).map((p,i)=>distance(p,points[i]))
+  const total=lengths.reduce((a,b)=>a+b,0)
+  const gaps=Math.min(512,Math.floor(total/Math.max(12,width*5)))
+  if(!gaps)return ribbon(m,points,width,color,[1,1,1])
+  const unit=total/(gaps*4+3)
+  let start=0,i=0
+  for(let j=0;j<=gaps;j++){
+    const left=j*4*unit,right=j===gaps?total:left+3*unit
+    const dash=[]
+    while(i<lengths.length){
+      const end=start+lengths[i]
+      if(end>left&&lengths[i]>0){
+        const at=d=>points[i].map((v,k)=>v+(points[i+1][k]-v)*(d-start)/lengths[i])
+        if(!dash.length)dash.push(at(Math.max(left,start)))
+        dash.push(at(Math.min(right,end)))
+        if(end>=right)break
+      }
+      start=end;i++
+    }
+    ribbon(m,dash,width,color,[1,1,1])
+  }
+}
+export function baseMesh(s,network,box,step){
+  const m=meshBuilder(),city=s.city,l=s.layers
+  terrain(m,city,box,l,step)
+  const surfaces=meshBuilder()
+  const inBox=([x,y])=>x>=box[0]&&x<=box[2]&&y>=box[1]&&y<=box[3]
+  for(const part of [...network.parts,...network.joins]){
+    if(!l[part.edge.kind]||!intersects(part.bounds,box))continue
+    const {type,width}=part.style,rail=type==='rail',style=styles[type]
+    const pts=path(part.c,clamp(step,5,25))
+    const projected=pts.map(p=>ground(city,p))
+    const w=Math.max(step*.28,width)
+    const road=pts.map(([x,y,h])=>[x,y,h+.55])
+    if(road.some((p,i)=>p[2]-projected[i]>3)){
+      const shadow=road.map(([x,y,h],i)=>[x+(h-projected[i])*.32,y+(h-projected[i])*.35,projected[i]+.15])
+      ribbon(m,shadow,w+1,[.53,.56,.49])
+    }
+    // Road deck colors follow the flat map. Bed edges and shallow sides
+    // make vertical separation legible from an oblique view.
+    ribbon(surfaces,road,w,rail?[.69,.65,.61]:rgb(style.fill),rgb(style.edge),1.25)
+    if(step<8)for(const p of [road[0],road.at(-1)]){
+      const c=rail?[.69,.65,.61]:rgb(style.fill)
+      for(let j=0;j<10;j++){
+        const rim=k=>offset(p,[Math.sin(k*Math.PI/5),Math.cos(k*Math.PI/5)],w*.405,p[2]+.02)
+        surfaces.tri([p[0],p[1],p[2]+.02],rim(j),rim(j+1),c)
+      }
+    }
+  }
+  if(l.lots)for(const place of city.places||[]){
+    const outline=lotOutline(place)
+    if(!outline||!inBox(outline[0]))continue
+    const h=ground(city,outline[0])
+    surfaces.box(outline,h-2,h+5,[.98,.97,.92])
+  }
+  return {terrain:m.result(),surfaces:surfaces.result()}
+}
+export function massMesh(entries){
+  const m=meshBuilder(true),layers=new Map(),surfaces=[]
+  let textured=0
+  for(const [i,{base:h,lot,fit,model,i:slot,zi}] of entries.entries()){
+    const count=lot.namedFloors??2
+    const roof=h+count*3.5+.75
+    const outline=fit?.outline??lot.outline
+    const base=outline.map(p=>mixCorner(p,lot.center,.97))
+    // The selection outline is drawn on the interactive overlay.
+    if(model){
+      const transform=fit?.adjusted?fittedTransform(lot,outline,h+.07):lotTransform(lot,h+.07)
+      m.box(outline,h-.1,h+.05,fit?.blocked?[1,.63,.55]:[.78,.85,.78])
+      ribbon(m,[...outline,outline[0]].map(([x,y])=>[x,y,h+.08]),.19,[.3,.44,.43])
+      ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,h+.1]),.65,[1,.61,.13])
+      const start=m.result().length
+      let painted=false
+      modelFaces(model,(p,a,b,c,color,{tile,uv},light)=>{
+        if(!tile)return m.tri(transform(p,a),transform(p,b),transform(p,c),color)
+        painted=true
+        if(!layers.has(tile))layers.set(tile,layers.size+1)
+        const layer=layers.get(tile),shade=[light,light,light]
+        m.vertex(transform(p,a),shade,uv,a/3*2,layer)
+        m.vertex(transform(p,b),shade,uv,b/3*2,layer)
+        m.vertex(transform(p,c),shade,uv,c/3*2,layer)
+      },zi+slot)
+      if(painted)textured++
+      surfaces[i]=pickSurface(m.result().subarray(start),9)
+      continue
+    }
+    const start=m.result().length
+    const tone=lot.namedFloors?[.48,.78,.76]:[.89,.88,.81]
+    m.box(base,h-1,roof,tone)
+    const cap=base.map(p=>mixCorner(p,lot.center,.89))
+    m.box(cap,roof,roof+.25,tint(tone,.88))
+    for(let j=1;j<count;j++)m.box(base.map(p=>mixCorner(p,lot.center,1.005)),h+j*3.5,h+j*3.5+.18,tint(tone,.72))
+    ribbon(m,base.slice(0,2).map(([x,y])=>[x,y,roof+.35]),.85,[1,.67,.22])
+    surfaces[i]=pickSurface(m.result().subarray(start),9)
+  }
+  return {vertices:m.result(),tiles:[...layers.keys()],surfaces,textured}
+}
+function mixCorner([x,y],[cx,cy],factor){
+  return [cx+(x-cx)*factor,cy+(y-cy)*factor]
+}
+export function planMesh(s,zoom,{solo=false,showInk=true}={}){
+  const m=meshBuilder(),l=s.layers,city=s.city
+  const working=s.tab==='Projects'&&s.studioVisible
+  const terrain=p=>ground(city,p)
+  const point=p=>[p[0],p[1],terrain(p)+2]
+  const width=clamp(3/zoom,1.4,36)
+  for(const edge of city.utilities||[]){
+    if(!l[edge.kind]||!['power','pipe'].includes(edge.kind))continue
+    const c=[0,3,6,9].map(i=>[edge.pts[i],-edge.pts[i+2],edge.pts[i+1]])
+    ribbon(m,path(c,10),width,edge.kind==='power'?[.65,.13,.4]:[.05,.4,.72],[1,1,1])
+  }
+  if(!showInk)return m.result()
+  // The selected movement is painted last. Isolate removes other proposals.
+  const items=s.plan.features.filter(f=>f.id!==s.selection)
+  const selected=s.plan.features.find(f=>f.id===s.selection)
+  if(selected)items.push(selected)
+  for(const original of items){
+    if(solo&&original.id!==s.selection)continue
+    if(['declined','archived'].includes(original.status))continue
+    if(working?!working.has(original.id):!l[original.status]||original.author==='legacy'&&!l[original.category==='former'?'former':'legacy'])continue
+    const f=working&&s.studioTrimmed?.get(original.id)||original
+    const active=s.selection===f.id
+    const color=rgb(s.studioColors?.get(f.id)||(active?'#006858':f.status==='review'?(f.mode==='bridge'?'#6137b5':'#006967'):colors[f.kind]||'#b93d66'))
+    if(f.kind==='pin'){
+      const p=point(f.points[0]),outline=footprint(f)
+      if(outline){
+        if(l.buildings===false)continue
+        m.box(outline,p[2]-4,p[2]+(namedFloors(f.assetRef.assetName)??2)*3.5,active?color:[.95,.83,.57])
+        ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,p[2]+7.3]),Math.min(3,width),color)
+      }else m.box([[-1,-1],[1,-1],[1,1],[-1,1]].map(d=>offset(p,d,width,p[2])),p[2]-2,p[2]+width*5,color)
+      continue
+    }
+    const lines=f.cubics?.length?f.cubics.map(c=>path(c,10)): [f.kind==='area'?[...f.points,f.points[0]]:f.points]
+    const weight=width*(active?2.1:1.35)
+    for(const pts of lines){
+      if(f.mode==='bridge')bridge(m,pts.map(point),weight,color)
+      else ribbon(m,pts.map(point),weight,color,[1,1,1])
+    }
+    if(f.kind==='road'&&f.category==='freeway'){
+      const line=lines.flat(),j=Math.floor(line.length/2)
+      const a=line[j-1],b=line[j]
+      const len=a&&b&&distance(a,b)
+      if(len>width*.08){
+        const u=[(b[0]-a[0])/len,(b[1]-a[1])/len],n=[-u[1],u[0]]
+        const p=point(b),h=p[2]+.2
+        for(const [k,c] of [[4.2,[1,1,1]],[3,color]]){
+          const left=offset(p,u,-width*k*.65,h)
+          m.tri(offset(left,n,-width*k*.62,h),offset(p,u,width*k,h),offset(left,n,width*k*.62,h),c)
+        }
+      }
+    }
+  }
+  return m.result()
+}

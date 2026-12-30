@@ -1,0 +1,37 @@
+#view3d{top:18px;right:18px;padding:12px;gap:7px;color:#164849;font-weight:700;white-space:nowrap}
+#view3d:hover{background:#e0f0eb}
+#model{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none}
+.orbiting #map{position:relative;z-index:0}
+.orbiting #model{z-index:-1;pointer-events:none}
+.orbiting #viewport{isolation:isolate;background:#cedfe6;--camera-bottom:14px;--camera-width:calc(100% - 90px)}
+.orbiting #scale,.orbiting #coordinates{display:none}
+
+.frontage [data-model]{font-weight:650;color:#146b64}
+.frontage [data-composition] details{background:#edf4f1;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.45;margin-bottom:8px}
+.frontage [data-composition] summary{font-weight:700;cursor:pointer;color:#174f4b}
+.frontage [data-composition] details[open] summary{margin-bottom:6px}
+
+#modelTools{bottom:var(--camera-bottom);left:15px;width:max-content;max-width:var(--camera-width);padding:5px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+#modelTools button{font-size:12px;padding:8px;font-weight:600}
+#modelTools [aria-pressed=true]{background:#12665a;color:white}
+#modelTools label{display:flex;gap:5px;margin:0 6px;align-items:center;color:var(--sub)}
+#modelTools input{width:66px;padding:0;margin:0}
+#modelTools output{width:27px;font-variant-numeric:tabular-nums}
+#modelTools img{width:15px}
+
+/* The controls can wrap when the frontage or inspector panel opens. */
+#modelFocus,.modelHelp{position:absolute;bottom:calc(var(--camera-bottom) + var(--camera-height,50px) + 8px);left:15px;max-width:var(--camera-width);pointer-events:none}
+#modelFocus{border-radius:7px;padding:7px 11px;color:white;background:#17474b;font-weight:600;font-size:12px;overflow-wrap:anywhere}
+.modelHelp{color:#133d40;font-size:11px;background:#fffefaeb;padding:6px 9px;border-radius:7px}
+body:not(.orbiting) :is(#modelFocus,.modelHelp),#modelFocus:not([hidden]) ~ .modelHelp,.orbiting:has(#inspector:not([hidden])) .modelHelp,.blocking .modelHelp{display:none}
+.blocking.orbiting #viewport{--camera-width:calc(100% - 385px)}
+.blocking #view3d{left:15px;right:auto;top:auto;bottom:66px}
+.blocking #toolbar{left:calc(50% - 174px);max-width:calc(100% - 380px);overflow-x:auto}
+@media(max-width:1000px){#view3d{top:auto;bottom:182px;right:18px;font-size:12px;padding:9px}}
+@media(max-width:850px){#modelTools button{padding:7px}.blocking #modelTools label{display:none}.blocking #modelFocus{font-size:11px}}
+@media(max-width:740px){
+  .blocking.orbiting #viewport{--camera-width:calc(100% - 20px);--camera-bottom:46%}
+  .blocking #view3d{max-width:95%;bottom:46%;left:5px}
+  .blocking #toolbar{left:50%;max-width:95%}
+  .blocking :is(#modelFocus,#modelTools){left:10px}
+}
