@@ -3,7 +3,7 @@ import {esc,icon} from './controls.mjs'
 import {observeArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
-import {rowShuffle} from '/row-state.mjs'
+import {rowShuffle,lotLayout,readLayouts} from '/row-state.mjs'
 import {footprint,conflictingPin,nearestLotGap} from '/asset-pin.mjs'
 import {rotationGrip,pinDrag,pinBearing} from './pin-picking.mjs'
 import {paintGrip,paintReadout} from './pins.mjs'
@@ -57,6 +57,12 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     '<small data-source></small><details data-notes><summary>Street checks</summary>'+
     '<label>Find frontage from<select data-frontage-mode><option value="auto">Automatic</option><option value="saved">Saved cells only</option><option value="estimated">Estimate without the grid</option></select></label>'+
     '<small></small></details></div>'+
+    '<div class="lot-layout" hidden>'+
+    '<select data-layout-pick aria-label="Saved lot layouts" title="Reuse depth, setback, gap and plot limit"></select>'+
+    '<input data-layout-name aria-label="Layout name" maxlength="48" placeholder="Layout name" hidden>'+
+    '<button type="button" data-layout-save title="Save depth, setback, gap and plot limit in this browser">Save layout</button>'+
+    '<button type="button" data-layout-delete title="Delete selected layout" aria-label="Delete selected layout" hidden>'+icon('trash-2')+'</button>'+
+    '<button type="button" data-layout-cancel aria-label="Cancel naming" hidden>'+icon('x')+'</button></div>'+
     '<form><div class="block-set"><small data-location></small>'+
     '<div class="row" data-manual><strong data-distance></strong>'+btn('flip','Flip side')+'</div>'+
     '<div class="row"><label title="Lot depth in 8 m cells">Cells deep<input type="number" required name="depth" min="1" max="128" value="4"></label>'+
@@ -228,6 +234,73 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     }
   }
   const locked=()=>rows().some(z=>z.row?.lots.some(l=>l.pinned||l.lockedFields?.length))
+  const layoutBar=el('.lot-layout'),layoutPick=el('[data-layout-pick]'),layoutName=el('[data-layout-name]')
+  const saveLayout=el('[data-layout-save]'),removeLayout=el('[data-layout-delete]'),cancelName=el('[data-layout-cancel]')
+  const layoutKey='planner.lot-layouts.v1',dimensions=['depth','setback','spacingM','maxCount']
+  const read=()=>{try{return readLayouts(localStorage.getItem(layoutKey))}catch{return []}}
+  let layouts=read(),activeLayout=''
+  function showLayouts(){
+    layoutBar.hidden=form.hidden&&!layouts.length
+    if(!layoutName.hidden)return
+    layoutPick.replaceChildren(new Option('Custom layout',''),...layouts.map(l=>{
+      const option=new Option(l.name,l.name)
+      option.title=l.depth+' cells deep · '+l.setback+' m setback · '+l.spacingM+' m gap · '+l.maxCount+' plots'
+      return option
+    }))
+    layoutPick.options[0].disabled=true
+    layoutPick.value=activeLayout
+    layoutPick.disabled=!layouts.length
+    saveLayout.hidden=form.hidden
+    removeLayout.hidden=!activeLayout
+  }
+  function naming(on){
+    layoutName.hidden=cancelName.hidden=!on
+    layoutPick.hidden=on
+    if(!on){showLayouts();return}
+    removeLayout.hidden=true
+    layoutName.value=activeLayout
+    layoutName.focus();layoutName.select()
+  }
+  function persist(next,name){
+    try{localStorage.setItem(layoutKey,JSON.stringify(next))}
+    catch{return toast('Browser storage unavailable. No layout changes saved.')}
+    layouts=next;activeLayout=name;naming(false)
+    toast(name?'Layout saved in this browser.':'Layout removed. Current settings kept.')
+  }
+  saveLayout.onclick=()=>{
+    for(const key of dimensions)if(!fields[key].reportValidity())return
+    if(layoutName.hidden)return naming(true)
+    const layout=lotLayout({name:layoutName.value,...Object.fromEntries(dimensions.map(k=>[k,fields[k].valueAsNumber]))})
+    if(!layout){layoutName.focus();return toast('Enter a layout name.')}
+    const saved=read(),others=saved.filter(l=>l.name.toLowerCase()!==layout.name.toLowerCase())
+    if(others.length<saved.length&&!confirm('Replace the saved layout “'+layout.name+'”?'))return
+    persist([layout,...others],layout.name)
+  }
+  cancelName.onclick=()=>naming(false)
+  layoutName.onkeydown=e=>{
+    e.stopPropagation()
+    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();saveLayout.click()}
+    if(e.key==='Escape'){e.preventDefault();naming(false)}
+  }
+  removeLayout.onclick=()=>{
+    if(activeLayout&&confirm('Remove “'+activeLayout+'” from this browser?'))
+      persist(read().filter(l=>l.name!==activeLayout),'')
+  }
+  layoutPick.onchange=()=>{
+    const layout=layouts.find(l=>l.name===layoutPick.value)
+    if(!layout||building){layoutPick.value=activeLayout;return}
+    const redetect=model.site&&layout.depth!==model.requestedDepth
+    if(redetect&&locked()){
+      layoutPick.value=activeLayout
+      return toast('Release building and property pins before changing zone depth.')
+    }
+    const changed=dimensions.some(k=>fields[k].valueAsNumber!==layout[k])
+    for(const k of dimensions)fields[k].value=layout[k]
+    activeLayout=layout.name;showLayouts()
+    if(!changed&&!redetect)return
+    if(redetect)return detect(model.site)
+    if(zone()){dirty(true);find()}
+  }
   function selection(){
     const lots=selectedLots()
     el('[data-selection]').hidden=!lots.length
@@ -340,7 +413,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       tool==='draw'?'Click both ends of the frontage along the property line.':'Click around a block, including its street edges.'
     button('finish').disabled=button('undo').disabled=true
     for(const b of panel.querySelectorAll('.lot-tools button'))b.setAttribute('aria-pressed',String(b.dataset.block===tool))
-    fields.setback.value='0'
+    if(!activeLayout)fields.setback.value='0'
+    naming(false)
     panel.scrollTop=0
   }
   function pick(p,pin=false,add=false,hit){
@@ -405,9 +479,9 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     o.polygon=z.polygon??strip(o)
     return o
   }
-  function dirty(){
+  function dirty(preserveStyle=false){
     if(!zone())return
-    custom=true
+    if(preserveStyle!==true)custom=true
     for(const z of model.zones)z.dirty=true
     if(manual)manual.dirty=true
     if(requesting)cancel()
@@ -447,6 +521,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     el('[data-source]').textContent=basis+' · '+(z.depth||+fields.depth.value)*8+' m deep'
     zoneList()
     form.hidden=false
+    naming(false)
     model.options=options(z)
     panel.scrollTop=0
     if(z.row)display(z.row)
@@ -490,6 +565,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
       zoneList();frame()
       if(!zones.length){
         form.hidden=true
+        naming(false)
         status.textContent=warnings.join(' ')||'No street edge found. Draw a longer street line.'
         return
       }
@@ -671,8 +747,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   }
   zonePick.onchange=()=>select(+zonePick.value)
   form.oninput=e=>{
+    const structural=dimensions.includes(e.target.name)
     if(e.target===fields.depth&&model.site)return
-    dirty()
+    if(structural){activeLayout='';showLayouts()}
+    dirty(structural)
   }
   form.onchange=e=>{
     if(e.target===fields.depth&&model.site&&fields.depth.checkValidity()){
@@ -681,6 +759,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
         status.textContent='Unpin buildings before changing zone depth.'
         return
       }
+      activeLayout='';showLayouts()
       detect(model.site)
     }
     if(e.target===fields.autoFit){

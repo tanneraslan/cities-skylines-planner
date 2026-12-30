@@ -29,10 +29,7 @@ function verify(points,network,zones){
   }
 }
 
-test('a tight cul-de-sac creates buildable lots facing the bulb instead of a street on the rear boundary',()=>{
-  const r=28,k=.55228475*r
-  const arcs=[[[0,-r],[k,-r],[r,-k],[r,0]],[[r,0],[r,k],[k,r],[0,r]]]
-  const network=arcs.map(a=>({kind:'roads',prefab:'Small Road',pts:a.flatMap(([x,y])=>[x,0,-y])}))
+function verifyTurnaround(network,r){
   const points=[[0,-90],[90,-90],[90,90],[0,90],[0,22],[22,22],[22,-22],[0,-22]]
   const {zones}=detect(points,network,3)
   verify(points,network,zones)
@@ -51,6 +48,37 @@ test('a tight cul-de-sac creates buildable lots facing the bulb instead of a str
     bearings.add(row.bearing)
   }
   assert.equal(bearings.size,4)
+}
+
+test('a tight cul-de-sac creates buildable lots facing the bulb instead of a street on the rear boundary',()=>{
+  const r=28,k=.55228475*r
+  const arcs=[[[0,-r],[k,-r],[r,-k],[r,0]],[[r,0],[r,k],[k,r],[0,r]]]
+  const network=arcs.map(a=>({kind:'roads',prefab:'Small Road',pts:a.flatMap(([x,y])=>[x,0,-y])}))
+  verifyTurnaround(network,r)
+})
+
+test('a subdivided turnaround keeps four detached-house frontages across short, reversed save edges',()=>{
+  // Twelve 7.3 m segments. Even the longest edge is shorter than one cell.
+  const bulb=Array.from({length:13},(_,i)=>[28*Math.sin(i*Math.PI/12),-28*Math.cos(i*Math.PI/12)])
+  const segments=bulb.slice(1).map((p,i)=>{
+    const [a,b]=i%2?[i+1,i]:[i,i+1]
+    return {...edge(bulb[a],bulb[b]),nodes:[a+1,b+1]}
+  })
+  verifyTurnaround(segments,28)
+  verifyTurnaround([...segments.slice(5),...segments.slice(0,5)],28)
+})
+
+test('short road segments never form one frontage across unconfirmed joins or intersections',()=>{
+  const points=rectangle(-10,-35,40,35)
+  const a={...edge([0,0],[6,0]),nodes:[1,2]},b={...edge([12,0],[6,0]),nodes:[3,2]}
+  const roads=network=>detect(points,network,2).zones.filter(z=>z.source==='road')
+  assert.deepEqual(roads([a,b]).map(z=>z.lengthM),[12,12])
+  const raised={...b,pts:b.pts.map((v,i)=>i%3===1?4:v)}
+  for(const network of [
+    [a,{...b,nodes:[3,4]}],[a,raised],[a,{...b,width:10}],
+    [a,{...edge([6,0],[6,6]),nodes:[2,3]}],
+    [a,b,{...edge([6,0],[6,5]),nodes:[2,4]}]
+  ])assert.deepEqual(roads(network),[])
 })
 
 test('street edge is offset once, two sides are independently selectable and crossings do not double claim corners',()=>{

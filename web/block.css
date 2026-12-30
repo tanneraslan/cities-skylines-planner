@@ -60,6 +60,10 @@
 .frontage .row{align-items:center;display:flex}
 .frontage .block-set>.row>*{flex:1;min-width:0;font-size:12px}
 .frontage .block-set button{padding:7px 4px}
+.frontage .lot-layout{display:flex;align-items:center;gap:4px;margin-top:8px}
+.frontage .lot-layout :is(select,input){flex:1;min-width:0}
+.frontage .lot-layout button{font-size:12px;color:var(--green);padding:7px 5px}
+.frontage .lot-layout button img{width:14px;height:14px}
 .frontage label{margin-top:10px}
 .frontage input,.frontage select{font-size:13px;padding:7px}
 .frontage [data-location]{margin:1px 0 11px;overflow-wrap:anywhere}

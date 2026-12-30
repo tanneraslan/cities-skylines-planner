@@ -1,7 +1,27 @@
-import {distance,lerp,measureChain} from './geometry/curves.mjs'
+import {distance,EPS,lerp,measureChain} from './geometry/curves.mjs'
+import {analyzeRoute} from './geometry/analysis.mjs'
 
 export const routeModes={straight:'Straight',curve:'Curve',complex:'Complex',continuous:'Continuous'}
 export const startRoute=()=>({points:[],cubics:[],handles:[],length:0})
+
+// Same terrain analysis and limits as the draft review. Bound the work per
+// pointer move on very long segments and distinguish missing samples from level ground.
+export function terrainPreview(curve,tool,elevation,length=measureChain([curve])){
+  const limit=tool==='rail'?1:6,step=Math.max(5,length/512)
+  const {profile,maxGroundGrade}=analyzeRoute([curve],{elevation,maxGrade:limit,step})
+  const steep=[],unknown=[]
+  let last
+  for(let i=1;i<profile.length;i++){
+    const {groundGrade,point}=profile[i]
+    const spans=groundGrade==null?unknown:Math.abs(groundGrade)>limit+EPS?steep:null
+    if(spans){
+      if(last!==spans)spans.push([profile[i-1].point])
+      spans.at(-1).push(point)
+    }
+    last=spans
+  }
+  return {limit,peak:maxGroundGrade,steep,unknown,coarse:step>5}
+}
 
 function handleCount(draft,mode){
   if(mode==='straight'||mode==='continuous'&&draft.cubics.length)return 0

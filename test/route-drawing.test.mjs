@@ -1,12 +1,48 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {addRoutePoint,placingKnot,routePrompt,startRoute} from '../src/route-drawing.mjs'
+import {addRoutePoint,placingKnot,routePrompt,startRoute,terrainPreview} from '../src/route-drawing.mjs'
 import {evaluate,distance} from '../src/geometry/curves.mjs'
 import {mutate} from '../src/plan.mjs'
 
 const draw=(draft,mode,...points)=>points.reduce((d,p)=>addRoutePoint(d,mode,p,()=>true),draft)
 const origin=draw(startRoute(),'straight',[0,0])
 const street=draw(origin,'straight',[60,0])
+
+test('level endpoints can conceal separate steep climbs and descents on a curved rail approach',()=>{
+  const [curve]=draw(origin,'curve',[30,40],[60,0]).cubics
+  const elevation=(x,y)=>Math.max(0,y-4)*.05
+  const rail=terrainPreview(curve,'rail',elevation)
+  const road=terrainPreview(curve,'road',elevation)
+  assert.equal(elevation(...curve[0]),elevation(...curve[3]))
+  assert(rail.peak>1&&rail.peak<6)
+  assert.equal(rail.steep.length,2)
+  assert(rail.steep[0].at(-1)[0]<30)
+  assert(rail.steep[1][0][0]>30)
+  assert.equal(road.peak,rail.peak)
+  assert.deepEqual(road.steep,[])
+  assert.deepEqual(rail.unknown,[])
+})
+
+test('grade feedback respects the threshold and never bridges a hole in the terrain',()=>{
+  const [curve]=street.cubics
+  const flat=terrainPreview(curve,'rail',x=>x*.01)
+  assert.deepEqual(flat.steep,[])
+  const missing=terrainPreview(curve,'road',x=>x===30?null:x<30?0:20)
+  assert.equal(missing.peak,0)
+  assert.deepEqual(missing.steep,[])
+  assert.deepEqual(missing.unknown,[[[25,0],[30,0],[35,0]]])
+  assert.equal(terrainPreview(curve,'rail',()=>null).peak,null)
+})
+
+test('very long live previews cap terrain reads and flag the coarser estimate',()=>{
+  const [curve]=draw(origin,'straight',[22000,0]).cubics
+  let reads=0
+  const report=terrainPreview(curve,'rail',x=>{reads++;return x*.02})
+  assert(report.coarse)
+  assert(reads<=514)
+  assert.equal(report.steep.length,1)
+  assert.deepEqual(report.steep[0].at(-1),curve[3])
+})
 const raster={height:2,width:2,scale:1}
 const city={id:'demo',bounds:{minX:-500,maxX:500,minZ:-500,maxZ:500},terrain:raster,water:raster,
   heights:[0,1,2,3],depths:[0,0,0,0],network:[],places:[]}

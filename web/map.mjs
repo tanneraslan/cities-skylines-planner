@@ -1,6 +1,7 @@
 import {paintBlock} from './block.mjs'
 import {drawBuildingPins,paintReadout} from './pins.mjs'
 import {evaluate} from '/geometry/curves.mjs'
+import {terrainPreview} from '/route-drawing.mjs'
 import {pickPin,pinControl} from './pin-picking.mjs'
 import {footprint} from '/asset-pin.mjs'
 import {prepareNetwork,paintNetwork,hitDeck} from './network.mjs'
@@ -170,6 +171,30 @@ export function makeMap(canvas,state){
     }
     return best
   }
+  // Draft segments are immutable. Keep grade spans in map coordinates so
+  // moving the pointer or orbiting does not resample the whole route.
+  const gradeCache=new WeakMap()
+  function paintGrades(curves,segment,length){
+    const {tool,city}=state
+    const paths={steep:new Path2D(),unknown:new Path2D()}
+    function add(curve,metres){
+      let report=gradeCache.get(curve)
+      if(!report){
+        report=terrainPreview(curve,tool,(x,y)=>sample(city,'terrain',x,y),metres)
+        gradeCache.set(curve,report)
+      }
+      for(const key of ['steep','unknown'])for(const span of report[key]){
+        paths[key].moveTo(...screen(span[0]))
+        for(let i=1;i<span.length;i++)paths[key].lineTo(...screen(span[i]))
+      }
+      return report
+    }
+    for(const curve of curves)add(curve)
+    const current=segment&&add(segment,length)
+    stroke(paths.unknown,'#57535f',4,[2,4])
+    stroke(paths.steep,'#c1371d',4)
+    return current
+  }
   function paintRoute(){
     const {alignment:draft,routePreview:preview,tool,city}=state
     const {next,point,snap,error}=preview??{}
@@ -183,6 +208,8 @@ export function makeMap(canvas,state){
       const p=routePath([segment])
       stroke(p,'white',6);stroke(p,'#087965',3,[8,4])
     }
+    const length=segment?next.length-draft.length:0
+    const grades=paintGrades(draft.cubics,segment,length)
     const guide=(a,b)=>line(a,b,'#164f50',1.7,[4,3])
     if(start){
       const chain=[start,...draft.handles]
@@ -200,12 +227,17 @@ export function makeMap(canvas,state){
     const height=sample(city,'terrain',...point)
     const info=snap?['Snap · Alt to release']:[]
     if(segment){
-      const length=next.length-draft.length,from=sample(city,'terrain',...start)
+      const from=sample(city,'terrain',...start)
       info.push(units(length))
       if(height!=null&&from!=null&&length>.1)info.push('Avg grade '+((height-from)*100/length).toFixed(1)+'%')
+      if(grades.peak!=null){
+        const peak=(grades.coarse?'~':'')+grades.peak.toFixed(1)+'%'
+        info.push('Peak '+peak+(grades.steep.length?' (limit '+grades.limit+'%)':''))
+      }
+      if(grades.unknown.length)info.push('Terrain incomplete')
     }
     if(height!=null&&(!start||segment))info.push('Ground '+height.toFixed(1)+' m')
-    if(error||info.length)paintReadout(ctx,screen(point),error||info.join(' · '),!!error)
+    if(error||info.length)paintReadout(ctx,screen(point),error||info.join(' · '),!!(error||grades?.steep.length))
   }
   function inspection(z,buffer){
     if(state.siteOutline){

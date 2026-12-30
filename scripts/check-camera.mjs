@@ -136,7 +136,7 @@ try{
   await settle()
   await p.mouse.move(x+115,y+40)
   await settle()
-  assert.match(await p.evaluate(()=>window.reading),/Avg grade .*Ground /)
+  assert.match(await p.evaluate(()=>window.reading),/Avg grade .*Peak .*Ground /)
   await camera('ortho')
   await mark(120,45)
   await act('finish')

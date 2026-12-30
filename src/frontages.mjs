@@ -152,14 +152,52 @@ function curvedRows(pieces,fields,rows){
       const mid=Math.floor((lo+hi)/2)
       visit(lo,mid);visit(mid,hi)
     }else if(f.length>=CELL){
-      rows.push({...frame(f.at(0,right),f.at(f.length,right)),...fields},
-        {...frame(f.at(f.length,left),f.at(0,left)),...fields})
+      const street=pieces[Math.floor((lo+hi-1)/2)].fields??fields
+      rows.push({...frame(f.at(0,right),f.at(f.length,right)),...street},
+        {...frame(f.at(f.length,left),f.at(0,left)),...street})
     }
   }
   if(pieces.length)visit(0,pieces.length)
 }
+
+// On a finely segmented turnaround, a whole saved road edge can be shorter
+// than one cell. Reassemble these edges for frontage only. Keep each curb
+// strip as an obstacle, and never span a fork or a break in the street.
+function shortRows(short,joins,rows){
+  function extend(piece,end){
+    const chain=[]
+    for(;;){
+      const arms=joins.get(piece.nodes[end])
+      if(arms?.length!==2)break
+      const next=arms.find(arm=>arm&&arm!==piece)
+      if(!short.has(next)||next.fields.name!==piece.fields.name||next.width!==piece.width)break
+      const enter=next.nodes[0]===piece.nodes[end]?0:1
+      const joint=piece.ends[end],other=next.ends[enter]
+      if(distance(joint,other)>.025||Math.abs(piece.heights[end]-next.heights[enter])>.25)break
+      const f=frame(piece.ends[1-end],joint)
+      // Limit heading changes to about 30 degrees. A square alley corner
+      // should never become a single diagonal frontage.
+      const [u,v]=f.local(next.ends[1-enter])
+      if(u-f.length<Math.abs(v)*1.7)break
+      short.delete(next)
+      chain.push(...(enter?reverse(next.parts):next.parts))
+      piece=next
+      end=1-enter
+    }
+    return chain
+  }
+  function reverse(parts){
+    return parts.slice().reverse().map(p=>({...p,f:frame(p.f.end,p.f.start)}))
+  }
+  for(const piece of short){
+    short.delete(piece)
+    const parts=[...reverse(extend(piece,0)),...piece.parts,...extend(piece,1)]
+    curvedRows(parts,piece.fields,rows)
+  }
+}
 function readRoads(city,plan,site,occupied){
   const titles=new Map(),rows=[]
+  const short=new Set(),joins=new Map()
   for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
   const box=pad(site.bounds,40)
   for(const [i,e] of (city.network??[]).entries()){
@@ -174,6 +212,15 @@ function readRoads(city,plan,site,occupied){
     const through=e.kind==='rails'||elevated||/highway|motorway|freeway|ramp|bridge|tunnel/i.test(e.prefab)||
       ['mainline','ramp'].includes(title?.role)
     const fields={name:title?.title||e.prefab||'Road',source:'road',segmentId:key}
+    const ends=[curve[0],curve[3]],length=distance(...ends)
+    const nodes=Array.isArray(e.nodes)?e.nodes:[]
+    const piece=!through&&length>EPS&&length<CELL&&nodes.length===2?
+      {ends,fields,width:halfWidth(e),nodes,heights:[e.pts[1],e.pts[10]],parts:[]}:null
+    if(e.kind==='roads')for(const id of nodes){
+      if(!Number.isSafeInteger(id)||id<=0)continue
+      if(!joins.has(id))joins.set(id,[])
+      joins.get(id).push(piece)
+    }
     let pieces=[]
     const flush=()=>{
       if(pieces.some(p=>p.f.length<CELL))curvedRows(pieces,fields,rows)
@@ -191,8 +238,12 @@ function readRoads(city,plan,site,occupied){
       if(occupied.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
       if(!through)pieces.push({f,width,strip:curb})
     })
-    flush()
+    if(piece&&pieces.length&&distance(pieces[0].f.start,ends[0])<EPS&&distance(pieces.at(-1).f.end,ends[1])<EPS){
+      piece.parts=pieces.map(p=>({...p,fields}))
+      short.add(piece)
+    }else flush()
   }
+  shortRows(short,joins,rows)
   return rows
 }
 
