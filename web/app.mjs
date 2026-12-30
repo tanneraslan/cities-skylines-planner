@@ -12,7 +12,7 @@ import {stopPoints,modes} from '/transit.mjs'
 import {showService,readFields,renderMatches} from './services.mjs'
 import {$,button,tools,toolbar,sidebar,results,drawings,updateDialog,inspect,related,readEnds,connectionList,editPanel,basePanel,gradePanel} from './ui.mjs'
 const canvas=$('#map')
-const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
+const s={selection:null,buffer:null,base:null,tab:'Layers',tool:'pan',ink:[],filter:'',query:'',asset:'',layers:{roads:true,rails:true,walk:false,cycle:false,power:false,pipe:false,districts:false,zoneGrid:false,zoneSnap:true,zoning:false,zone_residential:true,zone_commercial:true,zone_office:true,zone_industrial:true,zone_other:true,waterways:false,water:true,relief:true,contours:false,names:true,draft:true,review:true,accepted:true,legacy:false,former:false},opacity:1}
 const map=makeMap(canvas,s)
 Object.assign(s.layers,{lines:true,stops:true,reach:false,cargo:false,tracks:false,facilities:true,lots:true})
 let busy=false,timer,drag=null,preset=null,loading=false
@@ -71,6 +71,7 @@ function reveal(f){
   if(f.service){s.layers.facilities=true;s.layers['svc_'+f.service]=true}
 }
 function choose(id,locate=false){
+  s.gridHit=null
   s.vertical=null
   $('#vertical').hidden=true
   $('#vertical').replaceChildren()
@@ -230,6 +231,7 @@ async function handle(action){
   if(s.vertical)return toast('Save or cancel the vertical profile first.')
   if(action==='save')return save()
   if(navigate(map,s.views,action)){remember();return}
+  if(type==='layer'&&(key==='zoneGrid'||key==='zoneSnap'))s.gridHit=null
   if(type==='layer'){s.layers[key]=!s.layers[key];if(key==='rails'&&!s.layers.rails&&(s.railPick||s.trace))choose(null);sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
   if(type==='tab'){s.tab=key;sidebar(s);return}
   if(action==='reference')return $('#reference').click()
@@ -463,7 +465,18 @@ $('#mapview').onchange=async e=>{
 const pos=e=>pointer(canvas,e)
 canvas.oncontextmenu=e=>e.preventDefault()
 wheelZoom(canvas,map,remember)
+function gridTarget(q,e){
+  if(e.altKey||s.buffer||s.tool==='pan'||s.tool==='sketch'||!s.layers.zoneGrid||!s.layers.zoneSnap)return
+  const cell=map.cellPoint(q)
+  if(cell&&inside(s.city,cell))return cell
+}
+function clearGridHit(){
+  if(s.gridHit){s.gridHit=null;map.redraw()}
+}
+canvas.onpointerleave=clearGridHit
+canvas.addEventListener('wheel',clearGridHit)
 canvas.onpointerdown=e=>{
+  clearGridHit()
   if(!s.city||busy||drag)return
   const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey
   canvas.setPointerCapture(e.pointerId)
@@ -472,7 +485,9 @@ canvas.onpointerdown=e=>{
 }
 canvas.onpointermove=e=>{
   if(!s.city)return
-  const p=pos(e),q=map.world(p),ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
+  const p=pos(e),raw=map.world(p),hit=!drag&&gridTarget(raw,e)
+  if(hit||s.gridHit){s.gridHit=hit;map.redraw()}
+  const q=hit||raw,ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
   if(!drag||drag.id!==e.pointerId)return
   const dx=p[0]-drag.last[0],dy=p[1]-drag.last[1]
@@ -490,7 +505,7 @@ canvas.onpointercancel=()=>{if(drag?.draw)s.ink=[];drag=null;map.redraw()}
 canvas.onpointerup=e=>{
   if(!drag||drag.id!==e.pointerId)return
   const d=drag;drag=null;remember()
-  const p=pos(e),q=map.world(p)
+  const p=pos(e),raw=map.world(p),q=gridTarget(raw,e)||raw
   if(d.draw){if(s.ink.length>1)finish();else s.ink=[];return}
   if(s.buffer||s.vertical||d.pan||Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>5)return
   if(s.tool==='pan'){

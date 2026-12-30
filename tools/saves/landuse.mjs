@@ -31,6 +31,9 @@ function zoneTypes(archetypes, read, lookup) {
 export function zoningOf(archetypes, read, lookup, unpack) {
   const types = zoneTypes(archetypes, read, lookup);
   const used = new Set(), blocks = [];
+  // Keep empty primary cells separately. They describe the game grid but are
+  // not a painted zone or evidence that the land is unoccupied.
+  let grid = [], gridRuns = 0;
   let count = 0, total = 0, totalRows = 0;
   for (const ar of archetypes) {
     if (!ar.count || !ar.types.has('Game.Zones.Block')) continue;
@@ -56,15 +59,23 @@ export function zoningOf(archetypes, read, lookup, unpack) {
       const [left, right, front, back] = [0, 4, 8, 12].map(k => extents.readInt32LE(j * 16 + k));
       check([left, right].every(x => x >= 0 && x <= width) &&
         [front, back].every(y => y >= 0 && y <= depth), 'Invalid zoning extents');
-      const runs = [];
+      const runs = [], slots = [];
       for (let row = front; row < back; row++) {
         for (let col = left; col < right; col++) {
           const start = (cursor + row * width + col) * 6;
           const flags = cells.readUInt16LE(start), id = cells.readUInt16LE(start + 2);
           // 0x01 excludes masked cells. 0x02 marks the secondary copy when
           // neighbouring blocks represent the same slot. 0x08 is present on
-          // retained cells. Preserve only painted primary slots.
-          if (!id || !(flags & 8) || flags & 3) continue;
+          // retained cells. Only the painted subset has a nonzero zone ID.
+          if (!(flags & 8) || flags & 3) continue;
+          if (grid) {
+            const span = slots.at(-1);
+            if (span && span[0] === row && span[1] + span[2] === col) span[2]++;
+            // Skip the optional grid entirely on extremely fragmented saves.
+            else if (++gridRuns > 1000000) grid = null;
+            else slots.push([row, col, 1]);
+          }
+          if (!id) continue;
           check(++count <= 1000000, 'Too many painted zoning cells');
           used.add(id);
           const previous = runs.at(-1);
@@ -74,16 +85,22 @@ export function zoningOf(archetypes, read, lookup, unpack) {
         }
       }
       cursor += n;
-      if (!runs.length) continue;
+      if (!runs.length && !(grid && slots.length)) continue;
       const pos = [0, 4, 8].map(k => positions.readFloatLE(offset + k));
       const direction = [12, 16].map(k => positions.readFloatLE(offset + k));
-      check(pos.every(v => Number.isFinite(v) && Math.abs(v) <= 65536) &&
-        Math.abs(Math.hypot(...direction) - 1) < 0.001, 'Invalid zoning transform');
-      blocks.push({ pos, direction, size: [width, depth], runs });
+      const valid = pos.every(v => Number.isFinite(v) && Math.abs(v) <= 65536) &&
+        Math.abs(Math.hypot(...direction) - 1) < 0.001;
+      if (runs.length) {
+        check(valid, 'Invalid zoning transform');
+        blocks.push({ pos, direction, size: [width, depth], runs });
+      }
+      if (valid && grid) grid.push({ pos, direction, size: [width, depth], runs: slots });
     }
     check(cursor === size, 'Extra zoning cell data');
   }
   const zones = [...used].sort((a, b) => a - b).map(id =>
     types.get(id) ?? { id, prefab: null, originGroup: null, kind: 'other' });
-  return { count, zones, blocks };
+  // An explicitly empty grid means every slot was excluded. Missing grid
+  // means no block data or an unsupported size, so estimates remain possible.
+  return { count, zones, blocks, ...(grid && totalRows ? { grid } : {}) };
 }

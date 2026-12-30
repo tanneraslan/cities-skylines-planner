@@ -23,16 +23,37 @@ export function* zoningRuns(zoning) {
 
 // Half-open rectangles give touching runs a single result. With different
 // overlapping block orientations, prefer the first stored primary cell.
-export function zoneAt(zoning, [east, south]) {
-  if (!zoning) return null;
-  for (const block of zoning.blocks) {
+function slotAt(blocks, [east, south]) {
+  for (const block of blocks ?? []) {
     const { pos: [x, , z], direction: [dx, dz], size: [width, depth] } = block;
     const d = 8 * (dx * dx + dz * dz);
     const col = Math.floor(width / 2 - (dz * (east - x) + dx * (south + z)) / d);
     const row = Math.floor(depth / 2 + (dz * (south + z) - dx * (east - x)) / d);
     if (col < 0 || col >= width || row < 0 || row >= depth) continue;
     const hit = block.runs.find(([r, first, length]) => r === row && col >= first && col < first + length);
-    if (hit) return zoning.zones.find(z => z.id === hit[3]) ?? null;
+    if (hit) return { block, row, col, hit };
   }
   return null;
+}
+
+export function zoneAt(zoning, point) {
+  const slot = slotAt(zoning?.blocks, point);
+  return slot ? zoning.zones.find(z => z.id === slot.hit[3]) ?? null : null;
+}
+
+// The front is the first edge. Unpainted primary cells provide geometry,
+// not evidence of vacant land, road access, or permission to build.
+export function gridCellAt(zoning, point) {
+  const slot = slotAt(zoning?.grid, point);
+  if (!slot) return null;
+  const { block, row, col } = slot;
+  return { points: runCorners(block, [row, col, 1]), depthFromStreet: row + 1 };
+}
+
+export function* gridRuns(zoning) {
+  for (const block of zoning?.grid ?? []) {
+    for (const run of block.runs) {
+      yield { points: runCorners(block, run), count: run[2], depthFromStreet: run[0] + 1 };
+    }
+  }
 }

@@ -6,8 +6,11 @@ import { decode } from './decode.mjs';
 
 const schema = 1;
 const sha = data => createHash('sha256').update(data).digest('hex');
-const saveID = (city, data) => createHash('sha256')
-  .update(JSON.stringify(['planner-save-v1-routepaths-1', city])).update(data).digest('hex').slice(0, 32);
+// Different decoders must never publish different bytes to the same immutable
+// version directory. Keep an unchanged legacy snapshot active during watching.
+const saveID = (city, data, legacy = false) => createHash('sha256')
+  .update(JSON.stringify([legacy ? 'planner-save-v1-routepaths-1' : 'planner-save-v1-grid-1', city]))
+  .update(data).digest('hex').slice(0, 32);
 
 export async function current(out) {
   try {
@@ -83,7 +86,8 @@ export async function publish(out, { cityName, data }, {
   const last = await current(out);
   if (last) {
     check(last.cityName === cityName, 'Output belongs to another city. Choose a separate --out folder.');
-    if (last.id === id) {
+    if (last.id === id || (!allowRollback && last.zoning?.gridCells === undefined &&
+      last.id === saveID(cityName, data, true))) {
       await verifyFiles(out, last);
       return { status: 'unchanged', manifest: last };
     }
@@ -106,7 +110,8 @@ export async function publish(out, { cityName, data }, {
       stops: places.filter(p => p.kind === 'stop').length, connections: places.filter(p => p.kind === 'connection').length },
     lines: { count: lines.length, pathCount: lines.filter(line => line.path).length },
     districts: { count: districts.length },
-    zoning: { count: zoning.count },
+    zoning: { count: zoning.count, gridCells: zoning.grid?.reduce((total, block) =>
+      total + block.runs.reduce((n, run) => n + run[2], 0), 0) ?? null },
     utilities: { count: utilities.length, power: utilities.filter(e => e.kind === 'power').length,
       pipe: utilities.filter(e => e.kind === 'pipe').length },
     paths: { count: paths.length, walk: paths.filter(p => p.kind === 'walk').length,

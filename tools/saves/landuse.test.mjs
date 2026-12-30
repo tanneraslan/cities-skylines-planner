@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { unpack } from './decode.mjs';
 import { zoningOf } from './landuse.mjs';
-import { runCorners, zoningRuns, zoneAt } from '../../src/zoning.mjs';
+import { runCorners, zoningRuns, zoneAt, gridCellAt, gridRuns } from '../../src/zoning.mjs';
 
 function planes(buf, stride) {
   const result = [];
@@ -65,6 +65,26 @@ test('zoning keeps primary painted cells, handles gaps, and joins through zone I
   assert.equal(result.zones[0].originGroup, 4);
   assert.equal(result.zones.at(-1).prefab, null);
   assert.equal([...zoningRuns(result)].reduce((sum, r) => sum + r.count, 0), result.count);
+});
+
+test('empty game grid includes unpainted primary slots only, independent of the painted totals', () => {
+  const item = data();
+  const { grid } = item.decode();
+  assert.deepEqual(grid[0].runs, [[0, 0, 3], [1, 0, 3], [1, 4, 1]]);
+  assert.deepEqual(grid[1].runs, [[0, 1, 2]]);
+  for (let i = 2; i < item.cells.length; i += 6) item.cells.writeUInt16LE(0, i);
+  assert.deepEqual(item.decode(), { count: 0, zones: [], blocks: [], grid });
+  const zoning = item.decode();
+  assert.equal(zoneAt(zoning, [100, 26]), null);
+  assert.deepEqual(gridCellAt(zoning, [100, 26]), {
+    points: [[104, 22], [96, 22], [96, 30], [104, 30]], depthFromStreet: 1,
+  });
+  assert.equal(gridCellAt(zoning, [92, 26]), null);
+  assert.equal(gridCellAt(zoning, [84, 26]), null);
+  assert.equal([...gridRuns(zoning)].reduce((sum, r) => sum + r.count, 0), 9);
+  item.cells.fill(0);
+  assert.deepEqual(item.decode().grid, []);
+  assert.equal(gridCellAt({blocks:[]}, [100, 26]), null);
 });
 
 test('plan corners are north-up and hit testing preserves 8 m cells under rotation', () => {

@@ -52,7 +52,9 @@ export function makeDemo(){
     blocks.push({pos:[300+i*100,106,502.5-j*115],direction:[0,1],size:[10,6],
       runs:Array.from({length:6},(_,r)=>[r,0,10,type])})
   }
-  const zoning={zones,blocks,count:blocks.length*60}
+  const grid=blocks.map(b=>({...b,runs:b.runs.map(run=>run.slice(0,3))}))
+  grid.push({pos:[-900,106,-800],direction:[0,1],size:[3,3],runs:[[0,0,3],[1,0,3],[2,0,3]]})
+  const zoning={zones,blocks,grid,count:blocks.length*60}
   const spec={width:n,height:n}
   return {manifest:{version:1,id:'demo-v1',demo:true,cityName:'Riverport',bounds:{minX:-half,maxX:half,minZ:-half,maxZ:half},
     seaLevel:100,createdAt:null,paths:{count:paths.length},districts:{count:districts.length},utilities:{count:utilities.length,power:1,pipe:1},zoning:{count:zoning.count},places:{count:places.length,buildings:places.length,stops:0,connections:0},transit:{count:transit.length},network:{roads:streets.length-3,rails:3},terrain:{...spec,scale:1/16,format:'u16le'},water:{...spec,scale:1,format:'f32le'}},

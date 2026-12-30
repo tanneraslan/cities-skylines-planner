@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -272,6 +273,33 @@ test('staged import failures preserve the last complete snapshot', async t => {
   await assert.rejects(publish(out, save, { decodeFn, stillCurrent: () => false }), /changed/);
   assert.deepEqual(await readdir(join(out, 'versions')), [first.manifest.id]);
   assert.deepEqual(await current(out), first.manifest);
+});
+
+test('an explicit refresh can add an unpainted grid without rewriting an older snapshot', async t => {
+  const { out } = await workspace(t);
+  const save = { cityName: city, data: Buffer.from('grid') };
+  const id = createHash('sha256').update(JSON.stringify(['planner-save-v1-routepaths-1', city]))
+    .update(save.data).digest('hex').slice(0, 32);
+  const legacy = { id, version: 1, cityName: city, modifiedMs: 5 };
+  await mkdir(join(out, 'versions', id), { recursive: true });
+  for (const key of ['network','terrain','water','waterways','prefabs','zoning']) {
+    const path = 'versions/' + id + '/' + key + (['terrain','water'].includes(key)?'.bin':'.json');
+    const bytes = key === 'zoning' ? '{"count":0,"zones":[],"blocks":[]}' : '[]';
+    legacy[key] = { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+    await writeFile(join(out, path), bytes);
+  }
+  await writeFile(join(out, 'snapshot.json'), JSON.stringify(legacy));
+  assert.equal((await publish(out, save, { modifiedMs: 5 })).status, 'unchanged');
+  const grid = [{ pos:[80,12,0], direction:[0,1], size:[2,1], runs:[[0,0,2]] }];
+  const decoded = { ...decodeFn(save.data), zoning: { count:0, zones:[], blocks:[], grid } };
+  const options = { decodeFn: () => decoded, modifiedMs:5, allowRollback:true };
+  const { manifest } = await publish(out, save, options);
+  assert.notEqual(manifest.id, id);
+  assert.equal(manifest.zoning.count, 0);
+  assert.equal(manifest.zoning.gridCells, 2);
+  assert.deepEqual(JSON.parse(await readFile(join(out, manifest.zoning.path))).grid, grid);
+  assert.equal(JSON.parse(await readFile(join(out, legacy.zoning.path))).grid, undefined);
+  assert.equal((await publish(out, save, options)).status, 'unchanged');
 });
 
 test('prune respects active, recent and modified cache entries', async t => {

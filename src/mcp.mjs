@@ -10,7 +10,7 @@ import { point,cubic,mode,proposalSchema,groupSchema,propose,design,openEnds,rev
 import { featureBounds,intersects,sample,extents,cubicOf } from './spatial.mjs'
 import { inventory } from './catalog.mjs'
 import { analyzeDesign } from './geometry/index.mjs'
-import {zoningRuns,zoneAt} from './zoning.mjs'
+import {zoningRuns,zoneAt,gridRuns,gridCellAt} from './zoning.mjs'
 import {routeAudit,corridorOptions} from './route-audit.mjs'
 import { gradeCheck } from './grade.mjs'
 import {traceRail} from './rail-trace.mjs'
@@ -136,16 +136,20 @@ register('city_places','Read saved buildings, stops or outside links, limited to
    })
    return {snapshot:m.id,available:!!m.places,total:places.length,places:places.slice(offset,offset+limit)}
  })
-register('saved_zoning','Supply a point for a saved primary cell, or bbox to page contiguous row rectangles. Plan metres. Counts include whole intersecting runs. Absent records or a null cell do not establish land availability. Categories are inferred from saved zone codes and flags.',
- {...page,bbox:bounds.optional(),point:point.optional()},({bbox,point,offset,limit})=>{
+register('saved_zoning','Supply a point or bbox in plan metres. Defaults to painted zoning. Use grid:true for saved primary 8 m cells including unpainted ones. The first edge faces the street. depthFromStreet counts rows starting at 1. Counts include whole intersecting runs. Grid geometry does not prove vacancy, road access or buildability. Older snapshots may lack grid data.',
+ {...page,bbox:bounds.optional(),point:point.optional(),grid:z.boolean().default(false)},({bbox,point,offset,limit,grid})=>{
    if(!point&&!bbox)throw Error('Provide a point or map bounds.')
    const m=readManifest(),context={snapshot:m.id,available:!!m.zoning}
    if(!m.zoning)return context
    const zoning=JSON.parse(file(m,'zoning'))
+   if(grid){
+     context.gridAvailable=Array.isArray(zoning.grid)
+     if(point)return {...context,zone:zoneAt(zoning,point),cell:gridCellAt(zoning,point)}
+   }
    if(point)return {...context,zone:zoneAt(zoning,point)}
    const runs=[]
    let total=0
-   for(const run of zoningRuns(zoning)){
+   for(const run of grid?gridRuns(zoning):zoningRuns(zoning)){
      if(!intersects(extents(run.points),bbox))continue
      if(total++>=offset&&runs.length<limit)runs.push(run)
    }

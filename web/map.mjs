@@ -3,7 +3,8 @@ import {paintGuide} from './overlay.mjs'
 import {colors,filterScene} from '/scene.mjs'
 export {colors}
 import {cubicOf,sample,extents,featureBounds,intersects} from '/spatial.mjs'
-import {zoningRuns,zoneAt} from '/zoning.mjs'
+import {zoningGuide} from './zone-grid.mjs'
+import {zoningRuns,zoneAt,runCorners} from '/zoning.mjs'
 import {drawServices} from './transport.mjs'
 import {lotOutline} from '/transit.mjs'
 export const zoneColors={residential:'#63a761',commercial:'#458ec9',industrial:'#dc9c38',office:'#946ac2',other:'#9c8674'}
@@ -54,6 +55,7 @@ export function makeMap(canvas,state){
   const ctx=canvas.getContext('2d'),cam={x:0,y:0,z:1}
   let w,h,dpr,pending=false,raster,edges=[],visible=[],hitList=[],serviceHits=[],lots=[],lotHits=[]
   const world=([x,y])=>[cam.x+(x-w/2)/cam.z,cam.y+(y-h/2)/cam.z]
+  const cells=zoningGuide({runCorners,intersects,cubicOf})
   const screen=([x,y])=>[(x-cam.x)*cam.z+w/2,(y-cam.y)*cam.z+h/2]
   function resize(){
     w=canvas.clientWidth;h=canvas.clientHeight;dpr=Math.min(devicePixelRatio,2)
@@ -262,6 +264,8 @@ export function makeMap(canvas,state){
         label([b[0],b[1]+22/z],'End','#154947')
       }
     }
+    cells.paint(ctx,state,screen,box,z,w,h)
+    if(state.gridHit)dot(state.gridHit,'#6744ad',5)
     drawScale(z)
   }
   function drawScale(z){
@@ -296,5 +300,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,redraw,fit,zoom,pan,world,screen,hit,hitRail,handle,relief(){raster=null;redraw()}}
+  return {init,cam,redraw,fit,zoom,pan,world,screen,hit,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
 }

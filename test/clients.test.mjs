@@ -72,6 +72,15 @@ test('guide and editor load identical terrain through the same client with diffe
   assert.deepEqual(full.city,loaded.city)
   assert.deepEqual(full.views,loaded.views)
 })
+test('unpainted streets keep their saved grid in the editor, without extra guide requests',async()=>{
+  const zoning={count:0,zones:[],blocks:[],grid:[{pos:[80,10,0],direction:[0,1],size:[4,1],runs:[[0,0,4]]}]}
+  const port=memory({city:{...city,zonedCells:0},zoning})
+  const editor=await createSession(port.request).open()
+  assert.deepEqual(editor.city.zoning,zoning)
+  const guide=await createSession(port.request,{guide:true}).open()
+  assert.equal(guide.city.zoning,null)
+  assert.equal(port.calls.filter(s=>s==='zoning?id=current').length,1)
+})
 test('editor requests an explicit watch state without sending plan or city data',async()=>{
   const calls=[]
   const editor=createSession(async(path,body)=>{calls.push([path,body]);return body})

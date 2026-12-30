@@ -19,7 +19,8 @@ export function createSession(request,{guide=false}={}){
       read('network'),read('waterways',!!meta.waterways),read('terrain'),read('water'),drawings(meta),
       read('places',!guide&&!!meta.placeCount),read('transit',!guide&&!!meta.lineCount),
       read('districts',!guide&&!!meta.districtCount),read('paths',!guide&&!!meta.pathCount),
-      read('zoning',!guide&&!!meta.zonedCells,null),read('utilities',!guide&&!!meta.utilityCount)])
+      // A new subdivision can have a complete street grid and zero painted cells.
+      read('zoning',!guide&&meta.zonedCells!=null,null),read('utilities',!guide&&!!meta.utilityCount)])
     const city={...meta,network,channels,places,transit,paths,zoning,utilities,observedTransit:transit,
       districts:districts.map(d=>({kind:'area',id:d.id,points:d.points.map(([x,,z])=>[x,-z])})),
       markers:placesFor({places}),heights:new Uint16Array(heights),depths:new Float32Array(water)}

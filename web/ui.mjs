@@ -9,7 +9,7 @@ export {$,esc,icon,button}
 const b=button
 export const tools={pan:['hand','Select / pan',''],sketch:['pencil','Sketch','Drag a freehand line'],pin:['map-pin','Landmark','Click to place a landmark'],area:['vector-polygon','Area','Click the corners of a site'],road:['route','Road','Click along a road alignment'],rail:['train-track','Rail','Click along a rail alignment'],transit:['bus','Transit line','Click stops and bends in travel order'],measure:['ruler','Measure','Click points to measure']}
 export const layers=[
-  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['power','Power lines & cables','#99366a'],['pipe','Water & sewage pipes','#006885'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
+  ['Base map',['roads','Streets & highways',''],['rails','Railways',''],['walk','Pedestrian paths','#98591f'],['cycle','Cycle routes','#087960'],['lots','Building lots','#b5ae99'],['zoneGrid','Zoning squares','#367a77'],['zoning','Saved zoning','#cd9448'],['districts','District boundaries','#677749'],['power','Power lines & cables','#99366a'],['pipe','Water & sewage pipes','#006885'],['waterways','Shipping lanes','#3b849a'],['water','Water depth','#8dc3cd'],['relief','Terrain relief','#c3d1ab'],['contours','Contours · 5 m','#aba890'],['names','Place labels','#405355']],
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
 export function toolbar(s){
@@ -57,6 +57,8 @@ export function sidebar(s){
     el.innerHTML=(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
     layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='power'||k==='pipe'?s.city.observed[k]:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
       '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
+      (s.layers.zoneGrid&&!s.blockPick?'<button class="line" data-action="layer-zoneSnap" aria-pressed="'+s.layers.zoneSnap+'">Snap to corners'+icon(s.layers.zoneSnap?'check':'square')+'</button>'+
+        '<small>Zoom to street level for 8 m cells. Solid lines follow saved cells. Dashes show estimates. Hold Alt to skip snapping.</small>':'')+
       (s.layers.zoning&&s.city.zoning?'<h3>Painted cells · '+s.city.zonedCells.toLocaleString()+'</h3>'+
         Object.entries(zoneColors).map(([k,col])=>'<button class="line '+(s.layers['zone_'+k]?'':'off')+'" data-action="layer-zone_'+k+'" aria-pressed="'+s.layers['zone_'+k]+'"><i style="background:'+col+'"></i>'+k[0].toUpperCase()+k.slice(1)+icon(s.layers['zone_'+k]?'eye':'eye-off')+'</button>').join('')+
         '<small>Classes inferred from saved zone codes. Select an exposed zone to see its prefab.</small>':'')+
