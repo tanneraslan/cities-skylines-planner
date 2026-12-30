@@ -1,6 +1,6 @@
 import {api,copyText} from './host.mjs'
 import {esc,icon} from './controls.mjs'
-import {previewCache,renderArt} from './art.mjs'
+import {observeArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
 import {rowShuffle} from '/row-state.mjs'
@@ -77,9 +77,15 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   const el=q=>panel.querySelector(q),button=k=>el('[data-block="'+k+'"]')
   const form=el('form'),fields=form.elements
   const result=el('[data-row]'),status=el('output'),search=el('[type=submit]'),zonePick=el('.zone-select select')
-  const cache=previewCache(api,32),snapshot=s.city.id
+  const snapshot=s.city.id
+  let stopArt
   let revision=s.plan.revision,generation=0,building=false,custom=false,manual=null,requesting=false
   const model=s.blockPick={pick,close,cells:true,snap:true,start:null,end:null,side:'right',hover:-1,zones:[],active:-1,draft:[],site:null}
+  model.refreshArt=()=>{
+    stopArt?.()
+    if(model.report&&!panel.hidden)
+      stopArt=observeArt(result,model.report.lots.map(l=>l.item.assetRef),'article[data-lot] figure')
+  }
   Object.assign(model,draftHandlers(model,map,{finish:detect,inside:p=>inside(s.city,p),
     notify:text=>status.textContent=text,ready:n=>{
       button('finish').disabled=n<3;button('undo').disabled=n===0
@@ -155,7 +161,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
   document.body.classList.add('blocking')
   if(innerWidth<=720)document.body.classList.add('fold')
   function close(){
-    generation++;cache.clear();panel.remove()
+    generation++;stopArt?.();panel.remove()
     if(s.blockPick===model)s.blockPick=null
     if(s.parkedLots===model)s.parkedLots=null
     document.body.classList.remove('blocking')
@@ -169,6 +175,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     model.cursor=null
     cancel()
     s.parkedLots=model;s.blockPick=null;panel.hidden=true
+    stopArt?.()
     document.body.classList.remove('blocking')
     s.layers.zoneGrid=priorCells
     s.gridHit=null
@@ -181,6 +188,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     choose(null)
     priorCells=s.layers.zoneGrid
     s.parkedLots=null;s.blockPick=model;panel.hidden=false
+    model.refreshArt()
     model.cellToggle(model.cells)
     document.body.classList.add('blocking')
     if(changed()){
@@ -196,6 +204,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
     search.disabled=false;button('all').textContent='Fill all zones'
   }
   function clear(){
+    stopArt?.()
     result.replaceChildren();status.textContent=''
     el('.lot-key').replaceChildren()
     Object.assign(model,{hover:-1,report:null,roofs:null,fit:null,fitBoundary:null,fitSettings:null,options:null})
@@ -452,10 +461,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
         lot.manualTags=tags;filters.reload()
       }})
     })
-    ;(async()=>{for(const [i,art] of arts.entries()){
-      if(!art.isConnected||model.report!==r)break
-      await renderArt(art,r.lots[i].item.assetRef,cache)
-    }})().catch(()=>{})
+    model.refreshArt()
     if(replaceIndex!=null)el('[data-lot="'+replaceIndex+'"] [data-block=swap]')?.focus({preventScroll:true})
     map.redraw()
   }

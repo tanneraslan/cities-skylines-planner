@@ -16,7 +16,8 @@ import {reviewUpdates} from './plan.mjs'
 import {networkReport} from './network-report.mjs'
 import {siteCandidates} from './sites.mjs'
 import { openWorkspace } from './workspace.mjs'
-import {inventoryStamp,readBuildingPreview,readThumbnail} from '../tools/inventory/index.mjs'
+import {inventoryStamp,readBuildingPreview,readThumbnail,readBuildingModel} from '../tools/inventory/index.mjs'
+import {packModel} from './building-model.mjs'
 import { inventory } from './catalog.mjs'
 
 const types={'.mjs':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml'}
@@ -149,7 +150,15 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         const p=workspace.state(m)
         return ok({revision:p.revision,snapshot:m.id,...gradeCheck(loadCity(m),p.features.find(f=>f.id===url.searchParams.get('id')),{limit})})
       }
-      if(path==='/api/city')return ok(publicInfo(m))
+      if(path==='/api/city')return ok({...publicInfo(m),buildingModels:!m.demo})
+      if(path==='/api/building-model'){
+        if(m.demo)return send(404,{error:'Demo mode has no local inventory.'})
+        const q=url.searchParams
+        const ref={packageId:q.get('id'),version:q.get('version'),assetId:q.get('assetId')}
+        const model=await readBuildingModel({...ref,detail:q.get('detail')==='area'?'area':'full'})
+        if(!model)return ok({source:'unavailable'})
+        return ok(packModel(model,ref),'application/octet-stream')
+      }
       if(path==='/api/building-preview'){
         if(m.demo)return send(404,{error:'Demo mode has no local inventory.'})
         const q=url.searchParams

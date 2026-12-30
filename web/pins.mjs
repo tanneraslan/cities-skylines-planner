@@ -125,6 +125,8 @@ export function pinHover(s,map){
   }
   function invalidate(){
     reset()
+    s.resetModels?.()
+    s.blockPick?.refreshArt()
     s.refreshMemberArt?.()
     if(s.city&&s.plan)showArtwork(s)
   }

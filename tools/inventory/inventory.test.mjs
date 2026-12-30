@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { deflateRawSync, crc32 } from 'node:zlib';
-import { readBuildingPreview, readThumbnail, scanInventory } from './index.mjs';
+import { deflateRawSync, crc32, zstdCompressSync } from 'node:zlib';
+import { readBuildingModel, readBuildingPreview, readThumbnail, scanInventory } from './index.mjs';
+import { MeshoptEncoder } from 'meshoptimizer/encoder';
 
 const member=(sourceId,opts={})=>({sourceId,source:'pdx_mods',isEnabled:true,...opts});
 const item=(id,opts={})=>({id,source:'pdx_mods',version:'1',displayName:'Example '+id,...opts});
@@ -26,7 +27,8 @@ async function setup(t,mods,items,overrides={}) {
     },
     scan:opts=>scanInventory({gameRoot,...opts}),
     preview:(id,version)=>readThumbnail({gameRoot,id,version}),
-    picture:options=>readBuildingPreview({gameRoot,...options})
+    picture:options=>readBuildingPreview({gameRoot,...options}),
+    shape:options=>readBuildingModel({gameRoot,...options})
   };
 }
 
@@ -74,6 +76,61 @@ function zip(members,zip64=false) {
   return Buffer.concat([...local,dir,end]);
 }
 const textAsset=JSON.stringify({$type:'0|Game.Prefabs.BuildingPrefab, Game',name:'Foundry',components:[{name:'Ignore'}],m_LotWidth:6,m_LotDepth:8});
+test('model follows exact package and content IDs, transforms the vertices and rejects ambiguous or broken data',async t=>{
+  const {put,scan,shape}=await setup(t,[member('1')],[item('1')])
+  await MeshoptEncoder.ready
+  const pos=new Float32Array([1,0,2, 3,4,7, 1,4,9])
+  const idx=new Uint32Array([0,1,2])
+  const vertices=zstdCompressSync(MeshoptEncoder.encodeVertexBuffer(new Uint8Array(pos.buffer),3,12))
+  const indices=zstdCompressSync(MeshoptEncoder.encodeIndexBuffer(new Uint8Array(idx.buffer),3,4))
+  const h=Buffer.alloc(138)
+  h.writeUInt16LE(1);h.writeUInt32LE(1,2);h.writeUInt32LE(3,6) // meshopt streams
+  h.writeUInt32LE(vertices.length,22);h.writeUInt32LE(indices.length,78)
+  for(const at of [86,90,102,110])h.writeUInt32LE(3,at)
+  const raw=Buffer.concat([h,indices,vertices])
+  const one='f'.repeat(32),two='b'.repeat(32)
+  const mesh={m_RequireState:0,m_Mesh:'CID:'+one,m_Position:{x:1,y:2,z:3},m_Rotation:{value:{x:0,y:1,z:0,w:0}}}
+  const building=JSON.stringify({...JSON.parse(textAsset),active:true,m_Meshes:{$rcontent:[mesh]}})
+  const render=JSON.stringify({$type:'Game.Prefabs.RenderPrefab, Game',active:true,m_GeometryAsset:'CID:'+two})
+  const entries=[['foundry.Prefab',building],['alias.Prefab',render],['alias.Prefab.cid',one],['mesh.Geometry.cid',two]]
+  const write=(data,extra=[])=>put('1_1','example.cok',zip([...entries,['mesh.Geometry',data,8],...extra]))
+  await write(raw)
+  const [p]=(await scan({includeAssets:true})).packages
+  const ref={packageId:p.id,version:p.version,assetId:p.assets[0].id}
+  const model=await shape(ref)
+  assert.deepEqual([...model.parts[0].positions],[0,2,1,-2,6,-4,0,6,-6])
+  const packed=zip([...entries,['mesh.Geometry',raw,8],['unused.VTTexture','compressed',8]])
+  // Simulate a large declared optional tile without allocating or extracting it.
+  packed.writeUInt32LE(16*1024**2,packed.lastIndexOf(Buffer.from('unused.VTTexture'))-46+24)
+  await put('1_1','example.cok',packed)
+  assert.deepEqual((await shape(ref)).parts[0].positions,model.parts[0].positions)
+  assert.equal(await shape({...ref,version:'2'}),null)
+  await write(raw,[['duplicate.Geometry.cid',two]])
+  assert.equal(await shape(ref),null)
+  await write(raw.subarray(0,-1))
+  assert.equal(await shape(ref),null)
+  const big=Buffer.from(raw);big.writeUInt32LE(0xffffffff,86)
+  await write(big)
+  assert.equal(await shape(ref),null)
+
+  // An alternate shell in a sibling archive can supply both linked files.
+  const shell=zip(entries.slice(0,1))
+  const linked=zip([...entries.slice(1),['mesh.Geometry',raw,8]])
+  await put('1_1','example.cok',shell)
+  await put('1_1','shared.cok',linked)
+  assert.equal((await shape(ref)).parts.length,1)
+  await put('1_1','duplicate.cok',linked)
+  assert.equal(await shape(ref),null)
+
+  // Follow direct dependencies only while the matching mod is enabled.
+  for(const [declared,enabled] of [[true,true],[true,false],[false,true]]){
+    const dep=await setup(t,[member('1'),member('2',{isEnabled:enabled})],
+      [item('1',{dependencies:declared?[{type:'MOD',id:'2'}]:[]}),item('2')])
+    await dep.put('1_1','example.cok',shell)
+    await dep.put('2_1','shared.cok',linked)
+    assert.equal(Boolean(await dep.shape(ref)),declared&&enabled)
+  }
+})
 function binaryAsset() {
   const int=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
   const string=s=>Buffer.concat([Buffer.from([1]),int(s.length),Buffer.from(s,'utf16le')]);

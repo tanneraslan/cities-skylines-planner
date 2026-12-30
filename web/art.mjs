@@ -73,8 +73,8 @@ export async function renderArt(el,ref,cache=sharedArt){
 }
 
 // One visible card at a time. Skip cards scrolled past while reading a pack.
-export function observeArt(container,refs){
-  const pending=new Set(),nodes=container.querySelectorAll('figure.pinArt')
+export function observeArt(container,refs,selector='figure.pinArt'){
+  const pending=new Set(),nodes=container.querySelectorAll(selector)
   let busy=false,stopped=false
   async function drain(){
     if(busy)return
@@ -97,9 +97,16 @@ export function observeArt(container,refs){
     drain()
   },{rootMargin:'80px 0px'})
   nodes.forEach((el,i)=>{
+    el.request=null
+    const image=el.querySelector('img')
+    image.hidden=true;image.removeAttribute('src');image.alt=''
+    el.classList.remove('unavailable')
     el.dataset.index=i
     el.querySelector('figcaption').textContent='Loading preview…'
     observer.observe(el)
   })
-  return ()=>{stopped=true;observer.disconnect();pending.clear()}
+  return ()=>{
+    stopped=true;observer.disconnect();pending.clear()
+    nodes.forEach(el=>{el.request=null})
+  }
 }

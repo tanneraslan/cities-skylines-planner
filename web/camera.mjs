@@ -70,6 +70,19 @@ export function setupCamera(s,map,{remember,toast}){
     if(active()&&!update)update=setTimeout(()=>{update=null;map.redraw()},150)
   },ref=>s.city?.buildingModels?loadModel(ref):null)
   const {models}=queue
+  // The same package version can gain or lose a dependency when changing
+  // playsets. Drop both successful and failed reads without touching pins.
+  s.resetModels=()=>{
+    queue.clear();entries=[];scoreKey=null
+    engine?.buildings.clear()
+    const block=s.blockPick??s.parkedLots
+    if(!block)return
+    block.roofs=null
+    document.querySelector('.frontage [data-composition]')?.replaceChildren()
+    for(const el of document.querySelectorAll('.frontage [data-model],.frontage [data-height]'))
+      el.textContent='Model unverified'
+    map.redraw()
+  }
   const ground=([x,y])=>(sample(s.city,'terrain',x,y)??s.city.seaLevel)+(sample(s.city,'water',x,y)||0)
   function view(){
     const {x,y,z}=cam,width=canvas.clientWidth,height=canvas.clientHeight

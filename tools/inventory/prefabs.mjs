@@ -3,7 +3,6 @@
 import { open } from 'node:fs/promises';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-
 import { rasterPreview } from './preview.mjs';
 
 const MAX_DIRECTORY = 16 * 1024 * 1024;
@@ -188,6 +187,8 @@ async function iconFor(entries,load,id,archive,assetId,stamp){
   }catch{return fallback}
 }
 
+// The game stores render references, geometry and texture pages in separate
+// containers. A cached index may only be used with the exact same file stamp.
 export const archiveStamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs].join('|')
 export function archiveReader(f,offset){
   async function dataOffset({local,key,method,bytes}){
@@ -207,10 +208,20 @@ export function archiveReader(f,offset){
     if(b.length!==plain||crc32(b)!==crc)throw Error('Size or CRC mismatch')
     return b
   }
-  return {dataOffset,contents}
+  async function slice(entry,start,length){
+    if(entry.method!==0||start<0||length<0||length>524288||start+length>entry.bytes)throw Error('Bad tile range')
+    return read(f,(await dataOffset(entry))+start,length)
+  }
+  return {dataOffset,contents,slice}
 }
 
-export async function buildingAssets(filename, id, archiveName, collectIdentities=false, previewId=null) {
+export async function buildingAssets(filename, id, archiveName, collectIdentities=false, previewId=null, model=false, dependencies=null) {
+  return inspectArchive(filename,{id,archiveName,collectIdentities,previewId,model,dependencies})
+}
+export function modelDirectory(filename,kind,index){
+  return inspectArchive(filename,{model:true,kind,index})
+}
+async function inspectArchive(filename,{id,archiveName,collectIdentities,previewId,model,dependencies,kind,index}){
   const f = await open(filename, 'r');
   try {
     const before=await f.stat();
@@ -231,7 +242,7 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
       dirSize = Number(ext.readBigUInt64LE(40));
       offset = Number(ext.readBigUInt64LE(48));
     }
-    if (count > MAX_ENTRIES || offset + dirSize > size) throw Error('Directory limit');
+    if (count > (kind==='game'?65535:MAX_ENTRIES) || offset + dirSize > size) throw Error('Directory limit');
     const dir = await read(f,offset,dirSize);
     const assets = [], entries = [], identities=[];
     let consumed = 0, limited = false;
@@ -242,11 +253,14 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
       const next = extraEnd + dir.readUInt16LE(pos + 32);
       if (next > dir.length) throw Error('Invalid directory bounds');
       const name = dir.toString('utf8', start, nameEnd);
-      if (/\.(SaveGameMetadata|SaveGameData|MapMetadata)$/i.test(name)) return previewId?null:{assets:[], limited:false};
-      if (/\.Prefab$/i.test(name) || (previewId ? /\.(png|jpe?g)(\.cid)?$/i : /\.Prefab\.cid$/i).test(name)) {
+      if (/\.(SaveGameMetadata|SaveGameData|MapMetadata)$/i.test(name)) return previewId||index?null:{assets:[], limited:false};
+      if (/\.Prefab$/i.test(name) || (!previewId&&/\.Prefab\.cid$/i.test(name)) || (model ? /\.(Prefab\.cid|Geometry(\.cid)?|Surface(\.cid)?|VTTexture)$/i.test(name) : previewId && /\.(png|jpe?g)(\.cid)?$/i.test(name))) {
         let local = dir.readUInt32LE(pos + 42);
         const bytes = dir.readUInt32LE(pos + 20), plain = dir.readUInt32LE(pos + 24);
         const method = dir.readUInt16LE(pos + 10);
+        // Only stored VT pages allow a bounded slice. Large compressed
+        // textures are optional and must not suppress a valid building mesh.
+        if(model&&method!==0&&/\.VTTexture$/i.test(name)){pos=next;continue}
         if (local === 0xffffffff) {
           for (let k=nameEnd; k + 4 <= extraEnd;) {
             const id = dir.readUInt16LE(k), len = dir.readUInt16LE(k+2);
@@ -259,15 +273,31 @@ export async function buildingAssets(filename, id, archiveName, collectIdentitie
           }
         }
         if (dir.readUInt16LE(pos + 8) & 1 || ![0,8].includes(method) || local >= offset ||
-            (method===0 && bytes!==plain) || (method===8 && Math.max(bytes,plain) > (previewId?4194304:MAX_COMPRESSED_PREFAB))) limited=true;
+            (method===0 && bytes!==plain) || (method===8 && Math.max(bytes,plain) > (model?8388608:previewId?4194304:MAX_COMPRESSED_PREFAB))) limited=true;
         else entries.push({name,local,bytes,plain,method,key:dir.subarray(start,nameEnd),crc:dir.readUInt32LE(pos+16)});
       }
       pos=next;
     }
-    const {dataOffset,contents}=archiveReader(f,offset)
+    const {dataOffset,contents,slice}=archiveReader(f,offset)
+    if(index){
+      if(limited)return null
+      const stamp=archiveStamp(before)
+      const result=await index({entries,contents,slice,offset,stamp})
+      return archiveStamp(await f.stat())===stamp?result:null
+    }
     if(previewId){
       if(limited)return null
-      const result=await iconFor(entries,contents,id,archiveName,previewId,archiveStamp(before)+'|'+crc32(dir))
+      let result
+      if(model){
+        const matches=entries.filter(e=>/\.Prefab$/i.test(e.name)&&memberId(id,archiveName,e.name)===previewId)
+        if(matches.length!==1)return null
+        const raw=await contents(matches[0],MAX_COMPRESSED_PREFAB)
+        const building=readBuildingHeader(raw.subarray(0,SAMPLE),raw.subarray(-SAMPLE))
+        if(!building?.lotCells)return null
+        const {readModel}=await import('./geometry.mjs')
+        const stamp=[filename,archiveStamp(before),crc32(dir)].join('|')
+        result={building,parts:await readModel(raw,entries,contents,slice,stamp,dependencies)}
+      }else result=await iconFor(entries,contents,id,archiveName,previewId,archiveStamp(before)+'|'+crc32(dir))
       const after=await f.stat()
       return archiveStamp(before)===archiveStamp(after)?result:null
     }

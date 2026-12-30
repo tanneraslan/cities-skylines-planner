@@ -30,6 +30,10 @@ Merge the returned `nextShuffle` into the same geometry and preference inputs. I
 
 ## Review
 
+The local companion reads supported meshes from installed game content and enabled packages. Area previews prefer a linked lower-detail mesh and small base-color textures. **Study colors** indicate simplified materials. **Estimated boxes** are selectable placeholders. The model count describes geometry coverage, not placement eligibility. After a playset change the planner rechecks the visible models and thumbnails while keeping your selections.
+
+For an agent review, set `includeImage: true` on `plan_block` to request a street and roof study of the selected row. This sends the rendered image to the requesting MCP client. The default response has no image. Keep props, terrain, clearances and exact materials on the in-game checklist.
+
 Choose **Lots** and trace around a block, including its street edges. Close the outline, then use **Frontage priority** to give one street the corners. The first street fills automatically. **Fill all zones** previews the rest in the same view. Switch to 3D to inspect the block. When a model is missing, a selectable box shows its estimated volume.
 
 Click a lot to select it. Shift-click adds to the selection across streets. Ctrl-click or Cmd-click pins a building. **Keep** locks individual properties. **Shuffle selected** leaves the remaining addresses alone. **Pause** or Escape keeps your work in the current tab while you use another tool. Choose **Resume lots** before reloading or changing cities. **Review street** sends the active row to the plan for review.

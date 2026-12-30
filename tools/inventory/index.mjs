@@ -1,7 +1,7 @@
 import { lstat, open, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { buildingAssets } from './prefabs.mjs';
+import { archiveStamp, buildingAssets } from './prefabs.mjs';
 import { rasterPreview } from './preview.mjs';
 import { cachedHeaders, evidenceIndex } from './evidence.mjs';
 
@@ -101,16 +101,96 @@ export async function inventoryStamp(gameRoot){
   }))).join('|')
 }
 
-export async function readBuildingPreview({packageId:id,version,assetId,gameRoot}={}){
+export async function readBuildingPreview(options){
+  if(options?.packageId!=='cs2:game')return buildingResource(options,false)
+  const model=await readBuildingModel({...options,detail:'thumbnail'})
+  if(!model)return null
+  try{
+    const {studyThumbnail}=await import('../../src/block-view.mjs')
+    const image=studyThumbnail(model)
+    return image?{building:model.building,image}:null
+  }catch{return null}
+}
+export const readBuildingModel=async options=>{
+  if(options?.packageId!=='cs2:game')return buildingResource(options,true)
+  const {vanillaModel}=await import('./vanilla.mjs')
+  return vanillaModel(options).catch(()=>null)
+}
+// Parsing a large catalog for each house can stall a block preview. Keep
+// only its direct dependency IDs, never thumbnails, paths or playset state.
+let dependencyCache
+async function dependencyIds(cache,id,version){
+  const name='pdx_mods_cache.json',file=path.join(cache,name)
+  const stat=await lstat(file).catch(()=>null)
+  if(!stat?.isFile())return []
+  const stamp=archiveStamp(stat)
+  if(dependencyCache?.file!==file||dependencyCache.stamp!==stamp){
+    const job=(async()=>{
+      const byVersion=new Map(),meta=await settings(cache,name,96*1024**2,[],'')
+      if(!Array.isArray(meta?.items)||meta.items.length>100000)return byVersion
+      for(const mod of meta.items){
+        if(mod?.source!=='pdx_mods'||!numeric(mod.id)||!numeric(mod.version))continue
+        const key='pdx_mods:'+mod.id+':'+mod.version
+        const required=mod.dependencies
+        const ids=!byVersion.has(key)&&Array.isArray(required)&&required.length<=64
+          ?unique(required.filter(d=>d?.type==='MOD'&&numeric(d.id)).map(d=>'pdx_mods:'+d.id)):[]
+        byVersion.set(key,ids.length<=8?ids:[])
+      }
+      return byVersion
+    })()
+    dependencyCache={file,stamp,job}
+  }
+  const ids=(await dependencyCache.job).get(id+':'+version)??[]
+  return ids.length&&archiveStamp(await lstat(file))===stamp?ids:[]
+}
+// Resolve each direct dependency against the current enabled playset.
+async function linkedArchives(id,version,gameRoot){
+  const cache=path.join(gameRoot??defaultGameRoot(),'.cache','Mods')
+  const ids=await dependencyIds(cache,id,version)
+  if(!ids.length)return {}
+  const archives=[],sources=[]
+  for(const dep of ids){
+    if(dep===id)continue
+    const opts={id:dep,enabled:true,gameRoot}
+    const dir=await resolvePackage(opts)
+    if(!dir)continue
+    const group=await payload(dir)
+    if(group.truncated||archives.length+group.archives.length>12)return {}
+    archives.push(...group.archives)
+    sources.push({opts,dir})
+  }
+  const {modelIndex}=await import('./geometry-archive.mjs')
+  const indices=[]
+  for(const file of archives)indices.push(await modelIndex(file))
+  return {indices,sources}
+}
+async function buildingResource({packageId:id,version,assetId,gameRoot,detail}={},model){
   if(!numeric(version)||typeof assetId!=='string'||!assetId.startsWith(id+':')||
     !/^pdx_mods:\d{1,16}:[a-f0-9]{24}$/.test(assetId))return null
   const dir=await resolvePackage({id,version,gameRoot})
   if(!dir)return null
-  const {archives}=await payload(dir)
+  const {archives,truncated}=await payload(dir)
+  let dependencies,siblings
+  async function linked(sourceFile,cid){
+    const {modelIndex,uniqueLink}=await import('./geometry-archive.mjs')
+    if(archives.length>1){
+      if(truncated||archives.length>12)return null
+      if(!siblings){
+        siblings=[]
+        for(const file of archives)if(file!==sourceFile)siblings.push(await modelIndex(file))
+      }
+      const local=await uniqueLink(siblings,cid)
+      if(local)return local
+    }
+    dependencies??=await linkedArchives(id,version,gameRoot)
+    if(!dependencies.indices)return null
+    return uniqueLink(dependencies.indices,cid)
+  }
   for(const file of archives.slice(0,64)){
     const name=path.relative(dir,file).split(path.sep).join('/')
-    const found=await buildingAssets(file,id,name,false,assetId).catch(()=>null)
+    const found=await buildingAssets(file,id,name,false,assetId,model,{detail,linked:cid=>linked(file,cid)}).catch(()=>null)
     if(found){
+      for(const source of dependencies?.sources??[])if(await resolvePackage(source.opts)!==source.dir)return null
       return await resolvePackage({id,version,gameRoot})===dir?found:null
     }
   }

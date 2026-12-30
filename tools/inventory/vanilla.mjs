@@ -267,3 +267,14 @@ export async function vanillaPackage(prefabs,custom=[]){
     issues:[],dlc:[],tags:['Vanilla'],requires:[],readyForReview:true,assetScan:'headers',
     assets:pack.assets.map(({meshes,...a})=>({...a,referencedBySave:prefabs?known.has(a.name):null}))}
 }
+
+export async function vanillaModel({version,assetId,detail}){
+  if(!/^cs2:game:[a-f0-9]{24}$/.test(assetId))return null
+  const pack=await vanillaIndex()
+  if(!pack||pack.version!==version)return null
+  const a=pack.assets.find(a=>a.id===assetId)
+  if(!a)return null
+  const {readVanillaModel}=await import('./vanilla-model.mjs')
+  return readVanillaModel({folder:pack.folder,archiveName:'Blob.cok',id:'cs2:game',assetId,detail,
+    name:a.name,lotCells:a.lotCells,meshes:a.meshes})
+}

@@ -45,6 +45,7 @@ test('MCP roundtrip keeps player ink and decisions separate from review proposal
     assert.match(response.content[0].text,pattern)
   }
   const {tools}=await client.listTools()
+  assert.equal(tools.find(t=>t.name==='plan_block').inputSchema.properties.includeImage.default,false)
   assert.deepEqual(tools.filter(tool=>!tool.annotations?.readOnlyHint).map(tool=>tool.name),['propose_feature','propose_group'])
   assert.ok(!tools.some(tool=>/accept|delete|edit|import|execute|undo|publish/.test(tool.name)))
   const start=await read('planner_context')

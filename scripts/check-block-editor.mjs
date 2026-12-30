@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {once} from 'node:events'
 import {chromium} from 'playwright'
+import {packModel} from '../src/building-model.mjs'
 
 const dir=mkdtempSync(join(tmpdir(),'planner-block-editor-'))
 process.env.PLANNER_HOME=dir
@@ -36,13 +37,35 @@ try{
     (process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined)})
   const page=await browser.newPage({viewport:{width:1470,height:900}})
   const errors=[],rows=[]
+  const models=process.argv.includes('--models')
+  let generation=0,polled=false
+  if(models){
+    const meta=await (await fetch(url+'/api/city',{headers})).json()
+    assert.equal(meta.buildingModels,false)
+    assert.equal((await fetch(url+'/api/building-model',{headers})).status,404)
+    await page.route('**/api/city',r=>r.fulfill({json:{...meta,buildingModels:true}}))
+    await page.route('**/api/status',async r=>{
+      const status=await (await fetch(url+'/api/status',{headers})).json()
+      polled=true
+      await r.fulfill({json:{...status,inventoryStamp:'test-'+generation}})
+    })
+  }
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   page.setDefaultTimeout(6500)
   await page.route('**/api/building-facets',r=>r.fulfill({json:{snapshot:plan.snapshot,collections:[],groups:[],tags:[],total:9,rowEligible:9}}))
   await page.route('**/api/building-preview?*',r=>r.fulfill({json:{source:'unavailable'}}))
   await page.route('**/api/building-model?*',r=>{
-    errors.push('Read attempted on a companion without model support')
-    return r.fulfill({status:404,json:{error:'No model'}})
+    if(!models)errors.push('Read attempted on a companion without model support')
+    const q=Object.fromEntries(new URL(r.request().url()).searchParams)
+    const ref=assets.find(a=>a.assetId===q.assetId&&a.version===q.version&&a.packageId===q.id)
+    if(!ref||q.detail!=='area')errors.push('Unexpected building query')
+    if(!ref||generation===1)return r.fulfill({json:{source:'unavailable'}})
+    // A narrow triangular prism with a pitched roof and a real lot setback.
+    const h=generation===0?10:15
+    const positions=Float32Array.of(-5,0,-10,5,0,-10,0,h,-10,-5,0,10,5,0,10,0,h,10)
+    const indices=Uint32Array.of(0,2,1,3,4,5,0,3,5,0,5,2,1,2,5,1,5,4)
+    const data=packModel({building:ref,parts:[{positions,indices}]},ref)
+    return r.fulfill({contentType:'application/octet-stream',body:Buffer.from(data)})
   })
   await page.route('**/api/block-plan',r=>{
     try{
@@ -75,7 +98,8 @@ try{
   assert.equal(rows.length,4)
   assert.ok(rows.every(r=>r.lots.length===5))
   await page.click('#view3d')
-  await page.locator('#modelFocus').filter({hasText:'20 estimated boxes'}).waitFor()
+  const focus=text=>page.locator('#modelFocus').filter({hasText:text}).waitFor()
+  await focus(models?'20 of 20 models':'20 estimated boxes')
   await page.click('[data-orbit=roof]')
   await wait()
   const z=Math.min((box.width-354)/200,box.height/230)/1.2
@@ -87,6 +111,18 @@ try{
   }
   await clickLot(0,'Control')
   await clickLot(1)
+  if(models){
+    const height=text=>page.locator('[data-height]').filter({hasText:text}).waitFor()
+    await height('10 m tall')
+    if(!polled)await page.waitForResponse(r=>r.url().endsWith('/api/status'))
+    generation=1
+    await focus('20 estimated boxes')
+    await height('Estimated volume')
+    generation=2
+    await focus('20 of 20 models')
+    await height('15 m tall')
+    assert.equal(await page.locator('[data-block=pin]').first().getAttribute('aria-pressed'),'true')
+  }
   await clickLot(2,'Shift')
   assert.match(await page.innerText('[data-block=reroll]'),/2/)
   await page.click('[data-keep=size]')
@@ -119,7 +155,7 @@ try{
   await act('undo');await undone
   assert.deepEqual((await read()).features,plan.features)
   assert.deepEqual(errors,[])
-  console.log('Passed draft resume, 4 frontages, 20 selectable boxes, locks, selected shuffle, tool switch, review and undo.')
+  console.log('Passed draft resume, 4 frontages, '+(models?'20 meshes and playset changes':'20 selectable boxes')+', locks, selected shuffle, tool switch, review and undo.')
 }finally{
   await browser?.close()
   if(server?.listening)await new Promise(done=>server.close(done))
