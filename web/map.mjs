@@ -1,3 +1,4 @@
+import {paintBlock} from './block.mjs'
 import {drawBuildingPins} from './pins.mjs'
 import {pickPin} from './pin-picking.mjs'
 import {footprint} from '/asset-pin.mjs'
@@ -201,6 +202,7 @@ export function makeMap(canvas,state){
     }
     cells.paint(ctx,state,screen,box,z,w,h)
     pinHits=drawBuildingPins(ctx,state,screen,pins)
+    paintBlock(ctx,state,screen)
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
   }
   function draw(){
@@ -332,6 +334,7 @@ export function makeMap(canvas,state){
       }
     }
     cells.paint(ctx,state,screen,box,z,w,h)
+    paintBlock(ctx,state,screen)
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
     drawScale(z)
   }

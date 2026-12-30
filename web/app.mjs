@@ -1,3 +1,4 @@
+import {openBlock} from './block.mjs'
 import {pinHover} from './pins.mjs'
 import {memberRef,footprint} from '/asset-pin.mjs'
 import {setupCamera} from './camera.mjs'
@@ -27,6 +28,7 @@ function toast(message,ms=4300){
   clearTimeout(timer);$('#toast').textContent=message;$('#toast').hidden=false
   timer=setTimeout(()=>$('#toast').hidden=true,ms)
 }
+const plugins=await api('extensions').catch(()=>({}))
 const session=createSession(api)
 const watchToggle=$('#watchToggle')
 let changingWatch=false,watchGeneration=0
@@ -59,7 +61,8 @@ function sync(message){
 function key(){return 'planner.views.1.'+s.city.cityName+'.'+s.city.bounds.maxX}
 function remember(){
   if(!s.city)return
-  rememberView(key(),{cam:map.cam,layers:s.layers,opacity:s.opacity})
+  const layers=s.blockPick?{...s.layers,zoneGrid:s.blockPick.savedGrid()}:s.layers
+  rememberView(key(),{cam:map.cam,layers,opacity:s.opacity})
 }
 function selected(){return s.plan.features.find(f=>f.id===s.selection&&display(f))}
 function refresh(){
@@ -115,6 +118,8 @@ async function openCity(){
   loading=true
   try{
     const {city,plan,views}=await session.open()
+    s.blockPick?.close()
+    s.parkedLots?.close()
     s.closeMemberArt?.()
     hover.reset()
     remember()
@@ -166,11 +171,13 @@ async function send(action){
       if(action.document.type==='cheboygan-plan'){s.layers.legacy=true;refresh()}
       toast('Imported new features. Open Plans to see the list.')
     }
-  }catch(e){toast(e.message,6200)}
+    return true
+  }catch(e){toast(e.message,6200);return false}
   finally{busy=false}
 }
 function switchTool(tool){
   if(s.buffer||s.ink.length)return toast('Finish this drawing or press Esc to cancel.')
+  s.blockPick?.pause()
   choose(null);s.tool=tool;toolbar(s)
   if(innerWidth<721)document.body.classList.add('fold')
 }
@@ -192,7 +199,16 @@ function download(doc){saveJson(s.city.cityName.replace(/[^a-z0-9]+/gi,'-')+'.pl
 async function handle(action){
   if(!s.city||busy||loading)return
   const f=selected(),[type,key,j]=action.split('-')
+  if(s.blockPick&&action==='drawLots')return s.blockPick.pause()
+  if(s.blockPick&&action==='planBlock')return
+  if(s.blockPick&&['tool','select','cancel','undo','redo'].includes(type))s.blockPick.pause()
+  if(s.parkedLots&&action==='drawLots')return s.parkedLots.resume()
+  if(s.parkedLots&&action==='planBlock')return toast('Resume Lots and close the current study before starting another.')
   hover.clear()
+  if(action==='planBlock'||action==='drawLots'){
+    if(!s.ink.length&&!s.buffer&&!s.vertical&&s.tool!=='pan')switchTool('pan')
+    return openBlock(s,action==='drawLots'?null:f||s.base,{map,choose,send,toast,refresh,unsquare:plugins.unsquare})
+  }
   if(action==='fitPins'){
     if(s.buffer||s.vertical||s.ink.length)return toast('Finish your drawing first.')
     return fitPins()
@@ -265,6 +281,7 @@ async function handle(action){
   if(s.vertical)return toast('Save or cancel the vertical profile first.')
   if(action==='save')return save()
   if(navigate(map,s.views,action)){remember();return}
+  if(type==='layer'&&key==='zoneGrid'&&s.blockPick)return s.blockPick.cellToggle(!s.layers.zoneGrid)
   if(type==='layer'&&(key==='zoneGrid'||key==='zoneSnap'))s.gridHit=null
   if(type==='layer'){s.layers[key]=!s.layers[key];if(key==='rails'&&!s.layers.rails&&(s.railPick||s.trace))choose(null);sidebar(s);if(['water','contours','relief'].includes(key))map.relief();else map.redraw();remember();return}
   if(type==='tab'){s.tab=key;sidebar(s);return}
@@ -500,9 +517,11 @@ const pos=e=>pointer(canvas,e)
 canvas.oncontextmenu=e=>e.preventDefault()
 wheelZoom(canvas,map,remember)
 function gridTarget(q,e){
-  if(e.altKey||s.buffer||s.tool==='pan'||s.tool==='sketch'||!s.layers.zoneGrid||!s.layers.zoneSnap)return
-  const cell=map.cellPoint(q)
-  if(cell&&inside(s.city,cell))return cell
+  if(!e.altKey&&!s.buffer&&(s.blockPick?.drawing||s.blockPick&&!s.blockPick.site&&!s.blockPick.end||s.layers.zoneGrid&&s.tool!=='pan'&&s.tool!=='sketch')){
+    const snap=s.blockPick?s.blockPick.snap:s.layers.zoneGrid&&s.layers.zoneSnap
+    const cell=snap&&map.cellPoint(q)
+    if(cell&&inside(s.city,cell))return cell
+  }
 }
 function clearGridHit(){
   if(s.gridHit){s.gridHit=null;map.redraw()}
@@ -513,21 +532,26 @@ canvas.onpointerdown=e=>{
   hover.clear()
   clearGridHit()
   if(!s.city||busy||drag)return
-  const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey
+  const p=pos(e),q=map.world(p),pan=e.button!==0||e.shiftKey&&!s.blockPick?.report
   canvas.setPointerCapture(e.pointerId)
   drag={id:e.pointerId,start:p,last:p,handle:!pan&&s.buffer?map.handle(p):null,pan}
+  if(!pan&&s.blockPick?.brushStart(q))drag.lasso=true
   if(!s.buffer&&!pan&&s.tool==='sketch'&&inside(s.city,q)){s.ink=[q];drag.draw=true}
 }
 canvas.onpointermove=e=>{
   if(!s.city)return
   const p=pos(e),raw=map.world(p),hit=!drag&&gridTarget(raw,e)
-  if(!drag&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
   if(hit||s.gridHit){s.gridHit=hit;map.redraw()}
   const q=hit||raw,ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
+  if(!drag&&!s.blockPick&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
+  if(!drag)s.blockPick?.move(q)
   if(!drag||drag.id!==e.pointerId)return
   const dx=p[0]-drag.last[0],dy=p[1]-drag.last[1]
-  if(drag.handle){
+  if(drag.lasso){
+    if(Math.hypot(dx,dy)<4)return
+    s.blockPick?.brushMove(q)
+  }else if(drag.handle){
     if(ground!=null){moveHandle(s.buffer,drag.handle,q);drag.handle.p=q}
   }else if(drag.draw){
     if(ground==null||Math.hypot(dx,dy)<3||s.ink.length>=3000)return
@@ -540,14 +564,16 @@ canvas.onpointermove=e=>{
   }
   drag.last=p;map.redraw()
 }
-canvas.onpointercancel=()=>{if(drag?.draw)s.ink=[];drag=null;map.redraw()}
+canvas.onpointercancel=()=>{if(drag?.draw)s.ink=[];if(drag?.lasso)s.blockPick?.brushCancel();drag=null;map.redraw()}
 canvas.onpointerup=e=>{
   if(!drag||drag.id!==e.pointerId)return
   const d=drag;drag=null;remember()
   const p=pos(e),raw=map.world(p),q=gridTarget(raw,e)||raw
+  if(d.lasso){s.blockPick?.brushEnd(q);return}
   if(d.draw){if(s.ink.length>1)finish();else s.ink=[];return}
   if(s.buffer||s.vertical||d.pan||Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>5)return
   if(s.tool==='pan'){
+    if(s.blockPick){s.blockPick.pick(q,e.ctrlKey||e.metaKey,e.shiftKey,camera.active()?s.projection.pick(p):null);return}
     if(s.railPick){
       const to=map.hitRail(p)
       if(!to)return toast('Click a visible saved railway segment.')
@@ -574,13 +600,19 @@ canvas.onpointerup=e=>{
   s.ink.push(q);toolbar(s);map.redraw()
   if(s.tool==='pin')finish()
 }
-canvas.ondblclick=()=>{if(s.ink.length>1)finish()}
+canvas.ondblclick=()=>{if(s.blockPick)return s.blockPick.finish();if(s.ink.length>1)finish()}
 document.addEventListener('keydown',e=>{
   if($('#handoff').open||$('#updates').open)return
+  if(s.blockPick&&e.key==='Escape'){drag=null;s.blockPick.pause();return}
   if(camera.active()&&e.key==='Escape'&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.selection){camera.close();return}
   if(camera.active()&&e.key.startsWith('Arrow')&&e.target===canvas){
     e.preventDefault()
     s.projection.orbit(e.key==='ArrowLeft'?-25:e.key==='ArrowRight'?25:0,e.key==='ArrowUp'?-18:e.key==='ArrowDown'?18:0)
+    return
+  }
+  if(s.blockPick&&!e.target.matches('input,textarea,select,button,summary')){
+    if(e.key==='Enter'){e.preventDefault();s.blockPick.finish()}
+    if(e.key==='Backspace'||(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();s.blockPick.undo()}
     return
   }
   if(e.key==='Escape'){drag=null;run(handle('cancel'));return}

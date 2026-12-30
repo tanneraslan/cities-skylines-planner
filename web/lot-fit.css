@@ -1,0 +1,13 @@
+.frontage .lotFit{border:1px solid var(--border);border-radius:9px;margin:0 0 10px;padding:9px 10px}
+.frontage .lotFit summary{font-size:13px;font-weight:650;cursor:pointer;color:var(--green)}
+.frontage .lotFit[open]{background:#f4f8f5}
+.frontage .lotFit .fit-pair{display:flex;gap:3px;margin:10px 0 7px;background:#e1eae5;padding:3px;border-radius:8px}
+.frontage .lotFit .fit-pair button{flex:1;font-size:12px;padding:6px 3px;border-radius:6px}
+.frontage .lotFit [aria-pressed=true]{background:#146558;color:white}
+.frontage .fit-limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:5px}
+.frontage .fit-limits label{font-size:11px;min-width:0}
+.frontage .fit-limits input{display:block;width:100%;font-variant-numeric:tabular-nums}
+.frontage .fit-report{font-size:12px;font-weight:650;color:#105e59;margin:8px 0}
+.frontage .fit-report.warn{color:#9a4817}
+.frontage [data-fit-result]:not(.block-warn){color:#12685b}
+.frontage .block-actions button[hidden]{display:none}

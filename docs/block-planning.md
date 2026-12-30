@@ -30,6 +30,10 @@ Merge the returned `nextShuffle` into the same geometry and preference inputs. I
 
 ## Review
 
+Choose **Lots** and trace around a block, including its street edges. Close the outline, then use **Frontage priority** to give one street the corners. The first street fills automatically. **Fill all zones** previews the rest in the same view. Switch to 3D to inspect the block. When a model is missing, a selectable box shows its estimated volume.
+
+Click a lot to select it. Shift-click adds to the selection across streets. Ctrl-click or Cmd-click pins a building. **Keep** locks individual properties. **Shuffle selected** leaves the remaining addresses alone. **Pause** or Escape keeps your work in the current tab while you use another tool. Choose **Resume lots** before reloading or changing cities. **Review street** sends the active row to the plan for review.
+
 In **Assets → Buildings**, turn on **Show previews** to browse visible matches without losing your filters or edits. For downloaded packs the planner checks the enabled version and exact building. **Building preview** is its linked icon. **Package cover** can represent a whole collection. An unavailable picture does not rule out a candidate. The same labels appear on saved pins. Local artwork stays out of the plan.
 
 Use **Fit building pins** in Layers or Plans to frame the full parcels. In the flat view, zoom in and select anywhere inside a drawn parcel. In perspective or orthographic view, point at a roof or facade to inspect the corresponding pin. The gold edge marks proposed frontage only where a direction was supplied. Heights are schematic and parcel bounds describe the declared lot. Verify the actual structure in game.

@@ -68,7 +68,7 @@ export function setupCamera(s,map,{remember,toast}){
   let update,entries=[],cache,scoreKey
   const queue=modelQueue(()=>{
     if(active()&&!update)update=setTimeout(()=>{update=null;map.redraw()},150)
-  })
+  },ref=>s.city?.buildingModels?loadModel(ref):null)
   const {models}=queue
   const ground=([x,y])=>(sample(s.city,'terrain',x,y)??s.city.seaLevel)+(sample(s.city,'water',x,y)||0)
   function view(){

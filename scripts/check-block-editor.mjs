@@ -1,0 +1,127 @@
+// Disposable demo city with an injected synthetic building catalog. Real
+// frontage detection, packing, camera, selection, grouping and undo.
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {once} from 'node:events'
+import {chromium} from 'playwright'
+
+const dir=mkdtempSync(join(tmpdir(),'planner-block-editor-'))
+process.env.PLANNER_HOME=dir
+process.env.PLANNER_DEMO='1'
+process.env.PLANNER_EXTENSIONS=''
+let server,browser
+try{
+  const {makeServer}=await import('../src/server.mjs')
+  const {planBlock}=await import('../src/block-plan.mjs')
+  const {demo,loadCity}=await import('../src/base.mjs')
+  const city=loadCity(demo.manifest)
+  server=makeServer()
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const url='http://127.0.0.1:'+server.address().port
+  const headers={'X-Planner':'1','Content-Type':'application/json'}
+  const read=()=>fetch(url+'/api/plan',{headers}).then(r=>r.json())
+  const before=await read()
+  const action={op:'create',kind:'area',name:'Test square',points:[[350,-560],[550,-560],[550,-330],[350,-330]]}
+  const edit=await fetch(url+'/api/edit',{headers,method:'POST',body:JSON.stringify({snapshot:before.snapshot,revision:before.revision,action})})
+  assert.ok(edit.ok,await edit.text())
+  const plan=await read()
+  const assets=Array.from({length:9},(_,i)=>({
+    assetId:'pdx_mods:13:'+String(i).padStart(24,'0'),packageId:'pdx_mods:13',packageName:'Test pack',
+    version:'1',name:'Shop '+i,lotCells:{width:2,depth:4}
+  }))
+  browser=await chromium.launch({executablePath:process.env.PLANNER_BROWSER||
+    (process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined)})
+  const page=await browser.newPage({viewport:{width:1470,height:900}})
+  const errors=[],rows=[]
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
+  page.setDefaultTimeout(6500)
+  await page.route('**/api/building-facets',r=>r.fulfill({json:{snapshot:plan.snapshot,collections:[],groups:[],tags:[],total:9,rowEligible:9}}))
+  await page.route('**/api/building-preview?*',r=>r.fulfill({json:{source:'unavailable'}}))
+  await page.route('**/api/building-model?*',r=>{
+    errors.push('Read attempted on a companion without model support')
+    return r.fulfill({status:404,json:{error:'No model'}})
+  })
+  await page.route('**/api/block-plan',r=>{
+    try{
+      const {options}=r.request().postDataJSON()
+      const row=planBlock(city,plan,options,assets)
+      rows.push(row)
+      return r.fulfill({json:row})
+    }catch(e){errors.push(e.message);console.error(e.message);return r.fulfill({status:400,json:{error:e.message}})}
+  })
+  const act=id=>page.locator('[data-action="'+id+'"]').first().click()
+  const op=id=>page.locator('[data-block="'+id+'"]').first().click()
+  const wait=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+  const lots=page.locator('.frontage')
+  await page.goto(url)
+  await act('drawLots')
+  const box=await page.locator('#map').boundingBox()
+  for(const x of [200,300])await page.mouse.click(box.x+x,box.y+290)
+  await page.keyboard.press('Escape')
+  await lots.waitFor({state:'hidden'})
+  await page.getByRole('button',{name:'Resume lots'}).click()
+  assert.match(await page.innerText('[data-draft] p'),/2 corners/)
+  await op('close')
+  await act('tab-Plans')
+  await act('select-'+plan.features.find(f=>f.name==='Test square').id)
+  await act('planBlock')
+  await page.waitForSelector('.frontage [data-lot]')
+  assert.equal(await page.locator('[data-orient] option').count(),5)
+  await op('all')
+  await page.locator('.frontage output').filter({hasText:'across'}).waitFor()
+  assert.equal(rows.length,4)
+  assert.ok(rows.every(r=>r.lots.length===5))
+  await page.click('#view3d')
+  await page.locator('#modelFocus').filter({hasText:'20 estimated boxes'}).waitFor()
+  await page.click('[data-orbit=roof]')
+  await wait()
+  const z=Math.min((box.width-354)/200,box.height/230)/1.2
+  const clickLot=async(i,key)=>{
+    const [x,y]=rows[0].lots[i].center
+    if(key)await page.keyboard.down(key)
+    await page.mouse.click(box.x+(box.width-354)/2+(x-450)*z,box.y+box.height/2+(y+445)*z)
+    if(key)await page.keyboard.up(key)
+  }
+  await clickLot(0,'Control')
+  await clickLot(1)
+  await clickLot(2,'Shift')
+  assert.match(await page.innerText('[data-block=reroll]'),/2/)
+  await page.click('[data-keep=size]')
+  await op('reroll')
+  await page.locator('.frontage output').filter({hasText:'selected'}).waitFor()
+  const after=rows.at(-1)
+  assert.equal(after.lots[0].pinned,true)
+  assert.equal(after.lots[0].assetId,rows[0].lots[0].assetId)
+  assert.ok(after.lots[1].lockedFields.includes('size'))
+  assert.deepEqual(after.lots.slice(3).map(l=>l.assetId),rows[0].lots.slice(3).map(l=>l.assetId))
+  const prompt=page.waitForEvent('dialog',{timeout:3000}).then(dialog=>dialog.dismiss())
+  await op('polygon')
+  await prompt
+  assert.equal(await page.locator('.frontage [data-lot]').count(),5)
+  await act('tool-road')
+  await lots.waitFor({state:'hidden'})
+  await act('tab-Layers')
+  await act('layer-zoneGrid')
+  await act('drawLots')
+  await lots.waitFor()
+  assert.equal(await page.locator('[data-block=pin]').first().getAttribute('aria-pressed'),'true')
+  assert.ok(await page.locator('#model').isVisible())
+  assert.equal((await read()).revision,plan.revision)
+  await op('save')
+  await page.locator('[data-count]').filter({hasText:'3 street edges'}).waitFor()
+  assert.equal((await read()).features.filter(f=>f.status==='review'&&f.assetRef).length,5)
+  await op('pause')
+  assert.equal(await page.locator('[data-action=layer-zoneGrid]').getAttribute('aria-pressed'),'true')
+  const undone=page.waitForResponse(r=>r.url().endsWith('/api/edit'))
+  await act('undo');await undone
+  assert.deepEqual((await read()).features,plan.features)
+  assert.deepEqual(errors,[])
+  console.log('Passed draft resume, 4 frontages, 20 selectable boxes, locks, selected shuffle, tool switch, review and undo.')
+}finally{
+  await browser?.close()
+  if(server?.listening)await new Promise(done=>server.close(done))
+  rmSync(dir,{recursive:true,force:true,maxRetries:4})
+}

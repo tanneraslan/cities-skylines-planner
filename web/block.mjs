@@ -1,0 +1,739 @@
+import {api,copyText} from './host.mjs'
+import {esc,icon} from './controls.mjs'
+import {previewCache,renderArt} from './art.mjs'
+import {contains} from '/records.mjs'
+import {draftHandlers} from './lot-drawing.mjs'
+import {rowShuffle} from '/row-state.mjs'
+import {mountBuildingFilters,mountTagEditor,facetLabel} from './building-filters.mjs'
+import {inside,extents} from '/spatial.mjs'
+import {mountFit,fittedRoof} from '/lot-fit-ui.mjs'
+import {quadPoint} from '/lot-fit.mjs'
+import {modelKey} from '/building-model.mjs'
+
+const length=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
+const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2]
+const format=n=>Number(n.toFixed(1))+' m'
+const types={residential:'Residential',mixed:'Mixed use',commercial:'Commercial',office:'Office',industrial:'Industrial'}
+const fill={residential:'#73bf9c',mixed:'#ad9bdb',commercial:'#6cacde',office:'#db8cab',industrial:'#e5be62',unknown:'#91a7af'}
+const useOf=lot=>lot.facets?.rowUse||'unknown'
+const streetLetter=i=>(i>=26?streetLetter(Math.floor(i/26)-1):'')+String.fromCharCode(65+i%26)
+// The same unnamed road may border several blocks. Match the displayed
+// street letters by distance along the oriented edge, including split rows.
+function orientationLabel({name,start,end},zones){
+  const d=length(start,end),dx=(end[0]-start[0])/d,dy=(end[1]-start[1])/d
+  const side=['N','NE','E','SE','S','SW','W','NW'][(Math.round(Math.atan2(dy,dx)*4/Math.PI)+8)%8]
+  const letters=[]
+  for(const [i,z] of zones.entries()){
+    const [a,b]=[z.start,z.end].map(([x,y])=>[(x-start[0])*dx+(y-start[1])*dy,(y-start[1])*dx-(x-start[0])*dy])
+    if(a[0]<b[0]&&a[0]<d-.1&&b[0]>.1&&Math.max(Math.abs(a[1]),Math.abs(b[1]))<.1)letters.push(streetLetter(i))
+  }
+  return (letters.length?letters.join('/')+' · ':'')+name+' · faces '+side+' · '+Math.round(d)+' m'
+}
+const btn=(op,label)=>'<button type="button" class="outline" data-block="'+op+'">'+label+'</button>'
+function strip(o){
+  const [x,y]=o.start,[u,v]=o.end,k=(o.side==='right'?1:-1)/(length(o.start,o.end)||1)
+  const shift=(p,depth)=>[p[0]+(y-v)*k*depth,p[1]+(u-x)*k*depth]
+  const far=o.setback+8*o.depth
+  return [shift(o.start,o.setback),shift(o.end,o.setback),shift(o.end,far),shift(o.start,far)]
+}
+export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare}){
+  if(s.ink.length||s.buffer||s.naming||s.vertical||s.tool!=='pan')return toast('Finish editing or switch to Select first.')
+  let area=feature?.kind==='area'?feature:null
+  const edge=feature?.kind==='roads'?feature:null
+  const panel=document.createElement('section')
+  panel.className='frontage float'
+  panel.setAttribute('aria-label','Plan lots')
+  panel.innerHTML='<div class="row block-head"><h2>Plan lots</h2><div class="spacer"></div>'+btn('pause','Pause')+'<button aria-label="Discard lot preview" title="Discard lot preview" data-block="close">'+icon('x')+'</button></div>'+
+    '<div data-selection hidden><div class="selection-info"></div><div class="row">'+btn('reroll','Shuffle selected')+btn('pinSelection','Pin')+btn('deselect','Clear')+'</div></div>'+
+    '<div class="lot-tools">'+btn('polygon','Polygon')+btn('lasso','Freehand')+btn('draw','Street line')+'</div>'+
+    '<div class="cell-options"><label><input type="checkbox" data-cells checked> 8 m grid</label><label><input type="checkbox" data-snap checked> Snap</label><small data-grid-source></small></div>'+
+    '<div data-draft><p></p><div class="row">'+btn('undo','Undo corner')+btn('finish','Find streets')+'</div></div>'+
+    '<div data-sites hidden><div class="row"><strong data-count></strong><div class="spacer"></div>'+btn('frame','See all')+'</div>'+
+    '<div class="zone-select">'+btn('prev','‹')+'<select aria-label="Frontage zone"></select>'+btn('next','›')+'</div>'+
+    '<label class="lot-orient">Frontage priority<select data-orient aria-label="Frontage priority"></select></label>'+
+    '<small data-source></small><details data-notes><summary>Street checks</summary>'+
+    '<label>Find frontage from<select data-frontage-mode><option value="auto">Automatic</option><option value="saved">Saved cells only</option><option value="estimated">Estimate without the grid</option></select></label>'+
+    '<small></small></details></div>'+
+    '<form><div class="block-set"><small data-location></small>'+
+    '<div class="row" data-manual><strong data-distance></strong>'+btn('flip','Flip side')+'</div>'+
+    '<div class="row"><label>Depth · cells<input type="number" required name="depth" min="1" max="128" value="4"></label>'+
+    '<label>Setback · m<input type="number" required name="setback" min="0" max="1000" step=".5" value="'+(edge?8:0)+'"></label>'+
+    '<label>Max plots<input type="number" required name="maxCount" min="1" max="12" value="12"></label></div>'+
+    '<label>Asset search<input name="query" type="search" maxlength="100" placeholder="Name, collection or tag"></label>'+
+    '<details class="lot-mix"><summary>Building mix</summary>'+
+    '<small>Give each type a weight. Use 3 and 1 for roughly three to one. Leave all blank for any infill.</small>'+
+    Object.entries(types).map(([id,name])=>'<label class="lot-weight">'+name+'<span data-pct="'+id+'"></span><input type="number" data-type="'+id+'" min="0" max="100" placeholder="0"></label>').join('')+
+    '<button type="button" data-block="resetMix">Any infill</button></details>'+
+    '<details class="lot-style"><summary>Building preferences</summary>'+
+    '<div class="row">'+
+    '<label>Max floors<input type="number" min="1" max="180" name="maxFloors" placeholder="Any"></label></div>'+
+    '<small>A floor limit excludes unknown heights.</small>'+
+    '<label>Prefer<input name="character" maxlength="120" placeholder="Brick, storefronts, early industrial"></label>'+
+    '</details></div>'+
+    '<div class="row lot-search"><button class="primary" type="submit">Find buildings</button>'+btn('all','Fill all zones')+'</div>'+
+    (unsquare?'<label class="lot-auto"><input type="checkbox" name="autoFit" checked> Fit with Unsquare</label>':'')+'</form>'+
+    '<output aria-live="polite"></output><div class="lot-key"></div><div data-row></div>'
+  document.querySelector('#viewport').append(panel)
+  const el=q=>panel.querySelector(q),button=k=>el('[data-block="'+k+'"]')
+  const form=el('form'),fields=form.elements
+  const result=el('[data-row]'),status=el('output'),search=el('[type=submit]'),zonePick=el('.zone-select select')
+  const cache=previewCache(api,32),snapshot=s.city.id
+  let revision=s.plan.revision,generation=0,building=false,custom=false,manual=null,requesting=false
+  const model=s.blockPick={pick,close,cells:true,snap:true,start:null,end:null,side:'right',hover:-1,zones:[],active:-1,draft:[],site:null}
+  Object.assign(model,draftHandlers(model,map,{finish:detect,inside:p=>inside(s.city,p),
+    notify:text=>status.textContent=text,ready:n=>{
+      button('finish').disabled=n<3;button('undo').disabled=n===0
+      if(model.drawing==='polygon')el('[data-draft] p').textContent=n===0?'Click around a block, including its street edges.':
+        n+' corners · '+(n<3?'Keep tracing the site.':'Click the first point or press Enter to finish.')
+    }}))
+  const filters=mountBuildingFilters(form,{initial:area?.buildingStyle?.filters,onChange:dirty})
+  const zone=()=>model.zones[model.active]??manual
+  const orient=el('[data-orient]')
+  const frontageMode=el('[data-frontage-mode]')
+  const grid=el('[data-cells]'),snap=el('[data-snap]')
+  const source=el('[data-grid-source]')
+  const sourceLabel=()=>s.city.zoning?.grid?'Saved grid':s.city.zoning?.blocks?.length?'Painted + estimated':'Estimated grid'
+  source.textContent=sourceLabel()
+  source.title='Solid green lines follow saved cells. Dashed lines are estimates. Hold Alt to skip snapping.'
+  let priorCells=s.layers.zoneGrid
+  model.savedGrid=()=>priorCells
+  model.cellToggle=value=>{
+    s.layers.zoneGrid=grid.checked=model.cells=value
+    snap.disabled=!value;snap.checked=value&&model.snap;s.gridHit=null
+    refresh()
+  }
+  grid.onchange=()=>model.cellToggle(grid.checked)
+  model.cellToggle(true)
+  snap.onchange=()=>{model.snap=snap.checked;s.gridHit=null;map.redraw()}
+  const rows=()=>model.zones.length?model.zones:manual?[manual]:[]
+  const selectedLots=()=>rows().flatMap(z=>z.row?.lots.filter(l=>l.selected)??[])
+  const locked=()=>rows().some(z=>z.row?.lots.some(l=>l.pinned||l.lockedFields?.length))
+  function selection(){
+    const lots=selectedLots()
+    el('[data-selection]').hidden=!lots.length
+    const info=el('.selection-info')
+    if(lots.length){
+      const one=lots.length===1,l=lots[0],f=l.facets??{}
+      const body=one?'<b>'+esc(f.displayName||l.name)+'</b><small>'+esc(facetLabel(f)||l.useEvidence)+'</small>'+
+        '<small>'+esc([f.zoneName,l.item.assetRef.packageName].filter(Boolean).join(' · '))+' · '+format(l.spanM)+' × '+format(l.depthM)+'</small>'+
+        '<small data-height></small>':'<b>'+lots.length+' buildings selected</b><small>'+lots.filter(l=>l.pinned).length+' pinned · Shift-click to change the selection</small>'
+      const shared=Object.entries(lockLabels(l)).filter(([key,label])=>label&&lots.every(v=>lockLabels(v)[key]))
+      info.innerHTML=body+'<div class="quick-locks"><span>Keep</span>'+shared.map(([key,label])=>{
+        const count=lots.filter(v=>v.lockedFields?.includes(key)).length
+        return '<button type="button" data-keep="'+key+'" aria-pressed="'+(count===lots.length?'true':count?'mixed':'false')+'">'+label+'</button>'
+      }).join('')+'</div>'
+      const height=info.querySelector('[data-height]')
+      if(height)height.dataset.height=modelKey(l.item.assetRef)
+    }else info.replaceChildren()
+    button('reroll').textContent='Shuffle selected · '+lots.length
+    button('reroll').disabled=lots.every(l=>l.pinned)
+    button('pinSelection').textContent=lots.every(l=>l.pinned)?'Unpin':'Pin'
+    for(const card of panel.querySelectorAll('[data-lot]')){
+      const lot=model.report?.lots[+card.dataset.lot]
+      if(!lot)continue
+      card.classList.toggle('picked',!!lot.selected)
+      card.querySelector('[data-block=pick]').setAttribute('aria-pressed',!!lot.selected)
+      const b=card.querySelector('[data-block=pin]')
+      b.setAttribute('aria-pressed',!!lot.pinned)
+      b.innerHTML=icon('pin')+(lot.pinned?'Pinned':'Pin')
+      const swap=card.querySelector('[data-block=swap]')
+      if(swap)swap.disabled=!!(lot.pinned||lot.lockedFields?.length)
+      for(const cb of card.querySelectorAll('[data-lock]'))cb.checked=lot.lockedFields?.includes(cb.dataset.lock)??false
+      const n=lot.lockedFields?.length
+      card.querySelector('.lot-locks summary').textContent='Keep properties'+(n?' · '+n:'')
+    }
+    map.redraw()
+  }
+  function mark(lot,add){
+    const single=lot.selected&&selectedLots().length===1
+    if(!add)for(const other of selectedLots())other.selected=false
+    lot.selected=add?!lot.selected:!single
+    selection()
+  }
+  const changed=()=>s.plan.revision!==revision||s.city.id!==snapshot
+  const current=id=>generation===id&&panel.isConnected&&!changed()
+  document.body.classList.add('blocking')
+  if(innerWidth<=720)document.body.classList.add('fold')
+  function close(){
+    generation++;cache.clear();panel.remove()
+    if(s.blockPick===model)s.blockPick=null
+    if(s.parkedLots===model)s.parkedLots=null
+    document.body.classList.remove('blocking')
+    if(!panel.hidden)s.layers.zoneGrid=priorCells
+    s.gridHit=null
+    refresh()
+  }
+  model.pause=()=>{
+    if(model.drawing==='lasso')model.brushCancel()
+    if(!model.site&&!model.start&&!model.draft.length)return close()
+    model.cursor=null
+    cancel()
+    s.parkedLots=model;s.blockPick=null;panel.hidden=true
+    document.body.classList.remove('blocking')
+    s.layers.zoneGrid=priorCells
+    s.gridHit=null
+    refresh()
+    toast('Lots paused in this tab. Use Resume lots to continue.')
+  }
+  model.resume=()=>{
+    if(s.buffer||s.ink.length||s.vertical||s.naming)return toast('Finish the current edit before resuming lots.')
+    if(s.city.id!==snapshot){close();return toast('The snapshot changed. Draw a new area.')}
+    choose(null)
+    priorCells=s.layers.zoneGrid
+    s.parkedLots=null;s.blockPick=model;panel.hidden=false
+    model.cellToggle(model.cells)
+    document.body.classList.add('blocking')
+    if(changed()){
+      revision=s.plan.revision
+      dirty()
+      status.textContent='The map changed. Refresh the matches before sending any for review.'
+    }
+    zoneList();selection();map.redraw()
+    if(model.site&&!model.zones.length&&el('[data-sites]').hidden)detect(model.site)
+  }
+  function cancel(){
+    generation++;requesting=false
+    search.disabled=false;button('all').textContent='Fill all zones'
+  }
+  function clear(){
+    result.replaceChildren();status.textContent=''
+    el('.lot-key').replaceChildren()
+    Object.assign(model,{hover:-1,report:null,roofs:null,fit:null,fitBoundary:null,fitSettings:null,options:null})
+    map.redraw()
+  }
+  function draw(tool){
+    if(locked()&&!confirm('Start a new outline and discard the current pinned choices?'))return
+    cancel();clear()
+    area=null;manual=null;model.preferred=model.orientationIndex=undefined
+    model.frontageMode=frontageMode.value='auto'
+    el('[data-notes]').open=false
+    source.textContent=sourceLabel()
+    el('[data-selection]').hidden=true
+    Object.assign(model,{drawing:tool==='draw'?null:tool,draft:[],cursor:null,zones:[],active:-1,start:null,end:null,site:null})
+    el('[data-sites]').hidden=form.hidden=true
+    el('[data-draft]').hidden=false
+    el('[data-draft] .row').hidden=tool!=='polygon'
+    el('[data-draft] p').textContent=tool==='lasso'?'Drag around the whole site. Release to find street edges.':
+      tool==='draw'?'Click both ends of the frontage along the property line.':'Click around a block, including its street edges.'
+    button('finish').disabled=button('undo').disabled=true
+    for(const b of panel.querySelectorAll('.lot-tools button'))b.setAttribute('aria-pressed',String(b.dataset.block===tool))
+    fields.setback.value='0'
+    panel.scrollTop=0
+  }
+  function pick(p,pin=false,add=false,hit){
+    if(model.drawing){if(model.drawing==='polygon')model.addPoint(p);return}
+    if(model.zones.length||manual){
+      const index=manual?-1:hit?.zi??model.zones.findIndex(v=>contains(v.polygon,p))
+      if(index<0&&!manual){
+        if(!add&&!pin){for(const l of selectedLots())l.selected=false;selection()}
+        return
+      }
+      if(index!==model.active)select(index)
+      if(!model.report)return
+      const i=hit?.i??model.report.lots.findIndex(l=>contains(l.plot||l.outline,p))
+      const card=el('[data-lot="'+i+'"]')
+      if(!card)return
+      if(pin)card.querySelector('[data-block=pin]').click()
+      else{
+        mark(model.report.lots[i],add)
+        panel.scrollTop=0
+      }
+      return
+    }
+    if(!inside(s.city,p)||model.end)return
+    if(!model.start){model.start=p;el('[data-draft] p').textContent='Click the far end of the frontage.';map.redraw();return}
+    if(length(model.start,p)<8)return toast('Allow at least 8 m of frontage.')
+    setLine(model.start,p)
+  }
+  function setLine(start,end){
+    manual={start,end,side:'right',name:edge?.prefab||'Manual frontage'}
+    select(-1,false);frame()
+  }
+  function frame(){
+    const points=model.site||model.options&&strip(model.options)
+    if(points)map.fit(extents(points),1.2,true)
+  }
+  const typeFields=[...form.querySelectorAll('[data-type]')]
+  function getMix(){
+    const uses=Object.fromEntries(typeFields.filter(f=>+f.value>0).map(f=>[f.dataset.type,+f.value]))
+    const total=Object.values(uses).reduce((a,b)=>a+b,0)
+    for(const [id] of Object.entries(types))el('[data-pct="'+id+'"]').textContent=uses[id]?Math.round(uses[id]*100/total)+'%':''
+    el('.lot-mix summary').textContent=total?'Building mix · '+Object.keys(uses).map(id=>types[id]).join(', '):'Building mix · Any infill'
+    const collections=filters.weights()
+    const groups=filters.groupWeights?.()
+    return total||collections||groups?{...(total?{uses}:{}),collections,groups}:undefined
+  }
+  function preferences(){
+    return {filters:filters.value(),character:fields.character.value.trim(),use:'any',mix:getMix(),
+      ...(fields.maxFloors.value?{maxFloors:+fields.maxFloors.value}:{})}
+  }
+  function applyStyle(style){
+    filters.set(style?.filters,style?.mix?.collections,style?.mix?.groups)
+    fields.character.value=style?.character??''
+    for(const field of typeFields)field.value=style?.mix?.uses?.[field.dataset.type]??(field.dataset.type===style?.use?1:'')
+    getMix()
+    fields.maxFloors.value=style?.maxFloors??''
+  }
+  function options(z){
+    const o={start:z.start,end:z.end,side:z.side,depth:z.depth||+fields.depth.value,setback:+fields.setback.value,
+      maxCount:+fields.maxCount.value,query:fields.query.value,...preferences(),
+      title:((area?.name||z.name||'Street')+' · Frontage').slice(0,120)}
+    o.polygon=z.polygon??strip(o)
+    return o
+  }
+  function dirty(){
+    if(!zone())return
+    custom=true
+    for(const z of model.zones)z.dirty=true
+    if(requesting)cancel()
+    if(!form.checkValidity())return
+    model.options=options(zone())
+    if(model.report){
+      status.textContent='Settings changed. Find buildings again to apply them.'
+      if(button('save'))button('save').disabled=true
+    }
+    map.redraw()
+  }
+  function zoneList(){
+    const lots=(model.zones.length?model.zones:[manual]).flatMap(z=>z?.row?.lots??[])
+    const counts=new Map()
+    for(const l of lots)counts.set(useOf(l),(counts.get(useOf(l))??0)+1)
+    el('.lot-key').innerHTML=Object.keys(fill).filter(k=>counts.has(k)).map(k=>
+      '<span><i style="background:'+fill[k]+'"></i>'+counts.get(k)+' '+(types[k]||'Unclassified')+'</span>').join('')
+    zonePick.replaceChildren(...model.zones.map((z,i)=>new Option(streetLetter(i)+' · '+z.name+' · '+format(z.lengthM)+(z.row?' · '+z.row.lots.length+(z.row.lots.length===1?' lot':' lots'):''),String(i))))
+    zonePick.selectedIndex=model.active
+    el('[data-count]').textContent=model.zones.length+' street '+(model.zones.length===1?'edge':'edges')
+    button('prev').disabled=button('next').disabled=model.zones.length<2
+    button('all').hidden=model.zones.length<2
+    if(!requesting)button('all').textContent=model.zones.every(z=>z.row)?'Shuffle all':'Fill all zones'
+  }
+  function select(index,auto=true){
+    cancel();clear()
+    model.active=index
+    const z=zone()
+    Object.assign(model,{start:z.start,end:z.end,side:z.side,fitSettings:z.fitSettings??null})
+    if(!custom)applyStyle(area?.buildingStyle||z.buildingStyle)
+    el('[data-location]').textContent=area?.name||z.styleSource||''
+    form.hidden=true
+    el('[data-draft]').hidden=true
+    el('[data-manual]').hidden=index>=0
+    el('[data-distance]').textContent=format(length(z.start,z.end))+' · '+z.side
+    const basis=z.evidence==='painted-cells'?'Painted cells':({road:'Estimated road edge',zoning:'Saved zoning grid',boundary:'Boundary only · verify road access'}[z.source]||'Manual frontage')
+    el('[data-source]').textContent=basis+' · '+(z.depth||+fields.depth.value)*8+' m deep'
+    zoneList()
+    form.hidden=false
+    model.options=options(z)
+    panel.scrollTop=0
+    if(z.row)display(z.row)
+    else if(auto)find(false)
+    if(z.dirty&&z.row){
+      if(button('save'))button('save').disabled=true
+      status.textContent='Previous preview. Find buildings again to apply your changes.'
+    }
+    map.redraw()
+  }
+  async function detect(points){
+    cancel();clear()
+    const id=++generation
+    status.textContent='Finding open street edges…'
+    try{
+      const mode=frontageMode.value,depth=+fields.depth.value
+      const data=await api('lot-zones',{snapshot,revision,options:{points,depth,preferred:model.preferred,
+        ...(mode==='auto'?{}:{frontageMode:mode})}})
+      if(!current(id))return
+      model.requestedDepth=depth
+      model.frontageMode=mode
+      const {zones,warnings,orientations=[]}=data
+      const saved=zones.filter(z=>z.source==='zoning').length
+      const label=data.gridSource==='painted-cells'?'Painted':'Saved'
+      source.textContent=!zones.length?sourceLabel():!saved?'Estimated grid':saved===zones.length?label+' grid':label+' + estimated'
+      model.orientations=orientations
+      orient.parentElement.hidden=orientations.length<2
+      orient.replaceChildren(new Option('Automatic · longest first',''),
+        ...orientations.map((o,i)=>new Option(orientationLabel(o,zones),i)))
+      if(!zones.some(z=>z.preferred))model.preferred=model.orientationIndex=undefined
+      orient.value=String(model.orientationIndex??'')
+      Object.assign(model,{site:points,draft:[],drawing:null,cursor:null,zones,active:-1,start:null,end:null})
+      manual=null
+      el('[data-draft]').hidden=true
+      el('[data-sites]').hidden=false
+      el('.zone-select').hidden=!zones.length
+      el('[data-source]').textContent=''
+      el('[data-notes]').open=el('[data-notes]').open||!zones.length
+      el('[data-notes] small').textContent=warnings.join(' ')
+      for(const b of panel.querySelectorAll('.lot-tools button'))b.setAttribute('aria-pressed','false')
+      zoneList();frame()
+      if(!zones.length){
+        form.hidden=true
+        status.textContent=warnings.join(' ')||'No street edge found. Draw a longer street line.'
+        return
+      }
+      const first=zones.some(z=>z.preferred)?zones.findIndex(z=>z.preferred):zones.reduce((a,z,i)=>z.lengthM>zones[a].lengthM?i:a,0)
+      select(first)
+    }catch(error){
+      if(id===generation){
+        frontageMode.value=model.frontageMode??'auto'
+        status.textContent=error.message
+      }
+    }
+  }
+  frontageMode.onchange=()=>{
+    if(locked()){
+      frontageMode.value=model.frontageMode??'auto'
+      status.textContent='Release building and property pins before changing how streets are detected.'
+      return
+    }
+    model.preferred=model.orientationIndex=undefined
+    detect(model.site)
+  }
+  orient.onchange=()=>{
+    if(locked()){
+      orient.value=String(model.orientationIndex??'')
+      status.textContent='Release building and property pins before realigning the streets.'
+      return
+    }
+    model.orientationIndex=orient.value
+    const f=model.orientations[orient.value]
+    model.preferred=f?[f.start,f.end]:undefined
+    detect(model.site)
+  }
+  function lockLabels(lot){
+    const f=lot.facets??{}
+    return {package:'Pack',group:f.groupId&&'Group',use:f.rowUse&&'Use',zone:f.zoneName&&'Zone',
+      density:f.density&&f.density!=='unknown'&&'Density',frontage:(f.access||f.position&&f.position!=='unknown')&&'Access',size:'Size'}
+  }
+  function properties(lot){
+    const fields=lockLabels(lot)
+    return '<details class="lot-locks"><summary>Keep properties'+(lot.lockedFields?.length?' · '+lot.lockedFields.length:'')+'</summary>'+
+      Object.entries(fields).filter(([,label])=>label).map(([key,label])=>'<label><input type="checkbox" data-lock="'+key+'" '+(lot.lockedFields?.includes(key)?'checked':'')+'> '+label+'</label>').join('')+
+      '<small>Keep these traits at this address. Pin freezes the whole building.</small></details>'
+  }
+  function display(r,replaceIndex){
+    model.report=r;model.fit=r.fit??null
+    model.fitRevision=(model.fitRevision??0)+1
+    zoneList()
+    const fit=r.fit?.adjustedCount
+    status.textContent=r.lots.length+(r.lots.length===1?' lot · ':' lots · ')+format(r.lengthM-r.gapM)+' filled · '+format(r.gapM)+' open'+
+      (fit?' · '+fit+' adjusted':'')
+    result.innerHTML='<div class="block-actions">'+btn('again','Shuffle street')+
+      (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div><div data-composition></div>'+
+      (r.warnings||[]).map(w=>'<p class="block-warn">'+esc(w)+'</p>').join('')+
+      (fit?'<small>Fitted preview only. Turn off Unsquare and search again for rectangular pins.</small>':'')+
+      (!r.lots.length?btn('relax','Clear filters and retry'):'<small>'+r.matched+' size matches · '+(model.site?'Click a lot to select. Shift-click to add. Ctrl-click':'Use Pin')+' to keep it through shuffles.</small>')+
+      r.lots.map((lot,i)=>'<article tabindex="0" data-lot="'+i+'"><figure><img hidden><figcaption></figcaption></figure><div>'+
+        '<b>'+(i+1)+' · '+esc(lot.facets?.displayName||lot.name)+'</b><small>'+format(lot.spanM)+' × '+format(lot.depthM)+' · '+Math.round(r.bearing)+'°</small>'+
+        '<small>'+esc([lot.facets?.zoneName,lot.item.assetRef.packageName].filter(Boolean).join(' · '))+'</small>'+
+        (lot.hits.length?'<small>Matched '+esc(lot.hits.join(', '))+'</small>':'')+
+        '<small>'+esc(facetLabel(lot.facets)||lot.useEvidence)+'</small>'+
+        '<small data-model>'+(lot.namedFloors?lot.namedFloors+' floors in name':'Height unknown')+'</small>'+
+        lot.warnings.map(w=>'<small class="block-warn">'+esc(w)+'</small>').join('')+
+        btn('pick','Select')+'<button type="button" aria-pressed="'+!!lot.pinned+'" data-block="pin">'+icon('pin')+(lot.pinned?'Pinned':'Pin')+'</button>'+
+        (lot.alternatives?.length?btn('swap','Swap'):'')+btn('copy','Copy ID')+properties(lot)+'<small class="raw-id" title="In-game prefab">'+esc(lot.name)+'</small></div></article>').join('')
+    if(r.lots.length){
+      const z=zone()
+      model.fitSettings=z.fitSettings??={open:false,fitted:true,verify:!!fields.autoFit?.checked,maxDistortionPercent:12,overflowM:2,clearanceM:0}
+      mountFit(result,model,model.options.polygon,!!z.polygon,()=>{map.redraw();s.drawModel?.()},unsquare?options=>api('extension',{id:'unsquare',options,snapshot,revision}):null)
+    }
+    selection()
+    for(const input of result.querySelectorAll('[data-lock]'))input.onchange=()=>{
+      const card=input.closest('[data-lot]'),lot=r.lots[+card.dataset.lot]
+      if(requesting){input.checked=!input.checked;return}
+      lot.lockedFields=[...card.querySelectorAll('[data-lock]:checked')].map(v=>v.dataset.lock)
+      const n=lot.lockedFields.length
+      card.querySelector('.lot-locks summary').textContent='Keep properties'+(n?' · '+n:'')
+      selection()
+    }
+    const arts=[...result.querySelectorAll('figure')]
+    arts.forEach((art,i)=>{
+      const lot=r.lots[i]
+      const swap=art.parentElement.querySelector('[data-block=swap]')
+      if(swap)swap.disabled=lot.pinned||!!lot.lockedFields?.length
+      mountTagEditor(art.nextElementSibling,lot.item.assetRef,{snapshot,manualTags:lot.manualTags,onSave:tags=>{
+        lot.manualTags=tags;filters.reload()
+      }})
+    })
+    ;(async()=>{for(const [i,art] of arts.entries()){
+      if(!art.isConnected||model.report!==r)break
+      await renderArt(art,r.lots[i].item.assetRef,cache)
+    }})().catch(()=>{})
+    if(replaceIndex!=null)el('[data-lot="'+replaceIndex+'"] [data-block=swap]')?.focus({preventScroll:true})
+    map.redraw()
+  }
+  function payload(z,shuffle,only){
+    const lots=z.row?.lots??[]
+    const state=rowShuffle(lots,{snapshot,revision,variant:z.row?.variant,selectedOnly:only})
+    const input=options(z)
+    if(!custom&&z!==zone()){
+      const style=area?.buildingStyle||z.buildingStyle
+      Object.assign(input,{mix:undefined,filters:{},use:'any',maxFloors:undefined,character:''},style)
+    }
+    const shape=z.fitSettings
+    if(shape)input.shape={maxDistortionPercent:shape.maxDistortionPercent,clearanceM:shape.clearanceM,overflowM:shape.overflowM===2?undefined:shape.overflowM}
+    return {snapshot,revision,unsquare:!!fields.autoFit?.checked,options:{...input,
+      ...state,previous:shuffle?state.previous:[],
+      nearby:model.zones.filter(v=>v!==z&&v.row&&!v.dirty).flatMap(v=>v.row.lots.map(l=>l.assetId)).slice(-128),
+      variant:shuffle?state.variant:Math.max(0,model.zones.indexOf(z))}}
+  }
+  async function find(shuffle=false,all=false,only=false){
+    if(building||requesting||!zone()||!form.reportValidity())return
+    if(changed()){status.textContent='Map changed. Reopen the site.';return}
+    const id=++generation
+    requesting=true;search.disabled=true
+    if(all)button('all').textContent='Stop'
+    const reroll=all&&model.zones.every(z=>z.row)
+    const queue=only?rows().filter(z=>z.row?.lots.some(l=>l.selected&&!l.pinned)):all?[zone(),...model.zones.filter(z=>z!==zone())]:[zone()]
+    let failed=0,reason='',replaced=0,total=0
+    for(const [i,z] of queue.entries()){
+      status.textContent=all?'Filling '+(i+1)+' of '+queue.length+' zones…':'Matching local buildings to this street…'
+      try{
+        const data=payload(z,shuffle||reroll,only)
+        if(all&&!reroll&&z.row&&!z.dirty)continue
+        const r=await api('block-plan',data)
+        if(!current(id)||r.snapshot!==snapshot||r.revision!==revision)break
+        if(only)for(const l of r.lots){
+          const old=z.row.lots.find(v=>v.offsetM===l.offsetM)
+          l.selected=!!old?.selected
+          if(l.selected&&!l.pinned){total++;if(old.assetId!==l.assetId)replaced++}
+        }
+        z.row=r;z.dirty=false
+        if(z===zone()){
+          model.options=data.options
+          model.roofs=null
+          display(r)
+        }else{zoneList();map.redraw()}
+      }catch(err){
+        failed++;reason=err.message
+        if(!current(id))break
+      }
+    }
+    if(generation!==id)return
+    if(changed())status.textContent='Map changed. Reopen the site.'
+    else if(only&&!failed){
+      selection()
+      status.textContent='Changed '+replaced+' of '+total+' selected.'+(replaced<total?' No matching alternative for the rest.':' Other addresses stayed fixed.')
+    }
+    else if(all)status.textContent=model.zones.reduce((n,z)=>n+(z.row?.lots.length||0),0)+' lots across '+model.zones.filter(z=>z.row?.lots.length).length+' of '+queue.length+' zones. '+(failed?failed+' failed. '+reason:'Select a zone on the map.')
+    else if(failed)status.textContent=reason
+    requesting=false;search.disabled=false
+    button('all').textContent=model.zones.every(z=>z.row)?'Shuffle all':'Fill all zones'
+    if(!all&&shuffle&&model.report?.lots.every(l=>l.pinned)&&model.report?.lots.length)status.textContent='All buildings pinned. Unpin one to change it.'
+  }
+  zonePick.onchange=()=>select(+zonePick.value)
+  form.oninput=e=>{
+    if(e.target===fields.depth&&model.site)return
+    dirty()
+  }
+  form.onchange=e=>{
+    if(e.target===fields.depth&&model.site&&fields.depth.checkValidity()){
+      if(locked()){
+        fields.depth.value=model.requestedDepth
+        status.textContent='Unpin buildings before changing zone depth.'
+        return
+      }
+      detect(model.site)
+    }
+    if(e.target===fields.autoFit){
+      if(model.fitSettings)model.fitSettings.verify=e.target.checked
+      find()
+    }
+  }
+  form.onsubmit=e=>{e.preventDefault();find()}
+  panel.onclick=async e=>{
+    const key=e.target.dataset.keep
+    if(key&&!requesting){
+      const lots=selectedLots(),clear=lots.every(l=>l.lockedFields?.includes(key))
+      for(const l of lots){
+        const locks=new Set(l.lockedFields)
+        if(clear)locks.delete(key);else locks.add(key)
+        l.lockedFields=[...locks]
+      }
+      return selection()
+    }
+    const op=e.target.closest('button')?.dataset.block
+    if(!op||building)return
+    if(op==='pause')return model.pause()
+    if(op==='close'){
+      if(!locked()||confirm('Discard this preview and its pinned choices? Use Pause to keep them in this tab.'))close()
+      return
+    }
+    if(op==='all'&&requesting){
+      cancel();status.textContent='Stopped. Finished zones are still visible.';return
+    }
+    if(['polygon','lasso','draw'].includes(op))return draw(op)
+    if(op==='finish')return model.finish()
+    if(op==='undo')return model.undo()
+    if(op==='frame'){return frame()}
+    if(op==='next'||op==='prev')return select((model.active+(op==='next'?1:-1)+model.zones.length)%model.zones.length)
+    if(op==='resetMix'){for(const field of typeFields)field.value='';getMix();dirty();return}
+    if(op==='flip'){
+      if(locked())return toast('Release building and property pins before flipping the frontage.')
+      manual.side=manual.side==='right'?'left':'right';manual.row=null
+      select(-1,false);frame();return
+    }
+    if(op==='relax'){
+      custom=true;applyStyle(null);fields.query.value='';return find()
+    }
+    if(requesting)return
+    if(op==='pick')return mark(model.report.lots[+e.target.closest('article').dataset.lot],true)
+    if(op==='reroll')return find(true,false,true)
+    if(op==='deselect'||op==='pinSelection'){
+      const selected=selectedLots(),pin=!selected.every(l=>l.pinned)
+      for(const l of selected)if(op==='deselect')l.selected=false;else l.pinned=pin
+      return selection()
+    }
+    if(op==='again'||op==='all')return find(op==='again',op==='all')
+    if(op==='pin'){
+      const article=e.target.closest('article'),lot=model.report.lots[+article.dataset.lot]
+      lot.pinned=!lot.pinned
+      return selection()
+    }
+    if(op==='swap'){
+      const i=Number(e.target.closest('article').dataset.lot)
+      const r=model.report
+      const {alternatives,...old}=r.lots[i]
+      if(old.pinned||old.lockedFields?.length)return
+      const [next,...others]=alternatives
+      r.lots[i]={...next,selected:old.selected,pinned:false,alternatives:[...others,old]}
+      if(r.action?.op==='proposeGroup')r.action.items[i]=next.item
+      else if(r.action)r.action={op:'propose',...next.item}
+      model.hover=i
+      display(r,i)
+    }
+    if(op==='copy'){
+      try{await copyText(model.report.lots[+e.target.closest('article').dataset.lot].name);toast('Building name copied.')}
+      catch{toast('Could not copy. Select the building name instead.')}
+    }
+    if(op==='save'&&model.report?.action&&!zone().dirty){
+      if(model.fit?.adjustedCount||result.querySelector('.lotFit[open]'))return toast('Close the shape study to review the original lots.')
+      if(changed())return toast('Plan changed. Reopen the block before saving.')
+        building=true
+      const ok=await send(model.report.action)
+      building=false
+      if(!ok)return
+      if(model.zones.length>1){
+        revision=s.plan.revision
+        model.zones.splice(model.active,1)
+        s.layers.review=s.layers.buildings=true
+        select(Math.min(model.active,model.zones.length-1))
+        toast('Row added for review. Remaining zones are still editable.')
+        return
+      }
+      close()
+      s.tab='Plans';s.reviewSet='';s.filter='';s.layers.review=s.layers.buildings=true
+      choose(s.plan.focus);frame()
+      toast('Added the row for review. Undo removes the proposal.')
+    }
+  }
+  function highlight(e){
+    const item=e.target.closest('article[data-lot]')
+    model.hover=item?Number(item.dataset.lot):-1
+    map.redraw()
+  }
+  result.onmouseover=result.onfocusin=highlight
+  result.onmouseleave=()=>{model.hover=-1;map.redraw()}
+  if(area){
+    el('[data-draft]').hidden=form.hidden=true
+    detect(area.points)
+  }else if(edge){
+    const c=edge.cubics[0]
+    setLine(c[0],c[3])
+  }else draw('polygon')
+}
+
+export function paintBlock(ctx,s,screen){
+  const b=s.blockPick
+  if(!b)return
+  ctx.save();ctx.setLineDash([])
+  function polygon(points,color,edge,width,close=true){
+    ctx.beginPath()
+    points.forEach((q,i)=>ctx[i?'lineTo':'moveTo'](...screen(q)))
+    if(close)ctx.closePath()
+    if(color){ctx.fillStyle=color;ctx.fill()}
+    ctx.lineWidth=width;ctx.strokeStyle=edge;ctx.stroke()
+  }
+  function badge(p,text,active=false,radius=11){
+    const [x,y]=screen(p)
+    ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fillStyle=active?'#a44c18':'#123f40';ctx.fill()
+    ctx.strokeStyle='white';ctx.lineWidth=radius<10?1:2;ctx.stroke()
+    ctx.font='bold '+Math.min(12,Math.round(radius*1.35))+'px Segoe UI';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='white';ctx.fillText(text,x,y)
+  }
+  if(b.drawing){
+    const pts=b.cursor&&b.draft.length?[...b.draft,b.cursor]:b.draft
+    if(pts.length>1)polygon(pts,'#188f7333','#166653',2.5,pts.length>2)
+    if(b.drawing==='polygon')b.draft.forEach((p,i)=>badge(p,i+1,i===0))
+    ctx.restore();return
+  }
+  if(s.orbiting){
+    if(b.site){ctx.setLineDash([5,5]);polygon(b.site,null,'#20545288',1.2);ctx.setLineDash([])}
+    const zones=b.zones.length?b.zones:[{row:b.report,polygon:b.options&&strip(b.options),start:b.start,end:b.end}]
+    for(const [zi,z] of zones.entries()){
+      const active=b.active===zi||!b.site
+      if(!z.polygon){if(z.start)badge(z.start,'A');continue}
+      if(!z.row?.lots.length)polygon(z.polygon,active?'#f4c36338':'#a5c6d044','#28575a',1.3)
+      polygon([z.start,z.end],null,active?'#dd7018':'#1d6265',active?3:1.6,false)
+      if(b.site&&length(screen(z.start),screen(z.end))>24)badge(mid(z.start,z.end),streetLetter(zi),active,9)
+      for(const [i,l] of (z.row?.lots??[]).entries()){
+        const hover=active&&i===b.hover,locked=l.pinned||l.lockedFields?.length
+        const shape=(active?b.fit:z.row.fit)?.lots[i]?.outline??l.outline
+        if(hover||l.selected||locked){
+          polygon(shape,l.selected?'#1589c52a':null,locked?'#bf5b15':l.selected?'#006cc5':'#0f786a',3)
+          badge(quadPoint(shape,.5,.5),locked?'◆':i+1,locked,9)
+        }
+      }
+    }
+    ctx.restore();return
+  }
+  if(b.site){
+    ctx.setLineDash([5,4]);polygon(b.site,'#ffffff25','#123f40',1.6);ctx.setLineDash([])
+    for(const [i,z] of b.zones.entries()){
+      const active=i===b.active
+      polygon(z.polygon,active?'#ffd47677':z.source==='zoning'?'#51ae9250':'#8cb9dc55',active?'#95531c':'#315b61',active?2.3:1.2)
+      polygon([z.start,z.end],null,active?'#b45721':'#123f40',3,false)
+      if(!active&&z.row)for(const lot of z.row.lots){
+        if(lot.plot?.length)polygon(lot.plot,fill[useOf(lot)]+'aa',lot.selected?'#006cc5':lot.pinned?'#a44c18':'#ffffff',lot.selected||lot.pinned?2:1)
+      }
+      const [x,y]=screen(z.start),[u,v]=screen(z.end)
+      if(!active&&Math.hypot(u-x,v-y)>20)badge(mid(z.start,z.end),streetLetter(i))
+    }
+  }
+  if(!b.start){ctx.restore();return}
+  if(b.options&&!b.site)polygon(strip(b.options),'#39b4994a','#0c7969',1.5)
+  if(b.fit&&b.fitBoundary)polygon(b.fitBoundary,null,'#0c7969',2.5)
+  if(!b.site){
+    if(b.end)polygon([b.start,b.end],null,'#124d4c',3,false)
+    badge(b.start,'A')
+    if(b.end)badge(b.end,'B')
+  }
+  for(const [i,lot] of (b.report?.lots||[]).entries()){
+    const on=i===b.hover||lot.selected
+    const fit=b.fit?.lots[i],outline=fit?.outline??lot.outline
+    if(lot.plot?.length)polygon(lot.plot,'#f2f3dd99','#37574b',1.5)
+    polygon(outline,fit?.blocked?'#ffb9a0ba':on?'#ffbb6adb':fill[useOf(lot)]+'ed',fit?.blocked?'#ac462c':on?'#a44c18':'#154f49',on?3:1.5)
+    const roof=b.roofs?.get(modelKey(lot.item.assetRef))
+    if(roof&&fit?.adjusted)fittedRoof(ctx,outline.map(p=>screen(p)),roof)
+    else if(roof){
+      const {n,mask}=roof
+      if(!roof.image){
+        const image=document.createElement('canvas')
+        image.width=image.height=n
+        const fill=image.getContext('2d'),pixels=fill.createImageData(n,n)
+        for(let j=0;j<mask.length;j++)if(mask[j])pixels.data.set([31,64,72,192],j*4)
+        fill.putImageData(pixels,0,0);roof.image=image
+      }
+      const [[x,y],[u,v],,[a,d]]=lot.outline.map(p=>screen(p))
+      ctx.save()
+      ctx.transform((u-x)/n,(v-y)/n,(a-x)/n,(d-y)/n,x,y)
+      ctx.drawImage(roof.image,0,0)
+      ctx.restore()
+    }
+    if(fit?.adjusted){
+      ctx.setLineDash([4,4]);polygon(lot.outline,null,'#804510',1.5);ctx.setLineDash([])
+    }
+    polygon(outline.slice(0,2),null,'#ffca70',4,false)
+    const [a,d]=outline.slice(0,2).map(p=>screen(p))
+    const radius=Math.min(11,(length(a,d)-2)/2)
+    if(radius>=6||lot.pinned||on)badge(fit?.adjusted?quadPoint(outline,.5,.5):lot.center,lot.pinned?'◆':i+1,on||lot.pinned||fit?.blocked,Math.max(6,radius))
+  }
+  if(b.site&&b.active>=0)badge(mid(b.start,b.end),streetLetter(b.active),true)
+  ctx.restore()
+}

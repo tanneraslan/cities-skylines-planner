@@ -14,7 +14,8 @@ export const layers=[
   ['Planning',['draft','Drafts',colors.sketch],['review','In review',colors.review],['accepted','Accepted','#148268']]
 ]
 export function toolbar(s){
-  $('#toolbar').innerHTML=Object.entries(tools).map(([key,[n,title]])=>b('tool-'+key,n,'',key===s.tool?'active':'',title)).join('')
+  $('#toolbar').innerHTML=Object.entries(tools).map(([key,[n,title]])=>b('tool-'+key,n,'',key===s.tool?'active':'',title)).join('')+
+    b('drawLots','panels-top-left',s.parkedLots?'Resume lots':'Lots','lot-tool'+(s.parkedLots?' paused':''),s.parkedLots?'Resume lots':s.blockPick?'Pause lots':'Draw lots or trace a site')
   $('#map').style.cursor=s.tool==='pan'?'grab':'crosshair'
   const hint=$('#hint')
   hint.hidden=s.tool==='pan'&&!s.buffer&&!s.railPick
@@ -160,6 +161,7 @@ export function basePanel(e,s){
   const a=analyzeDesign([e.cubics[0].map(([x,y],i)=>[x,y,e.pts[i*3+1]])],{maxGrade:e.rail?1:6})
   e.analysis=a
   panel(e.prefab||'Saved segment','<div class="mark">'+esc(e.kind)+(e.pedestrian?' · pedestrian':'')+(e.cycle?' · cycling':'')+' · saved</div>'+(['power','pipe'].includes(e.kind)?'<p>'+esc([e.voltage,e.form,e.contents].filter(Boolean).join(' · '))+'</p><p>Standalone alignment. Network capacity, flow and active service are unknown.</p>':'')+profile(a,true)+'<p>Elevation follows the saved curve. Grades and radii are sampled estimates.</p><small>'+esc(e.id)+' · nodes '+esc(e.nodes?.join(' → '))+'</small>'+(e.rail?railReport(e,s):''))
+  if(e.kind==='roads')$('#inspector .mark')?.insertAdjacentHTML('afterend',b('planBlock','building-2','Plan a block along street','outline'))
 }
 const modes=mode=>'<label>Alignment<select id="mode">'+['ground','bridge','tunnel'].map(m=>'<option '+(m===mode?'selected':'')+'>'+m+'</option>').join('')+'</select></label>'
 function endChoices(f){
@@ -216,6 +218,7 @@ function groupPanel(f,s){
 export function inspect(f,s){
   const review=f.status==='review',draft=f.status==='draft',route=!!f.cubics,old=f.snapshot!==s.city.id
   panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
+    (f.kind==='area'?b('planBlock','building-2','Plan lots','outline'):'')+
     (f.assetRef?pinDetails(f,s):'')+groupPanel(f,s)+
     (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
     (f.transport?itinerary(f):'')+
