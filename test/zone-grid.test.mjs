@@ -3,7 +3,21 @@ import assert from 'node:assert/strict'
 import {runCorners,gridCellAt,networkHalfWidth} from '../src/zoning.mjs'
 import {intersects,cubicOf} from '../src/spatial.mjs'
 import {projection} from '../web/projection.mjs'
-import {zoningGuide} from '../web/zone-grid.mjs'
+import {snapFrontage,zoningGuide} from '../web/zone-grid.mjs'
+
+test('a moving lot snaps by its front corner on a rotated game grid, preserving free edits',()=>{
+  const zone={start:[10,12],end:[58,76],evidence:'saved-grid'}
+  const world=(u,v)=>[10+.6*u-.8*v,12+.8*u+.6*v]
+  const outline=[world(8.4,1.2),world(32.4,1.2)]
+  const project=([x,y])=>[x*2,y*2]
+  const snapped=shift=>outline[0].map((x,i)=>x+snapFrontage(zone,outline,project,shift)[i])
+  const near=(a,b)=>assert.ok(Math.hypot(...a.map((x,i)=>x-b[i]))<1e-7)
+  near(snapped(false),world(8,0))
+  near(snapped(true),world(8,1.2))
+  assert.equal(snapFrontage({...zone,evidence:'road-estimate'},outline,project),undefined)
+  assert.equal(snapFrontage(zone,[outline[0],world(32.4,3)],project),undefined)
+  assert.equal(snapFrontage(zone,outline,([x,y])=>[x*10,y*10]),undefined)
+})
 
 function drawing(t,zoning,network=[]){
   const prior=globalThis.Path2D

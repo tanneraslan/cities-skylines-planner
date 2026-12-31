@@ -77,6 +77,30 @@ test('picking a side street turns both rows even if only the top and bottom have
   }
 })
 
+test('a short saved curb does not hide the full street when intentionally turning a block',()=>{
+  const points=rectangle(96,96)
+  const network=points.map(([x,y],i)=>{
+    const [a,b]=points[(i+1)%4]
+    return {kind:'roads',prefab:'Small Road',pts:[x,0,-y,x,0,-y,a,0,-b,a,0,-b]}
+  })
+  const grid=[1,-1].map(sign=>({size:[10,5],pos:[48,0,-48+sign*20],direction:[0,sign],
+    runs:Array.from({length:5},(_,i)=>[i,0,10])}))
+  grid.push({size:[2,2],pos:[80,0,-48],direction:[1,0],runs:[[0,0,2],[1,0,2]]})
+  for(const pattern of ['rows','auto']){
+    const run=opts=>detectFrontages({bounds,network},plan,{points,depth:5,pattern,...opts},{grid})
+    const initial=run({})
+    assert.ok(initial.zones.every(z=>z.source==='zoning'))
+    assert.equal(initial.orientations.length,4)
+    const {start,end,source}=initial.orientations.find(o=>o.segmentId==='base-1')
+    assert.equal(source,'road')
+    const turned=run({preferred:[start,end]})
+    assert.deepEqual(turned.zones.map(z=>[z.segmentId,z.source,z.lengthM]),[['base-1','road',80],['base-3','road',80]])
+    check(points,turned.zones)
+    assert.deepEqual(run({}),initial)
+    assert.ok(run({frontageMode:'saved'}).orientations.every(o=>o.source==='zoning'))
+  }
+})
+
 test('balance shallow back-to-back lots along the local long axis, leaving narrow yards open',()=>{
   for(const [height,depths] of [[64,[3,3]],[72,[4,3]],[80,[4,4]],[120,[5,5]]]){
     const points=rectangle(128,height).map(([x,y])=>[.6*x-.8*y,.8*x+.6*y])

@@ -673,27 +673,36 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     if(choices.length)sources.push({rows,limit,choices})
   }
   add(grid,Math.min(depth,64))
+  const gameGrid=frontageMode==='auto'&&Array.isArray(zoning?.grid)
+  const replaced=new Set()
   if(frontageMode!=='saved'&&roads.length)roads.push(...nearStreets(site,roads))
-  if(frontageMode!=='saved'&&(!zoning?.grid||!sources.length))add(roads)
-  else if(frontageMode==='auto'&&sources.length&&roads.length){
-    // Some streets have no primary cells after a corner is assigned to
-    // another street. Offer the missing facing on request, without filling
-    // unsaved gaps or duplicating a saved edge in the automatic layout.
-    const saved=sources[0].choices.map(o=>frame(o.start,o.end))
+  if(frontageMode!=='saved'&&!gameGrid)add(roads)
+  else if(gameGrid&&roads.length){
+    // The saved cells own the automatic layout, even when no cells exist.
+    // A short saved run at a corner mustn't hide the rest of that curb
+    // from Face street. Offer the full run only as an explicit override.
+    const saved=sources[0]?.choices??[]
     const choices=orientationsFor(roads,site,occupied,city).filter(o=>{
       site.spend(saved.length)
-      return !saved.some(f=>{
-        const [u,v]=f.local(o.start),[x,y]=f.local(o.end)
-        return x>u&&Math.max(Math.abs(v),Math.abs(y))<6&&Math.abs(y-v)<1&&
-          Math.min(x,f.length)-Math.max(0,u)>EPS
-      })
+      const f=frame(o.start,o.end),covered=[]
+      let lo=f.length,hi=0
+      for(const slot of saved){
+        const [u,v]=f.local(slot.start),[x,y]=f.local(slot.end)
+        if(x<=u||Math.max(Math.abs(v),Math.abs(y))>=6||Math.abs(y-v)>=1||
+            Math.min(x,f.length)-Math.max(0,u)<=EPS)continue
+        lo=Math.min(lo,u);hi=Math.max(hi,x)
+        if(u>=-EPS&&x<=f.length+EPS)covered.push(slot)
+      }
+      if(lo<=CELL+EPS&&f.length-hi<=CELL+EPS&&hi>lo)return false
+      for(const slot of covered)replaced.add(slot)
+      return true
     })
     if(choices.length)sources.push({rows:roads,limit:depth,choices,explicit:true})
   }
-  if(frontageMode!=='saved'&&!sources.length){
+  if(frontageMode!=='saved'&&!gameGrid&&!sources.length){
     add(boundaryRows(site))
   }
-  const orientations=sources.flatMap(s=>s.choices)
+  const orientations=sources.flatMap(s=>s.choices).filter(o=>!replaced.has(o))
   const priority=preferred!==undefined?closestOrientation(orientations,preferred):null
   const pair=facingPair(priority,orientations,depth,site,occupied)
   // Honor one street before allocating the rest by depth and usable width.
@@ -720,11 +729,12 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     if(zones.length&&rows[0]?.source==='boundary')continue
     distribute(rows,site,limit,occupied,city,zones)
   }
-  if(!zones.length&&pattern==='auto'&&frontageMode==='saved'){
+  if(!zones.length&&gameGrid){
+    warnings.push(orientations.length?'No usable game cells here. Pick a curb with Face street to try a custom layout.':
+      'No game cells or usable street edges here. Include more of the block or draw a street line.')
+  }else if(!zones.length&&pattern==='auto'&&frontageMode==='saved'){
     warnings.push(zoning?.grid||zoning?.blocks?.length?'No continuous saved cells reach a street edge inside this area.':'This snapshot has no saved zoning cells.')
   }else if(!zones.length&&pattern==='auto')warnings.push('No open strip at least 8 m wide and deep. Include more land along the street.')
-  if(frontageMode==='auto'&&zoning?.grid&&zones.length&&!zones.some(z=>z.source==='zoning'))
-    warnings.push('No usable saved frontage here. These strips are estimates only.')
   if(!zoning?.grid&&zones.some(z=>z.source==='zoning'))
     warnings.push('Only painted cells were saved. Unpainted zoning space is unknown.')
   if(zones.some(z=>z.source==='boundary'))warnings.push('Using your boundary. Check the street connection.')

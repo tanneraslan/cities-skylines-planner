@@ -5,6 +5,7 @@ import {pointer} from './canvas.mjs'
 import {observeArt,renderArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
+import {snapFrontage} from './zone-grid.mjs'
 import {rowShuffle,lotLayout,readLayouts} from '/row-state.mjs'
 import {footprint,conflictingPin,nearestLotGap} from '/asset-pin.mjs'
 import {rotationGrip,pinDrag,pinBearing} from './pin-picking.mjs'
@@ -77,9 +78,9 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     '<div class="zone-select">'+btn('prev','‹')+'<select aria-label="Frontage zone"></select>'+btn('next','›')+'</div>'+
     '<div class="lot-orient"><button type="button" data-block="face" aria-pressed="false" title="Choose a street on the map to face first">'+icon('map-pin')+'Face street</button>'+
     '<select data-orient aria-label="Street to face first"></select></div>'+
-    '<div class="face-help" role="status" hidden>Click a highlighted curb to give it the corner lots. Esc cancels.</div>'+
+    '<div class="face-help" role="status" hidden>Pick a curb to turn the rows. Dashed edges override the grid. Esc cancels.</div>'+
     '<details data-notes><summary>Street checks</summary><small data-source></small>'+
-    '<label>Find frontage from<select data-frontage-mode><option value="auto">Automatic</option><option value="saved">Saved cells only</option><option value="estimated">Estimate without the grid</option></select></label>'+
+    '<label>Find frontage from<select data-frontage-mode><option value="auto">Game grid + Face street</option><option value="saved">Saved cells only</option><option value="estimated">Estimate without the grid</option></select></label>'+
     '<small></small></details></div>'+
     '<div class="lot-layout" hidden>'+
     '<select data-layout-pick aria-label="Saved lot layouts" title="Reuse depth, setback, gap and plot limit"></select>'+
@@ -173,7 +174,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   const frontageMode=el('[data-frontage-mode]')
   const grid=el('[data-cells]'),snap=el('[data-snap]')
   const source=el('[data-grid-source]')
-  const sourceLabel=()=>s.city.zoning?.grid?'Saved grid':s.city.zoning?.blocks?.length?'Painted + estimated':'Estimated grid'
+  const sourceLabel=()=>s.city.zoning?.grid?'Game grid':s.city.zoning?.blocks?.length?'Painted + estimated':'Estimated grid'
+  if(!s.city.zoning?.grid)frontageMode.options[0].textContent='Automatic'
   source.textContent=sourceLabel()
   source.title='Solid green lines follow saved cells. Dashed lines are estimates. Hold Alt to skip snapping.'
   let priorCells=s.layers.zoneGrid
@@ -300,11 +302,13 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     const neighbors=rows().filter(z=>z.row!==row&&!z.dirty).flatMap(z=>z.row?.lots.map(l=>l.item)??[])
     let pose
     return {
-      move(pixel,shift){
+      move(pixel,shift,alt){
         if(!current(id)||(!pose&&length(p,pixel)<4))return
         const delta=drag(pixel,shift)
         if(!delta)return
         const item={...lot.item,points:delta.points,assetRef:delta.assetRef}
+        const snapMove=!c.rotate&&!alt&&model.cells&&model.snap&&snapFrontage(zone(),footprint(item),c.project,shift)
+        if(snapMove)item.points=[item.points[0].map((x,i)=>x+snapMove[i])]
         pose={center:item.points[0],bearing:pinBearing(item.assetRef)}
         const outline=footprint(item)
         const {gapM,violation}=row.placement?placementCheck(row.placement,outline):{}
@@ -319,7 +323,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
           else if(conflictingPin(item,neighbors))problem='Overlaps another street’s building'
         }
         const details=[]
-        if(c.rotate||!gap||problem)details.push(delta.label)
+        if(snapMove)details.push('Game grid')
+        else if(c.rotate||!gap||problem)details.push(delta.label)
         if(problem)details.push(problem)
         else{
           if(gapM!=null)details.push(format(Math.max(0,row.setback+gapM))+' from street edge')
@@ -742,7 +747,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       if(!current(id))return
       const {zones,warnings,orientations=[]}=data
       if(realign){
-        if(!zones.length||preferred&&!zones.some(z=>z.preferred))
+        if(preferred&&!zones.some(z=>z.preferred))
           throw Error('No open lots on that edge. The previous layout is unchanged.')
         keepRows(zones)
         clear()
@@ -751,11 +756,11 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       model.requestedDepth=depth
       model.frontageMode=mode
       const saved=zones.filter(z=>z.source==='zoning').length
-      const label=data.gridSource==='painted-cells'?'Painted':'Saved'
+      const label=data.gridSource==='painted-cells'?'Painted':'Game'
       source.textContent=!zones.length?sourceLabel():!saved?'Estimated grid':saved===zones.length?label+' grid':label+' + estimated'
       model.orientations=orientations
       orient.parentElement.hidden=!orientations.length
-      orient.replaceChildren(new Option('Automatic',''),
+      orient.replaceChildren(new Option(data.gridSource==='saved-grid'&&mode!=='estimated'?'Game grid':'Automatic',''),
         ...orientations.map((o,i)=>new Option(orientationLabel(o,zones),i)))
       model.preferred=zones.some(z=>z.preferred)?preferred:undefined
       const match=model.preferred?orientations.findIndex(o=>length(o.start,preferred[0])<.05&&length(o.end,preferred[1])<.05):-1
@@ -1230,8 +1235,11 @@ export function paintBlock(ctx,s,screen){
       const over=i===b.streetHover
       const color=over?'#076da7':String(i)===b.orientationIndex?'#a44c18':'#07695c'
       const line=[f.start,f.end]
+      ctx.save()
+      if(f.source==='road'&&s.city.zoning?.grid)ctx.setLineDash([8,4])
       polygon(line,null,'#fff',over?10:7,false)
       polygon(line,null,color,over?7:4,false)
+      ctx.restore()
       if(over||length(...line.map(p=>screen(p)))>=22)arrow(f,color)
     }
     b.orientations.forEach(highlight)

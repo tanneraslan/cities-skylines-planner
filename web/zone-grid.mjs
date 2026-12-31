@@ -1,3 +1,18 @@
+// Align a translated building by its frontage corner. Centers of odd-sized
+// lots are half a cell off the game lattice. Never change a manual rotation.
+export function snapFrontage(zone,outline,project,slide=false){
+  if(zone?.evidence!=='saved-grid'||!outline)return
+  const [[x,y],[u,v]]=outline,[a,b]=zone.start,[c,d]=zone.end
+  const len=Math.hypot(c-a,d-b),dx=(c-a)/len,dy=(d-b)/len
+  if(Math.abs((v-y)*dx-(u-x)*dy)>.01)return
+  const along=(x-a)*dx+(y-b)*dy,back=(y-b)*dx-(x-a)*dy
+  const offset=Math.round(along/8)*8-along
+  const depth=slide?0:Math.round(back/8)*8-back
+  const move=[offset*dx-depth*dy,offset*dy+depth*dx]
+  const p=project([x,y]),q=project([x+move[0],y+move[1]])
+  if(Math.hypot(p[0]-q[0],p[1]-q[1])<=9)return move
+}
+
 // Visible cell corners drive both the grid and snapping. An older save has
 // only painted cells, so estimate guides separately from street tangents.
 export function zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth}){

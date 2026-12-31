@@ -34,7 +34,8 @@ function report(status, m, skipped = 0) {
     (m.lines?.pathCount != null ? ' (' + m.lines.pathCount + ' lane paths)' : '') +
     (m.districts ? ', ' + m.districts.count + ' districts' : '') +
     (m.paths ? ', ' + m.paths.count + ' paths' : '') +
-    (m.zoning ? ', ' + m.zoning.count + ' zoned cells' : '') +
+    (m.zoning ? ', ' + m.zoning.count + ' painted cells' : '') +
+    (m.zoning?.gridCells!=null ? ', ' + m.zoning.gridCells + ' game grid cells' : '') +
     (m.utilities ? ', ' + m.utilities.power + ' power lines, ' + m.utilities.pipe + ' pipes' : '') +
     (skipped ? ' | skipped ' + skipped + ' unreadable candidate(s)' : '') +
     (status === 'older' ? ' | keeping latest snapshot. Use once --file for explicit rollback.' : '');

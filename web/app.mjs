@@ -708,7 +708,7 @@ canvas.onpointermove=e=>{
     inspectPoint(e,p,raw)
   }
   if(!drag||drag.id!==e.pointerId)return
-  if(drag.pin){drag.pin.move(p,e.shiftKey);return}
+  if(drag.pin){drag.pin.move(p,e.shiftKey,e.altKey);return}
   if(drag.boundary){
     if(drag.boundary.move(p,gridTarget(raw,e)||raw))return
     drag.boundary=null
