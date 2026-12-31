@@ -45,6 +45,38 @@ test('irregular downtown blocks prefer opposing terraces while preserving all fo
   }
 })
 
+test('picking a side street turns both rows even if only the top and bottom have saved cells',()=>{
+  const roads=rectangle(88,104)
+  const network=roads.map(([x,y],i)=>{
+    const [a,b]=roads[(i+1)%4]
+    return {kind:'roads',prefab:'Small Road',pts:[x,0,-y,x,0,-y,a,0,-b,a,0,-b]}
+  })
+  const grid=[1,-1].map(sign=>({size:[9,5],pos:[44,0,-52+sign*24],direction:[0,sign],
+    runs:Array.from({length:5},(_,i)=>[i,0,9])}))
+  // Both sides of the outline nick the curb near one corner.
+  const skew=[[12,1],[76,1],[80.15,99],[7.85,99]]
+  for(const points of [roads,skew,[...skew].reverse()])for(const pattern of ['rows','auto']){
+    const run=(opts={},extra=[])=>detectFrontages({bounds,network:[...network,...extra]},plan,
+      {points,depth:5,pattern,...opts},{grid})
+    const original=run()
+    assert.deepEqual(original.zones.map(z=>z.source),['zoning','zoning'])
+    assert.equal(run({frontageMode:'saved'}).orientations.length,2)
+    assert.equal(original.orientations.length,4)
+    for(const side of original.orientations.filter(o=>o.source==='road')){
+      const preferred=[side.start,side.end]
+      const {zones}=run({preferred})
+      check(points,zones)
+      assert.equal(zones[0].segmentId,side.segmentId)
+      assert.equal(zones[0].preferred,true)
+      assert.deepEqual(zones.map(z=>z.segmentId).sort(),['base-1','base-3'])
+      assert.deepEqual(zones.map(z=>z.depth),points===roads?[5,4]:[4,4])
+      assert.ok(zones.every(z=>z.lengthM===88))
+      const rail={kind:'rails',prefab:'Rail',pts:[44,0,0,44,0,0,44,0,-104,44,0,-104]}
+      assert.ok(!run({preferred},[rail]).zones.some(z=>z.source==='road'&&z.segmentId!==side.segmentId))
+    }
+  }
+})
+
 test('balance shallow back-to-back lots along the local long axis, leaving narrow yards open',()=>{
   for(const [height,depths] of [[64,[3,3]],[72,[4,3]],[80,[4,4]],[120,[5,5]]]){
     const points=rectangle(128,height).map(([x,y])=>[.6*x-.8*y,.8*x+.6*y])

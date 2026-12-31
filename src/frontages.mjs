@@ -416,9 +416,16 @@ function nearStreets(site,roads){
   for(const road of roads)for(const side of boundary){
     const [u,v]=road.local(side.start),[x,y]=road.local(side.end)
     const inset=Math.max(v,y)
-    if(x<=u||Math.abs(y-v)>.12*side.length||inset<=EPS||inset>CELL+EPS||Math.min(v,y)<-EPS)continue
+    if(x<=u||Math.abs(y-v)>.12*side.length||inset<=EPS||inset>CELL+EPS)continue
     const lo=Math.max(0,u),hi=Math.min(road.length,x)
     if(hi-lo<CELL-EPS)continue
+    // A skewed side may barely cross the curb near a corner. Its tiny
+    // exposed tip cannot support even one lot. Keep the parallel inset
+    // for the rest of the edge, without offering a duplicate street.
+    if(Math.min(v,y)<-EPS){
+      const cross=u-v*(x-u)/(y-v)
+      if((v<0?Math.min(hi,cross)-lo:hi-Math.max(lo,cross))>=CELL-EPS)continue
+    }
     rows.push({...road,...frame(road.at(lo,inset),road.at(hi,inset)),inset})
     if(rows.length+roads.length>2000)throw Error('Choose a smaller area to inspect individual frontages.')
   }
@@ -535,13 +542,38 @@ function opposite(a,b,depth){
   if(overlap<Math.max(2*CELL,.5*Math.min(a.length,b.length))-EPS)return
   const gap=v+(y-v)*(u-(left+right)/2)/(u-x)
   if(gap<2*Math.min(2,depth)*CELL-EPS||gap>Math.max(2*depth*CELL,overlap)*1.5)return
-  return {overlap,gap}
+  return {overlap,gap,mid:(left+right)/2}
 }
 
-function continuousRows(sources,site,occupied,city,zones,priority){
+// A player can turn a saved north/south layout sideways. In that case
+// both side streets may be estimates, excluded from automatic allocation.
+// Only unlock the opposite curb within this same block.
+function facingPair(priority,orientations,depth,site,occupied){
+  if(!priority||priority.source==='boundary')return
+  const a=frame(priority.start,priority.end)
+  let best
+  for(const choice of orientations){
+    const match=opposite(a,frame(choice.start,choice.end),depth)
+    if(match&&(!best||match.gap<best.gap))best={...match,choice}
+  }
+  if(!best)return
+  const {mid,gap}=best
+  const box=extents([a.at(mid,0),a.at(mid,gap)])
+  site.spend(occupied.length+site.sides.length)
+  const crosses=([p,q])=>{
+    const [u,v]=a.local(p),[x,y]=a.local(q)
+    if((u>mid)===(x>mid))return false
+    const at=v+(y-v)*(mid-u)/(x-u)
+    return at>EPS&&at<gap-EPS
+  }
+  if(site.sides.some(crosses)||occupied.some(b=>b.kind&&intersects(box,b.box)&&edges(b.points).some(crosses)))return
+  return best
+}
+
+function continuousRows(sources,site,occupied,city,zones,priority,pair){
   const runs=[]
   for(const source of sources)for(const choice of source.choices){
-    if(source.explicit&&choice!==priority)continue
+    if(source.explicit&&choice!==priority&&choice!==pair?.choice)continue
     const f=frame(choice.start,choice.end)
     if(f.length>=2*CELL-EPS)runs.push({...f,choice,source,preferred:choice===priority})
   }
@@ -662,19 +694,24 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     add(boundaryRows(site))
   }
   const orientations=sources.flatMap(s=>s.choices)
+  const priority=preferred!==undefined?closestOrientation(orientations,preferred):null
+  const pair=facingPair(priority,orientations,depth,site,occupied)
   // Honor one street before allocating the rest by depth and usable width.
   // The same clipping, water, grid and obstruction checks apply to both.
   if(pattern==='rows'){
-    const priority=preferred!==undefined?closestOrientation(orientations,preferred):null
-    continuousRows(sources,site,occupied,city,zones,priority)
+    continuousRows(sources,site,occupied,city,zones,priority,pair)
     if(preferred!==undefined&&!zones.some(z=>z.preferred))
       warnings.push('That frontage cannot fit a continuous row. Try another street.')
     if(!zones.length)warnings.push('Rows need at least 16 m of continuous frontage. Try automatic layout or another edge.')
   }else if(preferred!==undefined){
-    const priority=closestOrientation(orientations,preferred)
     if(priority){
       const {rows,limit}=sources.find(s=>s.choices.includes(priority))
-      distribute(rows,site,limit,occupied,city,zones,priority)
+      const first=pair?Math.min(limit,Math.ceil(Math.floor((pair.gap+EPS)/CELL)/2)):limit
+      distribute(rows,site,first,occupied,city,zones,priority)
+      if(pair&&zones.length){
+        const other=sources.find(s=>s.choices.includes(pair.choice))
+        distribute(other.rows,site,other.limit,occupied,city,zones,pair.choice,{mark:false})
+      }
     }
     if(!zones.length)warnings.push('That frontage is no longer available. Showing automatic alignment.')
   }
