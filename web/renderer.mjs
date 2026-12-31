@@ -2,7 +2,7 @@
 // placement, or fitted outline affects only a short stretch of its street.
 function geometryKey({lot,fit,base,i}){
   return [i,lot.assetId,lot.center,lot.outline,lot.spanM,lot.depthM,lot.namedFloors,
-    base,fit?.blocked,fit?.adjusted,fit?.outline].join(':')
+    base,fit?.blocked,fit?.adjusted,fit?.outline,lot.showFront].join(':')
 }
 
 // Each texture array must have one resolution. Work in small groups so both
@@ -255,7 +255,8 @@ export function renderer(canvas){
       throw error
     }
   }
-  const buildings=buildingBatches({upload:uploadGroup,release,maxLayers:Math.min(96,gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))})
+  const batchOptions={upload:uploadGroup,release,maxLayers:Math.min(96,gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))}
+  const buildings=buildingBatches(batchOptions),pins=buildingBatches(batchOptions)
   const buffers=Array.from({length:4},()=>gl.createBuffer()),sizes=[0,0,0,0]
   const heightTexture=gl.createTexture(),waterTexture=gl.createTexture()
   let source
@@ -370,6 +371,10 @@ export function renderer(canvas){
       paint(buffers[1],sizes[1])
     }
     for(const {buffer,texture,count} of buildings.resources)paint(buffer,count,texture??blank,3)
+    if(pins.resources.length){
+      gl.uniform1f(uniform('opacity'),opacity)
+      for(const {buffer,texture,count} of pins.resources)paint(buffer,count,texture??blank,3)
+    }
     if(sizes[3]||sizes[2]){
       gl.disable(gl.DEPTH_TEST)
       gl.uniform1f(uniform('opacity'),opacity)
@@ -377,5 +382,5 @@ export function renderer(canvas){
       if(sizes[2])paint(buffers[2],sizes[2])
     }
   }
-  return {upload,ground,buildings,draw,flat}
+  return {upload,ground,buildings,pins,draw,flat}
 }

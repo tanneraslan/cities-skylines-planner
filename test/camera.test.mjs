@@ -11,7 +11,7 @@ const hooks=registerHooks({resolve(specifier,context,next){
     return next(new URL('../src'+specifier,import.meta.url).href,context)
   return next(specifier,context)
 }})
-const {modelQueue}=await import('../web/camera.mjs')
+const {modelQueue,pinScene}=await import('../web/camera.mjs')
 const {baseMesh,terrainMesh,massMesh,planMesh,visiblePlans}=await import('../web/city-mesh.mjs')
 hooks.deregister()
 
@@ -46,6 +46,28 @@ test('reshuffling skips obsolete reads and prioritizes the active frontage withi
   assert.equal(q.draws,3)
   assert.equal(q.models.get(modelKey(e)),'new')
   assert.equal(q.models.size,3)
+})
+
+test('one selection upgrades within the shared queue and discards obsolete full models',async()=>{
+  const jobs=[],b={...ref,assetId:'b'}
+  const queue=modelQueue(()=>{},(r,detail)=>new Promise(resolve=>jobs.push({r,detail,resolve})))
+  queue.sync([ref,b],ref)
+  assert.deepEqual(jobs.map(j=>j.detail),['area','area'])
+  jobs[0].resolve('preview')
+  await flush()
+  queue.sync([ref,b],ref)
+  assert.equal(jobs[2].detail,'full')
+  jobs[1].resolve('second')
+  await flush()
+  queue.sync([ref,b],b)
+  jobs[2].resolve('obsolete')
+  jobs[3].resolve('inspected')
+  await flush()
+  assert.equal(queue.models.get(modelKey(ref)),'preview')
+  assert.equal(queue.models.get('full:'+modelKey(b)),'inspected')
+  assert.equal(queue.models.has('full:'+modelKey(ref)),false)
+  queue.sync([ref,b])
+  assert.equal(queue.models.size,2)
 })
 
 test('an old response cannot replace a new package version or a reopened preview',async()=>{
@@ -99,6 +121,36 @@ const raster={width:2,height:2,scale:1}
 const city={bounds:{minX:-150,maxX:150,minZ:-150,maxZ:150},seaLevel:0,terrain:raster,water:raster,
   heights:[3,3,3,3],depths:[0,0,0,0]}
 const vertices=data=>Array.from({length:data.length/6},(_,i)=>data[i*6])
+test('reviewed lots retain their oriented model, direct hit target and fallback across projections',()=>{
+  const a={...ref,frontageOffsetM:[[8,-8],[8,8]]}
+  const pin={id:'a',kind:'pin',status:'review',assetRef:a,points:[[16,0]]}
+  const moved={...pin,points:[[-20,4]]}
+  const near={...pin,id:'b',points:[[0,0]]},far={...pin,id:'c',points:[[1000,1000]]}
+  const s={city:{...city,buildingModels:true},plan:{features:[near,pin,far]},opacity:1,selection:'a',layers:{review:true}}
+  const models=new Map([[modelKey(a),model]])
+  for(const perspective of [true,false]){
+    const v={x:0,y:0,h:3,z:5,yaw:32,tilt:28,perspective,width:500,height:500}
+    const ground=()=>3
+    Object.assign(v,projection(v,ground))
+    const scene=(opts,limit)=>pinScene(s,v,models,ground,opts,limit)
+    assert.equal(scene().length,2)
+    assert.equal(scene({showInk:false}).length,0)
+    assert.equal(scene({},1)[0].lot.item,pin)
+    assert.deepEqual(scene({solo:true})[0].outline[0],[24,-8])
+    s.buffer=moved
+    const [item]=scene({solo:true})
+    assert.equal(item.lot.item,moved)
+    assert.equal(item.model,model)
+    assert.deepEqual(item.outline[0],[-12,-4])
+    item.surface=massMesh([item]).surfaces[0]
+    assert.equal(v.pick(v.screen(item.lot.center,item.top),[item]),item)
+    assert.equal(planMesh(s,5,{editOnly:true,modeled:new Set(['a'])}).length,0)
+    assert.ok(planMesh(s,5,{editOnly:true,modeled:new Set()}).length)
+    s.buffer=null
+    assert.equal(pinScene(s,v,new Map(),ground,{solo:true})[0].model,undefined)
+    assert.equal(pinScene({...s,layers:{review:false}},v,models,ground).length,0)
+  }
+})
 test('near terrain is sub-metre and stitched rings cover the map without an enormous full-resolution mesh',()=>{
   const bounds={minX:-7168,maxX:7168,minZ:-7168,maxZ:7168}
   for(const [x,y] of [[0,0],[7160,-7090]]){

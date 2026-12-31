@@ -339,6 +339,29 @@ function reservations(ranked,eligible,p,mix){
 }
 
 const slotKey=(i,c)=>i+':'+c.span+':'+c.back
+// Detached layouts already allow half-metre addresses between lots. When
+// skipping a blocked cell, also try the first clear address inside that cell.
+// These are the only places where a rectangle can regain usable depth, so an
+// unobstructed street does not pay for a half-metre search along its length.
+function clearStarts(p,available,planes,ranked){
+  if(p.step===CELL||p.selectionOnly)return null
+  const starts=new Uint8Array(p.slots)
+  for(let tick=1;tick<p.slots;tick++){
+    if(available[tick]>available[tick-1])starts[tick]=1
+  }
+  // For an inward plane a*x+b*y >= c with a positive x component,
+  // the limiting corner is at the front or back of the lot's left edge.
+  for(const depth of new Set(ranked.map(c=>c.back))){
+    let x=0
+    for(const {a,b,c} of planes){
+      if(a>0)x=Math.max(x,(c-Math.min(0,b*depth*CELL)-EPS)/a)
+    }
+    const tick=Math.ceil(x/p.step)
+    if(tick>0&&tick<p.slots)starts[tick]=1
+  }
+  return starts
+}
+
 // Keep a separate best path per cell and lot count. Forced transitions at
 // pinned offsets mean other widths can change freely on *both* sides.
 function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectanglesOnly=false){
@@ -365,13 +388,18 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
   const better=(a,b)=>!b||compare(a,b)>0
   const room=new Uint16Array(p.width+1)
   const widest=ranked.reduce((w,c)=>Math.max(w,c.span),0)
+  const starts=clearStarts(p,available,zone.planes,ranked)
   for(let tick=0;tick<slots;tick++){
     if(!states[tick].length)continue
     const i=tick/cell,reservation=locked.get(i),offset=tick*step
     const stop=stops.find(s=>s>tick)??slots
     // Leave an interval before a pinned neighbor, never after the final lot.
     const limit=stop-(stop===slots?0:spacing)
-    const skip=states[p.selectionOnly?stop:Math.min(stop,tick+cell)]
+    const jump=p.selectionOnly?stop:Math.min(stop,tick+cell)
+    const skips=[states[jump]]
+    if(starts)for(let j=tick+1;j<jump;j++){
+      if(starts[j]){skips.push(states[j]);break}
+    }
     room[0]=p.depth
     for(let w=1;w<=widest&&tick+w*cell<=limit;w++){
       let free=room[w-1]
@@ -397,8 +425,10 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
     for(const prev of states[tick]){
       if(!prev)continue
       const n=prev.lots.length
-      if(!reservation&&prev.edge!==pending&&better(prev,skip[3*n]))
-        skip[3*n]=prev.edge===open?prev:{...prev,edge:open}
+      if(!reservation&&prev.edge!==pending){
+        for(const skip of skips)if(better(prev,skip[3*n]))
+          skip[3*n]=prev.edge===open?prev:{...prev,edge:open}
+      }
       if(n===p.maxCount)continue
       // Score the *change* in squared error. A constant per-match reward
       // would bias the solver toward as many one-cell parcels as possible.

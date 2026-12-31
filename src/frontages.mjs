@@ -89,15 +89,19 @@ function envelope(f,site,d,occupied){
     if(interval)spans=cut(spans,...interval)
     if(!spans.length)return []
   }
-  const box=extents(rect(f,0,f.length,d))
+  // An inset building line stays inside the lasso, but access to it still
+  // needs to clear the entire gap from the actual curb.
+  const inset=f.inset??0
+  const box=extents([f.at(0,-inset),f.at(f.length,-inset),f.at(f.length,d),f.at(0,d)])
   let gaps=[[0,f.length]]
   for(const barrier of occupied){
     if(!intersects(box,barrier.box))continue
     // Primary cells establish the grid, not clearance from a side street.
     const points=barrier.kind&&f.source==='zoning'?barrier.points.map(p=>curbPoint(f.local(p))):barrier.points.map(f.local)
     let lo=Infinity,hi=-Infinity
-    for(const [a,b] of edges(points)){
-      const interval=projectEdge(a,b,d)
+    const fromCurb=inset?points.map(([x,y])=>[x,y+inset]):points
+    for(const [a,b] of edges(fromCurb)){
+      const interval=projectEdge(a,b,d+inset)
       if(interval){lo=Math.min(lo,interval[0]);hi=Math.max(hi,interval[1])}
     }
     if(hi>=lo){
@@ -352,7 +356,7 @@ function merge(rows,depth){
     for(let i=0;i<merged.length;){
       const prev=merged[i]
       const [a,h]=prev.local(next.start),[b,k]=prev.local(next.end)
-      if(b<a||Math.max(Math.abs(h),Math.abs(k))>.025||
+      if(Math.abs((prev.inset??0)-(next.inset??0))>EPS||b<a||Math.max(Math.abs(h),Math.abs(k))>.025||
           Math.min(Math.abs(prev.length-a),Math.abs(b))>.025){
         i++;continue
       }
@@ -376,7 +380,8 @@ function drySpans(city,f,lo,hi,d){
   for(let x=lo;x<hi-EPS;x+=CELL){
     const width=Math.min(CELL,hi-x)
     let wet=false
-    for(let y=0;y<=d&&!wet;y+=4)for(const u of [0,width/2,width]){
+    // Include both the recessed building line and its approach to the curb.
+    for(let y=-(f.inset??0);y<=d&&!wet;y=y<0?Math.min(0,y+4):y+4)for(const u of [0,width/2,width]){
       if(sample(city,'water',...f.at(x+u,y))>.1){wet=true;break}
     }
     if(wet){
@@ -395,15 +400,20 @@ function boundaryRows(site){
   })).filter(f=>f.length>=CELL-EPS)
 }
 
-// A lasso drawn just inside a sidewalk can miss the estimated curb by a few
-// metres. Try its street-facing sides before choosing an arbitrary long edge.
-function nearStreets(boundary,roads){
-  const rows=[]
+// Recover each missed curb independently. A lasso can straddle one road
+// while landing just inside every other sidewalk. Set back parallel to the
+// road so a hand-drawn skew does not rotate an entire row of buildings.
+function nearStreets(site,roads){
+  const rows=[],boundary=boundaryRows(site)
+  site.spend(boundary.length*roads.length)
   for(const road of roads)for(const side of boundary){
     const [u,v]=road.local(side.start),[x,y]=road.local(side.end)
-    if(x<=u||Math.abs(y-v)>.12*side.length||Math.max(v,y)>CELL||Math.min(v,y)<-EPS)continue
-    const lo=Math.max(0,-u*side.length/(x-u)),hi=Math.min(side.length,(road.length-u)*side.length/(x-u))
-    if(hi-lo>=CELL-EPS)rows.push({...road,...frame(side.at(lo,0),side.at(hi,0))})
+    const inset=Math.max(v,y)
+    if(x<=u||Math.abs(y-v)>.12*side.length||inset<=EPS||inset>CELL+EPS||Math.min(v,y)<-EPS)continue
+    const lo=Math.max(0,u),hi=Math.min(road.length,x)
+    if(hi-lo<CELL-EPS)continue
+    rows.push({...road,...frame(road.at(lo,inset),road.at(hi,inset)),inset})
+    if(rows.length+roads.length>2000)throw Error('Choose a smaller area to inspect individual frontages.')
   }
   return rows
 }
@@ -485,7 +495,8 @@ function distribute(rows,site,depth,occupied,city,zones,priority,{minLength=CELL
         const id=f.source+'-'+[...start,...end].map(v=>Math.round(v*100)).join('-')
         zones.push({id,start,end,polygon,depth:cells,side:'right',lengthM:round(hi-lo),
           name:f.name,segmentId:f.segmentId,source:f.source,...(mark?{preferred:true}:{})})
-        occupied.push(barrier(polygon))
+        // Keep later side streets out of this row's sidewalk access as well.
+        occupied.push(barrier(f.inset?[f.at(lo,-f.inset),f.at(hi,-f.inset),end,polygon[2],polygon[3],start]:polygon))
       }
       if(freehand&&zones.length)return
     }
@@ -588,9 +599,9 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     if(Math.abs(cross)>EPS)turns.add(Math.sign(cross))
   })
   site.convex=turns.size===1
-  const occupied=[],zones=[],warnings=[]
+  const occupied=[],zones=[],warnings=[],accessBounds=pad(site.bounds,CELL)
   const reserve=p=>{
-    if(p&&intersects(extents(p),site.bounds))occupied.push(barrier(p))
+    if(p&&intersects(extents(p),accessBounds))occupied.push(barrier(p))
   }
   for(const place of city.places??[])reserve(lotOutline(place))
   for(const f of plan.features??[]){
@@ -608,6 +619,7 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     if(choices.length)sources.push({rows,limit,choices})
   }
   add(grid,Math.min(depth,64))
+  if(frontageMode!=='saved'&&roads.length)roads.push(...nearStreets(site,roads))
   if(frontageMode!=='saved'&&(!zoning?.grid||!sources.length))add(roads)
   else if(frontageMode==='auto'&&sources.length&&roads.length){
     // Some streets have no primary cells after a corner is assigned to
@@ -625,9 +637,7 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     if(choices.length)sources.push({rows:roads,limit:depth,choices,explicit:true})
   }
   if(frontageMode!=='saved'&&!sources.length){
-    const boundary=boundaryRows(site)
-    add(nearStreets(boundary,roads))
-    if(!sources.length)add(boundary)
+    add(boundaryRows(site))
   }
   const orientations=sources.flatMap(s=>s.choices)
   // Honor one street before allocating the rest by depth and usable width.

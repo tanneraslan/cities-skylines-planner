@@ -1,6 +1,6 @@
 import {projection,groundBounds} from './projection.mjs'
 import {sample} from '/spatial.mjs'
-import {pinEnvelope} from '/asset-pin.mjs'
+import {pinEnvelope,footprint} from '/asset-pin.mjs'
 import {terrainMesh,baseMesh,planMesh,massMesh,visiblePlans} from './city-mesh.mjs'
 import {api} from './host.mjs'
 import {unpackModel,roofMask,modelKey} from '/building-model.mjs'
@@ -9,8 +9,8 @@ import {renderer} from './renderer.mjs'
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v))
 const rad=Math.PI/180
 
-async function loadModel(ref){
-  const q=new URLSearchParams({detail:'area',id:ref.packageId,version:ref.version,assetId:ref.assetId})
+async function loadModel(ref,detail='area'){
+  const q=new URLSearchParams({detail,id:ref.packageId,version:ref.version,assetId:ref.assetId})
   const model=unpackModel(await api('building-model?'+q),ref)
   if(model)model.mask=roofMask(model)
   return model
@@ -24,7 +24,7 @@ export function modelQueue(redraw,load=loadModel){
   async function read(key,ref,token){
     running.add(key)
     let model=null
-    try{model=await load(ref)}catch{/* An unavailable model keeps its selectable envelope. */}
+    try{model=await load(ref,key.startsWith('full:')?'full':'area')}catch{/* An unavailable model keeps its selectable envelope. */}
     running.delete(key)
     if(token===generation&&wanted.has(key)){
       models.set(key,model??null)
@@ -41,10 +41,14 @@ export function modelQueue(redraw,load=loadModel){
       if(!running.has(key)&&!models.has(key))read(key,wanted.get(key),generation)
     }
   }
-  function sync(refs){
+  function sync(refs,detail){
     wanted=new Map(refs.map(ref=>[modelKey(ref),ref]))
+    // A single inspected model may upgrade after its first preview. Both
+    // reads share the same concurrency cap and playset invalidation rules.
+    if(detail&&models.has(modelKey(detail))&&wanted.has(modelKey(detail)))
+      wanted=new Map([['full:'+modelKey(detail),detail],...wanted])
     waiting=[...wanted.keys()].filter(key=>!models.has(key)&&!running.has(key))
-    for(const key of models.keys())if(!wanted.has(key)&&(!wanted.size||models.size>wanted.size+16))models.delete(key)
+    for(const key of models.keys())if(!wanted.has(key)&&(!wanted.size||key.startsWith('full:')||models.size>wanted.size+16))models.delete(key)
     pump()
   }
   function clear(){
@@ -55,6 +59,41 @@ export function modelQueue(redraw,load=loadModel){
 }
 
 const keyOf=lot=>modelKey(lot.item.assetRef)
+function inspected(models,key){
+  const area=models.get(key),full=models.get('full:'+key)
+  if(!full||area?.parts.some(p=>p.tile)&&!full.parts.some(p=>p.tile))return area
+  return full
+}
+
+// Resolve only visible building pins with known lots. Keep a small working
+// set in dense districts and prioritize the pin being moved or inspected.
+export function pinScene(s,v,models,ground,options={},limit=32){
+  if(!s.city.buildingModels||!s.opacity||s.atlas||s.layers.buildings===false||options.showInk===false)return []
+  const editing=s.buffer?.assetRef?s.buffer:null
+  const plans=visiblePlans(s,options)
+  if(editing&&!editing.id)plans.push(editing)
+  const pins=[]
+  for(const original of plans){
+    const pin=editing?.id&&original.id===editing.id?editing:original
+    const a=pin.assetRef
+    if(!a?.lotCells||!a.assetId||!a.version)continue
+    const center=pin.points[0],spanM=a.lotCells.width*8,depthM=a.lotCells.depth*8
+    const selected=pin===editing||pin.id===s.selection
+    if(!selected&&v.z*Math.max(spanM,depthM)<6)continue
+    const base=ground(center)
+    if(!v.inFront(center,base))continue
+    const [x,y]=v.screen(center,base)
+    const margin=Math.max(40,Math.hypot(spanM,depthM)*v.z)
+    if(x< -margin||x>v.width+margin||y< -margin||y>v.height+margin)continue
+    const outline=footprint(pin),model=selected?inspected(models,modelKey(a)):models.get(modelKey(a))
+    const lot={item:pin,assetId:a.assetId,center,outline,spanM,depthM,selected,showFront:!!a.frontageOffsetM}
+    pins.push({lot,outline,model,base,top:base+(model?.info.heightM??0)+.07,
+      distance:selected?-1:Math.hypot(x-v.width/2,y-v.height/2)})
+  }
+  // Sort back into stable plan order so panning doesn't reshuffle GPU batches.
+  const near=new Set(pins.slice().sort((a,b)=>a.distance-b.distance).slice(0,limit))
+  return pins.filter(e=>near.has(e)).map((e,i)=>({...e,zi:0,i}))
+}
 
 export function setupCamera(s,map,{remember,toast}){
   const canvas=document.querySelector('#model'),bar=document.querySelector('#modelTools')
@@ -66,17 +105,20 @@ export function setupCamera(s,map,{remember,toast}){
   let yaw=0,tilt=49,perspective=true,showInk=true,solo=false
   const active=()=>!canvas.hidden
   let update,entries=[],cache,scoreKey
+  const pinVolumes=new Map()
   const queue=modelQueue(()=>{
     if(active()&&!update)update=setTimeout(()=>{update=null;map.redraw()},150)
-  },ref=>s.city?.buildingModels?loadModel(ref):null)
+  },(ref,detail)=>s.city?.buildingModels?loadModel(ref,detail):null)
   const {models}=queue
   // The same package version can gain or lose a dependency when changing
   // playsets. Drop both successful and failed reads without touching pins.
   s.resetModels=()=>{
     queue.clear();entries=[];scoreKey=null
     engine?.buildings.clear()
+    engine?.pins.clear()
+    pinVolumes.clear()
     const block=s.blockPick??s.parkedLots
-    if(!block)return
+    if(!block){if(active())map.redraw();return}
     block.roofs=null
     document.querySelector('.frontage [data-composition]')?.replaceChildren()
     for(const el of document.querySelectorAll('.frontage [data-model],.frontage [data-height]'))
@@ -124,14 +166,14 @@ export function setupCamera(s,map,{remember,toast}){
       for(const [i,lot] of (z.row?.lots??[]).entries()){
         const fit=(current?block.fit:z.row.fit)?.lots[i]
         const base=ground(lot.center)
-        const model=models.get(keyOf(lot))
+        const model=lot.selected?inspected(models,keyOf(lot)):models.get(keyOf(lot))
         const height=model?.info.heightM??(lot.namedFloors??2)*3.5
         entries.push({zi,i,lot,fit,current,model,base,top:base+height,outline:fit?.outline??lot.outline})
       }
     }
     return entries
   }
-  function syncBuildingMesh(block){
+  function syncBuildingMesh(block,pins){
     entries=scene(block)
     // Load the selected building first, then its street, then the other rows.
     const refs=[[],[],[]]
@@ -139,7 +181,12 @@ export function setupCamera(s,map,{remember,toast}){
       const rank=entry.lot.selected?0:entry.current?1:2
       refs[rank].push(entry.lot.item.assetRef)
     }
-    queue.sync(refs.flat())
+    for(const entry of pins)refs[entry.lot.selected?0:2].push(entry.lot.item.assetRef)
+    queue.sync(refs.flat(),refs[0].length===1?refs[0][0]:null)
+    const ready=pins.filter(e=>e.model)
+    engine.pins.sync(ready,massMesh)
+    pinVolumes.clear()
+    for(const entry of ready)pinVolumes.set(entry.lot.item.id,entry)
     const {textured,rebuilt}=engine.buildings.sync(entries,massMesh)
     const loading=entries.some(e=>e.model===undefined)
     if(!block)return
@@ -147,7 +194,7 @@ export function setupCamera(s,map,{remember,toast}){
     const lots=block.report?.lots??[]
     const heightEl=document.querySelector('.selection-info [data-height]')
     if(heightEl){
-      const m=models.get(heightEl.dataset.height)
+      const m=inspected(models,heightEl.dataset.height)
       heightEl.textContent=m?m.info.heightM+' m tall · '+m.info.widthM+' × '+m.info.depthM+' m footprint span':m===undefined?'Reading height…':'Estimated volume · exact height unavailable'
     }
     const card=document.querySelector('.frontage [data-composition]')
@@ -166,7 +213,7 @@ export function setupCamera(s,map,{remember,toast}){
       card.replaceChildren(detail)
     }
     for(const [i,lot] of lots.entries()){
-      const model=models.get(keyOf(lot)),info=model?.info
+      const model=lot.selected?inspected(models,keyOf(lot)):models.get(keyOf(lot)),info=model?.info
       const el=document.querySelector('.frontage [data-lot="'+i+'"] [data-model]')
       if(!el)continue
       const label=info?'Mesh · '+info.heightM+' m high · '+info.widthM+' × '+info.depthM+' m span'+
@@ -221,23 +268,35 @@ export function setupCamera(s,map,{remember,toast}){
       if(!selected&&solo){solo=false;controls()}
       bar.querySelector('[data-orbit=street]').hidden=!s.blockPick?.report?.lots.length
       const editing=s.buffer?.assetRef?s.buffer:null
-      const next=[s.plan.revision,s.selection,editing?.id,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,
+      const pins=pinScene(s,view(),models,ground,{solo,showInk})
+      const modeled=new Set(pins.filter(e=>e.model).map(e=>e.lot.item.id))
+      const next=[s.plan.revision,s.selection,editing?.id,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,JSON.stringify([...modeled]),
         ...Object.keys(l).filter(k=>k.startsWith('svc_')&&l[k]===false)].join()
       if(next!==planKey){
-        engine.upload(3,planMesh(s,z,{solo,showInk}))
+        engine.upload(3,planMesh(s,z,{solo,showInk,modeled}))
         planKey=next
         editKey=null
       }
       // Updating a building shouldn't rebuild every planned road and utility.
       const pose=editing?[editing.points[0],editing.assetRef.frontageOffsetM,editing.assetRef.assetId].join():''
       if(pose!==editKey){
-        engine.upload(2,editing?planMesh(s,z,{solo,showInk,editOnly:true}):new Float32Array())
+        engine.upload(2,editing?planMesh(s,z,{solo,showInk,editOnly:true,modeled}):new Float32Array())
         editKey=pose
       }
       focus.textContent=[showInk&&selected?.name,showInk&&selected?.mode==='bridge'&&'Dashed bridge plan · deck unverified',
         l.pipe&&'Pipes in blue',l.power&&'Power in magenta'].filter(Boolean).join(' · ')
       focus.hidden=!focus.textContent
-      syncBuildingMesh(block)
+      syncBuildingMesh(block,pins)
+      if(pins.length){
+        const pending=pins.filter(e=>e.model===undefined).length
+        const estimates=pins.length-modeled.size
+        const readout=pending?'Reading planned buildings…':[
+          modeled.size&&modeled.size+' planned model'+(modeled.size===1?'':'s'),
+          estimates&&estimates+' estimate'+(estimates===1?'':'s')
+        ].filter(Boolean).join(' · ')
+        focus.textContent=[focus.textContent,readout].filter(Boolean).join(' · ')
+        focus.hidden=false
+      }
       engine.draw({...view(),opacity:s.opacity,layers:s.layers})
       compass.querySelector('img').style.transform='rotate('+(-yaw)+'deg)'
       pitch.value=tilt
@@ -249,6 +308,8 @@ export function setupCamera(s,map,{remember,toast}){
     s.orbiting=false
     queue.clear();entries=[];scoreKey=null
     engine?.buildings.clear()
+    engine?.pins.clear()
+    pinVolumes.clear()
     clearTimeout(update);update=null
     canvas.hidden=bar.hidden=true;trigger.hidden=false
     document.querySelector('#map').removeAttribute('aria-describedby')
@@ -331,7 +392,7 @@ export function setupCamera(s,map,{remember,toast}){
   // A ground rectangle can fit while a tower roof is above the viewport.
   // Keep the chosen projection and pitch, backing out only as far as needed.
   function framePins(pins){
-    const volumes=pins.map(pin=>pinEnvelope(s.city,pin,cam.z))
+    const volumes=pins.map(pin=>pinVolumes.get(pin.id)??pinEnvelope(s.city,pin,cam.z))
     for(let pass=0;pass<24&&cam.z>.018;pass++){
       const v=view(),margin=Math.min(95,v.height*.15,v.width*.15)
       const outside=({outline,top,base})=>outline.some(p=>[base,top].some(alt=>{
@@ -344,6 +405,10 @@ export function setupCamera(s,map,{remember,toast}){
     map.redraw()
   }
   s.projection={view,pan,orbit,bounds,capture,deckPath,framePins,plans:()=>visiblePlans(s,{solo,showInk}),
+    pinVolume(pin){
+      const entry=pinVolumes.get(pin.id)
+      if(entry?.lot.item===pin)return {outline:entry.outline,base:entry.base,top:entry.top,surface:entry.surface}
+    },
     revealPlans(){showInk=true;solo=false;controls()},
     entry:lot=>entries.find(e=>e.lot===lot),
     pick:p=>view().pick(p,entries),get showInk(){return showInk},get solo(){return solo}}

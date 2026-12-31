@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {modelInfo,packModel,unpackModel,roofMask,lotTransform} from '../src/building-model.mjs'
 import {blockView} from '../src/block-view.mjs'
+import {vanillaTiles} from '../tools/inventory/vanilla-model.mjs'
 
 const ref={assetName:'Courtyard',lotCells:{width:2,depth:2},assetId:'demo'}
 const model={building:{name:ref.assetName,lotCells:ref.lotCells},parts:[{
@@ -9,6 +10,54 @@ const model={building:{name:ref.assetName,lotCells:ref.lotCells},parts:[{
   indices:new Uint32Array([0,1,2, 0,2,3, 0,3,4, 0,4,5])
 }]}
 const lot={outline:[[2,2],[18,2],[18,18],[2,18]],spanM:16,depthM:16,center:[10,10],item:{assetRef:ref}}
+
+test('shared vanilla pages retain the exact surface and survive earlier missing materials',async()=>{
+  const [brick,roof,trim,missing]=['1','2','3','4'].map(c=>c.repeat(32))
+  const page=new Uint8Array(128*128*4)
+  const files={
+    'VT.cok':{colors:new Map([[brick,{}],[trim,{}]])},
+    'VT_OldTown.cok':{colors:new Map([[roof,{}]])}
+  }
+  const loaded=[],reads=[]
+  const tile=vanillaTiles(async file=>{loaded.push(file);return files[file]},'area',async(index,key,detail)=>{
+    reads.push([index===files['VT.cok']?'base':'old',key,detail])
+    return page
+  })
+  assert.equal(await tile(1,missing),null)
+  assert.equal(await tile(1,'5'.repeat(32)),null)
+  assert.equal(await tile(1,brick),page)
+  assert.equal(await tile(0,brick),page)
+  assert.equal(await tile(0,roof),page)
+  assert.equal(await tile(0,trim),null)
+  assert.deepEqual(reads,[['base',brick,'area'],['old',roof,'area']])
+  assert.deepEqual(loaded,['VT_OldTown.cok','VT.cok'])
+  const part={...model.parts[0],tile:await tile(1,brick),uv:new Float32Array(12)}
+  const read=unpackModel(packModel({...model,parts:[part]}).buffer,ref)
+  assert.equal(read.parts[0].tile.length,page.length)
+  assert.equal(roofMask(read).percent,75)
+})
+
+test('paired vanilla materials take priority and ambiguous or broken pages never redirect',async()=>{
+  const [same,duplicate,broken]=['a','b','c'].map(c=>c.repeat(32))
+  const primary={colors:new Map([[same,{}],[duplicate,null],[broken,{}]])}
+  const other={colors:new Map([[same,{}],[duplicate,{}],[broken,{}]])}
+  const loaded=[]
+  const tile=vanillaTiles(async file=>{loaded.push(file);return file==='VT.cok'?primary:other},'full',
+    async index=>index)
+  assert.equal(await tile(0,duplicate),null)
+  assert.equal(await tile(0,same),primary)
+  assert.deepEqual(loaded,['VT.cok'])
+  assert.equal(await tile(1,same),other)
+  const empty=vanillaTiles(async file=>file==='VT.cok'?{colors:new Map()}:other,'area',async index=>index)
+  assert.equal(await empty(0,same),null)
+  const fail=vanillaTiles(async file=>file==='VT.cok'?primary:other,'area',async index=>{
+    if(index===primary)throw Error('Corrupt page')
+    return other
+  })
+  await assert.rejects(fail(0,broken),/Corrupt page/)
+  await assert.rejects(fail(0,same),/Corrupt page/)
+  assert.equal(await fail(1,same),null)
+})
 
 test('an L plan keeps the missing corner and measures projected cover separately from its span',()=>{
   const data=packModel(model).buffer

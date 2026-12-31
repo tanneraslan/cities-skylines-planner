@@ -5,6 +5,25 @@ import {assembleMeshes} from './geometry.mjs'
 import {modelIndex,linkedMember,linkedTile} from './geometry-archive.mjs'
 import {textureKey} from './texture.mjs'
 
+// Prefer the paired archive. Only consult its sibling for an absent key,
+// never for an ambiguous key, an unreadable directory or a corrupt page.
+export function vanillaTiles(loadIndex,detail,read=linkedTile){
+  const files=['VT.cok','VT_OldTown.cok'],indices=[],tiles=new Map()
+  const index=i=>indices[i]??=loadIndex(files[i])
+  return async (source,key)=>{
+    if((source!==0&&source!==1)||!/^[a-f0-9]{32}$/.test(key))return null
+    const primary=await index(source)
+    if(!primary?.colors.size)return null
+    const archive=primary.colors.has(key)?primary:await index(1-source)
+    const entry=archive?.colors.get(key)
+    if(!entry)return null
+    // Bound actual page reads, including failed decodes. Missing references
+    // spend no page budget and repeated parts share the resolved entry.
+    if(!tiles.has(entry)&&tiles.size<2)tiles.set(entry,read(archive,key,detail))
+    return tiles.get(entry)??null
+  }
+}
+
 export async function readVanillaModel({folder,archiveName,name,lotCells,meshes,detail}){
   if(archiveName!=='Blob.cok'||!Array.isArray(meshes)||!meshes.length||meshes.length>16)return null
   const {geometry,render,material}=await vanillaSources(folder,detail)
@@ -34,7 +53,7 @@ export async function vanillaSources(folder,detail,renderRefs){
     return {m_GeometryAsset:{id:meta.geometry},lods:meta.lods?.map((geometry,i)=>({geometry,surfaces:meta.lodSurfaces?.[i]})),
       m_SurfaceAssets:{$rcontent:meta.surfaces?.map(id=>({id}))}}
   }
-  const tiles=new Map()
+  const tile=vanillaTiles(file=>modelIndex(join(folder,file),'game'),detail)
   async function material({id:cid}){
     const [index,duplicate]=loaded.filter(pack=>pack?.refs.has(cid))
     if(!index||duplicate)return
@@ -42,11 +61,7 @@ export async function vanillaSources(folder,detail,renderRefs){
     if(!surface?.name.endsWith('.Surface'))return
     const key=textureKey(await surface.load())
     if(!key)return
-    if(!tiles.has(key)&&tiles.size<2){
-      const file=index===loaded[0]?'VT.cok':'VT_OldTown.cok'
-      tiles.set(key,modelIndex(join(folder,file),'game').then(idx=>linkedTile(idx,key,detail)))
-    }
-    return tiles.get(key)
+    return tile(index===loaded[0]?0:1,key)
   }
   return {geometry,render,material}
 }

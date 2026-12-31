@@ -197,6 +197,50 @@ test('lasso slightly inside a road selects the short street frontage before a lo
   assert.deepEqual(zones.map(z=>[z.source,z.start,z.end]),[['road',[8,12],[48,12]]])
 })
 
+test('a skewed lasso touching one curb keeps the three slightly inset streets available',()=>{
+  const network=[east,south,edge([104,-200],[104,200]),edge([200,80],[-200,80])]
+  const points=[[10,10],[101,10],[92,70],[13,69]]
+  for(const ring of [points,[...points].reverse()]){
+    const run=preferred=>detectFrontages({...city,network},plan,{points:ring,preferred,pattern:'rows'})
+    const {orientations,zones}=run()
+    assert.deepEqual(orientations.map(o=>o.segmentId).sort(),['base-0','base-1','base-2','base-3'])
+    assert.deepEqual(zones.map(z=>[z.segmentId,z.lengthM,z.depth]),[['base-0',86,4],['base-3',79,3]])
+    verify(points,network,zones)
+    for(const {start,end,segmentId} of orientations){
+      const selected=run([end,start])
+      assert.equal(selected.zones[0].segmentId,segmentId)
+      assert.ok(selected.zones[0].preferred)
+      verify(points,network,selected.zones)
+    }
+  }
+})
+
+test('a missed curb requires dry, unobstructed access within one cell of the lasso',()=>{
+  const network=[east,south]
+  const spans=(extra={},y=16)=>detectFrontages({...city,network,...extra},plan,{points:rectangle(8,y,94,48)})
+    .orientations.filter(o=>o.segmentId==='base-0').map(o=>[o.start[0],o.end[0]])
+  assert.deepEqual(spans(),[[8,94]])
+  assert.deepEqual(spans({},17),[])
+  const rail={...edge([27,12],[53,12],'Track','rails'),width:4}
+  assert.deepEqual(spans({network:[...network,rail]}),[[8,27],[53,94]])
+  const places=[{kind:'building',lot:[1,1],rotation:[0,0,0,1],pos:[44,0,-10]}]
+  assert.deepEqual(spans({places}),[[8,40],[48,94]])
+  const depths=Array.from({length:80},(_,i)=>Math.abs(i-68)<=2?2:0)
+  assert.deepEqual(spans({bounds:{minX:0,maxX:104,minZ:-80,maxZ:0},depths,water:{width:1,height:80,scale:1}}),[])
+})
+
+test('saved cells keep priority over a nearby inset street unless the player picks it',()=>{
+  const points=rectangle(8,12,96,60),network=[east,south]
+  const grid=[{size:[6,4],pos:[24,0,-36],direction:[-1,0],runs:[0,1,2,3].map(i=>[i,0,6])}]
+  const run=opts=>detectFrontages({...city,network},plan,{points,...opts},{grid})
+  assert.deepEqual(run({frontageMode:'saved'}).orientations.map(o=>o.segmentId),['base-1'])
+  assert.deepEqual(run().zones.map(z=>z.source),['zoning'])
+  const selected=run({preferred:points.slice(0,2)})
+  assert.deepEqual(selected.zones.map(z=>[z.source,z.lengthM]),[['road',88],['zoning',16]])
+  assert.equal(selected.zones[0].preferred,true)
+  verify(points,network,selected.zones)
+})
+
 test('curved roads and oblique area boundaries do not cross road centerlines',()=>{
   const curve={kind:'roads',prefab:'Small Road',pts:[-80,0,0,-40,0,40,40,0,0,80,0,20]}
   const points=[[-70,-60],[88,-50],[76,60],[-64,45]]

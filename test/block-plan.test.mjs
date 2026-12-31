@@ -96,6 +96,42 @@ test('skip existing saved footprints and active planned pins while allowing a sh
   assert.deepEqual(row.gaps,[{offsetM:0,lengthM:32},{offsetM:64,lengthM:32}])
   assert.equal(run('declined').lots.length,2)
 })
+test('detached homes start at the clear edge of a partial obstruction and respect a pinned neighbor',()=>{
+  const home=building(1,2,3,'Cottage')
+  const place={pos:[-1,0,-12],rotation:[0,0,0,1],lot:[1,3],kind:'building'}
+  const run=extra=>planBlock({...city,places:[place]},plan,{...opts,end:[37,0],spacingM:2,...extra},[home])
+  const row=run()
+  assert.deepEqual(row.lots.map(l=>l.offsetM),[3,21])
+  assert.deepEqual(row.gaps,[{offsetM:0,lengthM:3},{offsetM:19,lengthM:2}])
+  assert.equal(row.action.op,'proposeGroup')
+  const pinned=run({pinned:[{offsetM:21,assetId:home.assetId}]})
+  assert.deepEqual(pinned.lots.map(l=>[l.offsetM,l.pinned]),[[3,false],[21,true]])
+  // A full-cell layout must still follow the original zoning grid.
+  const grid=run({spacingM:0})
+  assert.equal(grid.lots.length,1)
+  assert.equal(grid.lots[0].offsetM%8,0)
+})
+test('a break in the middle of a street restarts the spacing at its far side',()=>{
+  const home=building(1,1,3,'Cottage')
+  const place={pos:[15,0,-12],rotation:[0,0,0,1],lot:[1,3],kind:'building'}
+  const input={...opts,end:[47,0],spacingM:2}
+  const run=extra=>planBlock({...city,places:[place]},plan,{...input,...extra},[home])
+  const row=run()
+  assert.deepEqual(row.lots.map(l=>l.offsetM),[0,19,29,39])
+  const shuffled=run({...row.nextShuffle,selectedOffsets:[19]})
+  assert.deepEqual(shuffled.lots.map(l=>l.offsetM),[0,19,29,39])
+})
+test('a diagonal boundary releases a full-depth lot at the next half metre, on either side',()=>{
+  const home=building(1,2,3,'Cottage')
+  for(const sign of [1,-1]){
+    const run=end=>planBlock(city,plan,{...opts,end:[end,0],side:sign===1?'right':'left',spacingM:2,
+      polygon:[[0,0],[end,0],[end,sign*24],[3.1,sign*24]]},[home])
+    const row=run(37.5)
+    assert.deepEqual(row.lots.map(l=>l.offsetM),[3.5,21.5])
+    for(const lot of row.lots)for(const [x,y] of lot.outline)assert(x>=3.1*sign*y/24-1e-6)
+    assert.equal(run(37).lots.length,1)
+  }
+})
 test('strict commercial rows can leave gaps and ignore covers, style notes, uncertainty and partial words',()=>{
   const input={...opts,use:'commercial',character:'Brick commercial storefronts'}
   const apartments=building(10,4,4,'Brick Apartments 5 Storey')

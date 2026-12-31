@@ -59,7 +59,7 @@ try{
     if(!models)errors.push('Read attempted on a companion without model support')
     const q=Object.fromEntries(new URL(r.request().url()).searchParams)
     const ref=assets.find(a=>a.assetId===q.assetId&&a.version===q.version&&a.packageId===q.id)
-    if(!ref||q.detail!=='area')errors.push('Unexpected building query')
+    if(!ref||!['area','full'].includes(q.detail))errors.push('Unexpected building query')
     if(!ref||generation===1)return r.fulfill({json:{source:'unavailable'}})
     // A narrow triangular prism with a pitched roof and a real lot setback.
     const h=generation===0?10:15
@@ -194,6 +194,12 @@ try{
   await page.locator('[data-count]').filter({hasText:'3 street edges'}).waitFor()
   assert.equal((await read()).features.filter(f=>f.status==='review'&&f.assetRef).length,5)
   await op('pause')
+  if(models){
+    await focus('5 planned models')
+    await page.click('[data-orbit=ortho]')
+    await wait()
+    await focus('5 planned models')
+  }
   assert.equal(await page.locator('[data-action=layer-zoneGrid]').getAttribute('aria-pressed'),'true')
   const undone=page.waitForResponse(r=>r.url().endsWith('/api/edit'))
   await act('undo');await undone

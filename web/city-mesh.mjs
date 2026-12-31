@@ -176,7 +176,7 @@ export function massMesh(entries){
       const transform=fit?.adjusted?fittedTransform(lot,outline,h+.07):lotTransform(lot,h+.07)
       m.box(outline,h-.1,h+.05,fit?.blocked?[1,.63,.55]:[.78,.85,.78])
       ribbon(m,[...outline,outline[0]].map(([x,y])=>[x,y,h+.08]),.19,[.3,.44,.43])
-      ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,h+.1]),.65,[1,.61,.13])
+      if(lot.showFront!==false)ribbon(m,outline.slice(0,2).map(([x,y])=>[x,y,h+.1]),.65,[1,.61,.13])
       const start=m.result().length
       let painted=false
       modelFaces(model,(p,a,b,c,color,{tile,uv},light)=>{
@@ -247,6 +247,7 @@ export function planMesh(s,zoom,options={}){
     const active=s.selection===f.id
     const color=rgb(s.studioColors?.get(f.id)||(active?'#006858':f.status==='review'?(f.mode==='bridge'?'#6137b5':'#006967'):colors[f.kind]||'#b93d66'))
     if(f.kind==='pin'){
+      if(options.modeled?.has(f.id))continue
       const {outline,base,top}=pinEnvelope(city,f,zoom)
       m.box(outline,base,top,active||!f.assetRef?.lotCells?color:[.95,.83,.57])
       if(f.assetRef?.frontageOffsetM)

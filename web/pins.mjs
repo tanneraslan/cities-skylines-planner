@@ -16,7 +16,7 @@ export function pinDetails(f,s){
     '<strong>'+esc(a.packageName)+'</strong><small>'+esc(a.assetName)+'</small>'+
     '<details><summary>Placement tips</summary>'+
     '<small>'+(a.frontageOffsetM?'Gold marks the proposed frontage. ':a.lotCells?'Unrotated lot estimate. ':'')+
-    (s.orbiting?'Height is schematic. ':'')+'Verify placement and access in game.</small>'+
+    (s.orbiting?'Missing models use estimated boxes. ':'')+'Verify placement and access in game.</small>'+
     (a.lotCells?'<small>Drag the building to move it or the gold handle to turn it. Hold Shift to follow the frontage or turn in 15° steps.</small>':'')+
     '</details><details><summary>Asset identifiers</summary><code>'+esc(a.packageId)+' · v'+esc(a.version)+'</code><code>'+esc(a.assetId)+'</code>'+
     button('copyAsset','copy','Copy IDs')+'</details></div>'
@@ -40,7 +40,7 @@ export function drawBuildingPins(ctx,state,screen,entries){
   for(const pin of entries){
     const selected=pin.id===state.selection,hot=pin.id===state.hoverPin
     const a=pin.assetRef,point=pin.points[0]
-    const volume=view?pinEnvelope(state.city,pin,view.z):null
+    const volume=view?(state.projection.pinVolume?.(pin)??pinEnvelope(state.city,pin,view.z)):null
     const [x,y]=view?view.screen(point,volume.top):screen(point)
     if(view&&(!view.inFront(point,volume.top)||x< -20||x>view.width+20||y< -20||y>view.height+20)){
       hits.push({pin,x,y,r:0,markerY:y,...volume})
@@ -63,7 +63,7 @@ export function drawBuildingPins(ctx,state,screen,entries){
         ctx.strokeStyle='#123e40';ctx.lineWidth=2;ctx.stroke()
       }
       ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath()
-      ctx.fillStyle=focus?'#196c6550':'#196c6524';ctx.fill()
+      if(!volume?.surface){ctx.fillStyle=focus?'#196c6550':'#196c6524';ctx.fill()}
       ctx.strokeStyle='#fff';ctx.lineWidth=focus?4:2;ctx.stroke()
       ctx.strokeStyle='#125e58';ctx.lineWidth=focus?2:1;ctx.stroke()
       if(a.frontageOffsetM){
