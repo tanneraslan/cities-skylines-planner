@@ -75,6 +75,61 @@ test('refresh holds the last 3D mesh only until its own verified replacement is 
   assert.equal(q.models.size,0)
 })
 
+test('a transient refresh error keeps the last mesh visible and frees the slot for another lot',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const q=fixture(),key=modelKey(ref),b={...ref,assetId:'b'},c={...ref,assetId:'c'}
+  q.sync([ref])
+  q.requests[0].resolve('original')
+  await flush()
+  q.refresh()
+  q.sync([ref,b,c])
+  q.requests[1].reject(Error('interrupted read'))
+  await flush()
+  assert.equal(q.requests[3].r,c)
+  assert.equal(q.display.get(key),'original')
+  assert.equal(q.models.has(key),false)
+  assert.equal(q.draws,1)
+  q.sync([ref,b,c])
+  t.mock.timers.tick(500)
+  assert.equal(q.requests.length,4)
+  q.requests[2].resolve('neighbor')
+  await flush()
+  assert.equal(q.requests[4].r,ref)
+  q.requests[4].resolve('replacement')
+  q.requests[3].resolve('other')
+  await flush()
+  assert.equal(q.display.get(key),'replacement')
+  assert.equal(q.models.get(key),'replacement')
+})
+
+test('refresh retries end after a second error or a change of view, version or generation',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const action of ['fail','clear','switch','refresh']){
+    const q=fixture(),key=modelKey(ref)
+    q.sync([ref])
+    q.requests[0].resolve('old')
+    await flush()
+    q.refresh()
+    q.sync([ref])
+    q.requests[1].reject(Error('interrupted read'))
+    await flush()
+    q.sync([ref])
+    assert.equal(q.requests.length,2)
+    if(action==='clear')q.clear()
+    if(action==='switch')q.sync([{...ref,version:'2'}])
+    if(action==='refresh')q.refresh()
+    t.mock.timers.tick(500)
+    if(action==='fail'){
+      q.requests[2].reject(Error('still unavailable'))
+      await flush()
+      q.sync([ref])
+      assert.equal(q.display.get(key),null)
+    }
+    t.mock.timers.tick(1000)
+    assert.equal(q.requests.length,action==='fail'||action==='switch'?3:2)
+  }
+})
+
 test('repeated playset checks cannot bring back an obsolete detailed model',async()=>{
   const q=fixture(),key=modelKey(ref),full='full:'+key
   q.sync([ref],ref)

@@ -20,6 +20,12 @@ async function loadModel(ref,detail='area'){
 // Replace the waiting list on each edit so obsolete choices don't hold up a shuffle.
 export function modelQueue(redraw,load=loadModel){
   const models=new Map(),running=new Set(),previous=new Map()
+  const retries=new Map()
+  function cancelRetry(key){
+    const timer=retries.get(key)
+    if(timer!=null)clearTimeout(timer)
+    retries.delete(key)
+  }
   // Only the 3D draw pass can see a pending replacement. Measurements,
   // lot checks and detail upgrades must wait for fresh evidence.
   const display={get:key=>models.has(key)?models.get(key):previous.get(key)}
@@ -27,9 +33,23 @@ export function modelQueue(redraw,load=loadModel){
   async function read(key,ref,token){
     running.add(key)
     let model=null
-    try{model=await load(ref,key.startsWith('full:')?'full':'area')}catch{/* An unavailable model keeps its selectable envelope. */}
+    try{model=await load(ref,key.startsWith('full:')?'full':'area')}catch{
+      // A failed refresh request is different from a verified missing mesh.
+      // Let other lots load while the last visible model waits for one retry.
+      if(token===generation&&wanted.has(key)&&previous.has(key)&&!retries.has(key)){
+        running.delete(key)
+        retries.set(key,setTimeout(()=>{
+          retries.set(key,null) // Ready to load, with no more retries this generation.
+          waiting.unshift(key)
+          pump()
+        },350))
+        pump()
+        return
+      }
+    }
     running.delete(key)
     if(token===generation&&wanted.has(key)){
+      cancelRetry(key)
       previous.delete(key)
       if(!model)previous.delete('full:'+key)
       models.set(key,model??null)
@@ -54,16 +74,19 @@ export function modelQueue(redraw,load=loadModel){
     const full=selected&&wanted.has(selected)?'full:'+selected:null
     if(full&&models.has(selected))wanted=new Map([[full,detail],...wanted])
     for(const key of previous.keys())if(!wanted.has(key)&&key!==full)previous.delete(key)
-    waiting=[...wanted.keys()].filter(key=>!models.has(key)&&!running.has(key))
+    for(const key of retries.keys())if(!wanted.has(key))cancelRetry(key)
+    waiting=[...wanted.keys()].filter(key=>!models.has(key)&&!running.has(key)&&retries.get(key)==null)
     for(const key of models.keys())if(!wanted.has(key)&&(!wanted.size||key.startsWith('full:')||models.size>wanted.size+16))models.delete(key)
     pump()
   }
   function clear(){
     generation++
+    for(const key of retries.keys())cancelRetry(key)
     wanted.clear();waiting=[];models.clear();previous.clear()
   }
   function refresh(){
     generation++
+    for(const key of retries.keys())cancelRetry(key)
     for(const [key,model] of models)if(model&&wanted.has(key))previous.set(key,model)
     wanted.clear();waiting=[];models.clear()
   }
