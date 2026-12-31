@@ -26,6 +26,22 @@ function pixels(image){
   return (x,y)=>raw.readUInt32BE(y*(width*4+1)+1+4*x)
 }
 
+test('a clipped rear yard is visible in plan without shrinking the building elevation',async()=>{
+  const home={...lot,pose:undefined,center:[4,8],outline:[[0,0],[8,0],[8,16],[0,16]]}
+  const plot=[[0,0],[8,0],[8,32],[4,32],[0,24]]
+  const model={building,parts:[{positions:Float32Array.of(-4,0,8,4,0,8,4,8,8,-4,8,8,4,8,-8,-4,8,-8),
+    indices:Uint32Array.of(0,1,2,0,2,3,3,2,4,3,4,5)}]}
+  const render=async l=>pixels((await blockView([l],async()=>model,null,placement)).png)
+  const before=await render(home),after=await render({...home,plot})
+  for(let y=20;y<410;y+=10)for(let x=420;x<740;x+=10)assert.equal(after(x,y),before(x,y))
+  // Looking from the street, the clipped low-x corner is on the right.
+  assert.equal(after(607,470),0xf7f5edff)
+  assert.equal(after(557,470),0xe4ecd6ff)
+  assert.equal(after(576,540),0xe4ecd6ff)
+  assert.equal(after(576,799),0xf3a13dff)
+  assert.notEqual(after(576,700),0xcfddceff)
+})
+
 test('a first lot turned toward a side street retains its actual empty footprint and frontage',async()=>{
   const view=await blockView([lot],async()=>null,null,placement)
   const color=pixels(view.png)

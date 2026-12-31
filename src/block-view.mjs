@@ -38,7 +38,8 @@ export async function blockView(lots,read,fit,placement,layout){
     const footprint=(study?.adjusted?study.outline:lot.outline).map(local)
     const transform=study?.adjusted?fittedTransform(lot,study.outline,0):lotTransform(lot,0)
     const warp=(p,i)=>local(transform(p,i))
-    row.push({index,x,footprint,model,warp})
+    const parcel=lot.plot?.length>=3?lot.plot.map(local):null
+    row.push({index,x,footprint,parcel,model,warp})
   }
   const details=row.slice().sort((a,b)=>a.x-b.x).map(({index,model})=>({lot:index+1,
     geometry:model?{...model.info,baseColor:model.parts.some(p=>p.tile),projectedLotPercent:roofMask(model)?.percent??null}:null}))
@@ -54,7 +55,14 @@ function render(row){
   const back=near-far,high=Math.max(1,...row.map(v=>v.model?.info.heightM||0))
   const scale=Math.min((W-70)/(right-left),(half-70)/Math.max(back,high+.16*back))
   const origin=W/2-scale*(left+right)/2
-  const floor=(half+(high-.16*(far+near))*scale)/2,front=half*1.5-(far+near)*scale/2
+  const floor=(half+(high-.16*(far+near))*scale)/2
+  // Fit rear yards into the plan without shrinking the street elevation.
+  // Keep the two scales identical for legacy rows without parcel geometry.
+  const land=row.flatMap(v=>v.parcel??[])
+  const low=Math.min(far,...land.map(p=>p[1])),highZ=Math.max(near,...land.map(p=>p[1]))
+  const minX=Math.min(left,...land.map(p=>p[0])),maxX=Math.max(right,...land.map(p=>p[0]))
+  const planScale=Math.min(scale,(W-70)/(maxX-minX),(half-70)/(highZ-low))
+  const planOrigin=W/2-planScale*(minX+maxX)/2,front=half*1.5-(low+highZ)*planScale/2
   function rect(x,y,w,h,rgb){
     for(let v=Math.max(0,Math.round(y));v<Math.min(H,Math.round(y+h));v++)
       for(let u=Math.max(0,Math.round(x));u<Math.min(W,Math.round(x+w));u++)buf.writeUInt32BE(rgb,(v*W+u)*4)
@@ -62,33 +70,37 @@ function render(row){
   rect(0,0,W,half,0xe6eff1ff);rect(0,half,W,half,0xf7f5edff)
   rect(0,half-1,W,2,0xb2c4c2ff)
   rect(0,floor,W,9,0xabbabaff);rect(0,front,W,9,0xabbabaff)
-  // Draw every parcel before the buildings so a neighboring lot cannot erase
-  // a projecting roof. Fit studies use the same four corners as the mesh.
-  for(const {footprint,model} of row){
-    const quad=footprint.map(([x,z])=>[origin+x*scale,front+z*scale])
+  function fillPlot(points,color){
+    const quad=points.map(([x,z])=>[planOrigin+x*planScale,front+z*planScale])
     const top=Math.round(Math.min(...quad.map(p=>p[1])))
     const bottom=Math.round(Math.max(...quad.map(p=>p[1])))
     for(let y=top;y<bottom;y++){
       const v=y+.5
-      let lo=Infinity,hi=-Infinity
-      for(let j=0;j<4;j++){
-        const [x0,y0]=quad[j],[x1,y1]=quad[(j+1)%4]
+      const crossings=[]
+      for(let j=0;j<quad.length;j++){
+        const [x0,y0]=quad[j],[x1,y1]=quad[(j+1)%quad.length]
         if((v<y0)===(v<y1))continue
-        const x=x0+(x1-x0)*(v-y0)/(y1-y0)
-        lo=Math.min(lo,x);hi=Math.max(hi,x)
+        crossings.push(x0+(x1-x0)*(v-y0)/(y1-y0))
       }
-      if(lo>=hi)continue
-      rect(lo,y,hi-lo,1,0x55756eff)
-      if(y>top)rect(lo+1,y,hi-lo-2,1,model?0xcfddceff:0xdad9d5ff)
+      crossings.sort((a,b)=>a-b)
+      for(let k=1;k<crossings.length;k+=2){
+        const lo=crossings[k-1],hi=crossings[k]
+        rect(lo,y,hi-lo,1,0x55756eff)
+        if(y>top)rect(lo+1,y,hi-lo-2,1,color)
+      }
     }
   }
+  for(const {parcel} of row)if(parcel)fillPlot(parcel,0xe4ecd6ff)
+  for(const {footprint,model} of row)fillPlot(footprint,model?0xcfddceff:0xdad9d5ff)
   // Mark actual front edges after the parcel fills. A rotated edge can be
   // vertical in plan view or run opposite to the rest of the row.
   for(const {footprint:[[x,z],[u,v]],model} of row){
-    const steps=Math.ceil(Math.hypot(u-x,v-z)*scale)
-    for(let i=1;i<steps;i++){
-      const px=origin+(x+(u-x)*i/steps)*scale,pz=(z+(v-z)*i/steps)*scale
-      for(const y of [front+pz,floor+.16*pz])rect(px-1,y-1,3,4,model?0xf3a13dff:0x8a9092ff)
+    for(const [ox,oy,sx,sy] of [[planOrigin,front,planScale,planScale],[origin,floor,scale,.16*scale]]){
+      const steps=Math.ceil(Math.hypot(u-x,v-z)*sx)
+      for(let i=1;i<steps;i++){
+        const px=ox+(x+(u-x)*i/steps)*sx,py=oy+(z+(v-z)*i/steps)*sy
+        rect(px-1,py-1,3,4,model?0xf3a13dff:0x8a9092ff)
+      }
     }
   }
   const triangle=raster(W,H,buf,depth,half,75000000)
@@ -97,7 +109,7 @@ function render(row){
     function project(p,i,top,uv){
       const h=Math.max(0,p[i+1]),[u,z]=warp(p,i)
       const l=i/3*2
-      return [origin+u*scale,top?front+z*scale:floor+(.16*z-h)*scale,top?h:z+.16*h,uv?.[l],uv?.[l+1]]
+      return [top?planOrigin+u*planScale:origin+u*scale,top?front+z*planScale:floor+(.16*z-h)*scale,top?h:z+.16*h,uv?.[l],uv?.[l+1]]
     }
     modelFaces(model,(p,a,b,c,tone,{tile,uv},light)=>{
       triangle(project(p,a,false,uv),project(p,b,false,uv),project(p,c,false,uv),tone,false,tile,light)
