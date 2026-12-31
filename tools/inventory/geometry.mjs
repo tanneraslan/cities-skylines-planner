@@ -56,8 +56,17 @@ export async function decodeGeometry(raw,budget={vertices:120000,indices:300000}
     let uv
     if(stream(4).length)try{
       const data=unpack(stream(4))
-      const bytes=codec===2?data:new Uint8Array(n*4)
-      if(codec===3)MeshoptDecoder.decodeVertexBuffer(bytes,n,4,data)
+      let bytes=data
+      if(codec===3){
+        // Meshopt needs the decoded stride up front. Retry float pairs only
+        // if the stream itself rejects the usual half-precision layout.
+        const decode=stride=>{
+          const out=new Uint8Array(n*stride)
+          MeshoptDecoder.decodeVertexBuffer(out,n,stride,data)
+          return out
+        }
+        try{bytes=decode(4)}catch{bytes=decode(8)}
+      }
       check(bytes.length===n*4||bytes.length===n*8)
       const floats=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
       const values=bytes.length===n*4?Float32Array.from({length:n*2},(_,j)=>floats.getFloat16(j*2,true)):
@@ -177,10 +186,12 @@ export async function readModel(raw,entries,load,slice,stamp,options){
     const surface=refs.get(id)
     if(texture&&surface?.name.endsWith('.Surface')&&surface.plain<=65536)
       return texture(await load(surface,65536))
+    // Reusing a page for another mesh costs no additional read.
+    if(external.has(id))return external.get(id)
     if(!refs.has(id)&&options?.linked&&external.size<2){
       const linked=await options.linked(id)
       if(!linked?.name.endsWith('.Surface'))return
-      if(!external.has(id))external.set(id,linked.texture(options.detail))
+      external.set(id,linked.texture(options.detail))
       return external.get(id)
     }
   }

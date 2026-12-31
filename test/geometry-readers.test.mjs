@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {zstdCompressSync} from 'node:zlib'
+import {MeshoptEncoder} from 'meshoptimizer/encoder'
 import {binaryPrefab} from '../tools/inventory/geometry-binary.mjs'
 import {assembleMeshes,decodeGeometry,readModel} from '../tools/inventory/geometry.mjs'
 
@@ -27,12 +28,16 @@ function render(impostor=0){
     field(50,'m_GeometryAsset'),string(cid(2)),array('m_SurfaceAssets','SurfaceAsset[]'),51,string(cid(4)),7,5,
     field(43,'m_IsImpostor'),impostor)
 }
-function geometry({wide=false,last=2}={}){
-  const indices=zstdCompressSync((wide?Uint32Array:Uint16Array).of(0,1,last))
-  const vertices=zstdCompressSync(Float32Array.of(0,0,0,1,1,0,1,0,1))
-  const uv=zstdCompressSync(Float32Array.of(0,0,0,1,1,1))
+function geometry({wide=false,last=2,meshopt=false,coords=Float32Array.of(0,0,0,1,1,1)}={}){
+  const pack=(data,index=false)=>{
+    const encode=index?MeshoptEncoder.encodeIndexBuffer:MeshoptEncoder.encodeVertexBuffer
+    return zstdCompressSync(meshopt?encode(new Uint8Array(data.buffer),3,data.byteLength/3):data)
+  }
+  const indices=pack((wide?Uint32Array:Uint16Array).of(0,1,last),true)
+  const vertices=pack(Float32Array.of(0,0,0,1,1,0,1,0,1))
+  const uv=pack(coords)
   const header=Buffer.alloc(138)
-  header.writeUInt16LE(1);header.writeUInt32LE(1,2);header.writeUInt32LE(2,6)
+  header.writeUInt16LE(1);header.writeUInt32LE(1,2);header.writeUInt32LE(meshopt?3:2,6)
   header.writeUInt32LE(vertices.length,22);header.writeUInt32LE(uv.length,38);header.writeUInt32LE(indices.length,78)
   for(const pos of [86,90,102])header.writeUInt32LE(3,pos)
   return bytes(header,indices,vertices,uv)
@@ -74,6 +79,47 @@ test('raw v1 geometry honors index widths, UVs, vertex bounds and decode limits'
   data.writeUInt32LE(3,110)
   data.writeUInt32LE(99,6)
   await assert.rejects(decodeGeometry(data))
+})
+
+test('meshopt streams preserve both UV precisions without painting invalid UVs',async()=>{
+  await MeshoptEncoder.ready
+  const meshes=binaryPrefab(building()).m_Meshes.$rcontent
+  const read=()=>({m_GeometryAsset:cid(2),m_SurfaceAssets:{$rcontent:[cid(4)]}})
+  for(const format of [Float16Array,Float32Array]){
+    const coords=format.of(.25,-.5,.3,1.125,1,0)
+    const tile=new Uint8Array(128*128*4)
+    const load=()=>geometry({meshopt:true,coords})
+    const [part]=await assembleMeshes(meshes,read,load,id=>id===cid(4)?tile:null,'area')
+    assert.deepEqual([...part.uv],[...coords])
+    assert.equal(part.tile,tile)
+    coords[0]=Infinity
+    const [fallback]=await decodeGeometry(load())
+    assert.equal(fallback.uv,undefined)
+    assert.deepEqual([...fallback.indices],[0,1,2])
+  }
+})
+
+test('repeated external surfaces stay textured after the two distinct reads are used',async()=>{
+  const asset=binaryPrefab(building())
+  const [mesh]=asset.m_Meshes.$rcontent
+  asset.m_Meshes.$rcontent=[1,2,1,3,2].map(n=>({...mesh,m_Mesh:cid(n)}))
+  const rawGeometry=geometry(),lookups=[],reads=[],tiles=[new Uint8Array(4),new Uint8Array(4)]
+  const linked=async id=>{
+    const n=Number(id[4])
+    if(n===4)return {name:'body.Geometry',plain:rawGeometry.length,load:()=>rawGeometry}
+    if(n<=3){
+      const raw=Buffer.from(JSON.stringify({active:true,$type:'Game.Prefabs.RenderPrefab, Game',
+        m_GeometryAsset:cid(4),m_SurfaceAssets:{$rcontent:[cid(4+n)]}}))
+      return {name:'body.Prefab',plain:raw.length,load:()=>raw}
+    }
+    lookups.push(n)
+    return {name:'face.Surface',texture:async()=>{reads.push(n);return tiles[n-5]}}
+  }
+  const parts=await readModel(Buffer.from(JSON.stringify(asset)),[],null,null,null,{linked,detail:'area'})
+  assert.deepEqual(lookups,[5,6])
+  assert.deepEqual(reads,[5,6])
+  const [brick,roof]=tiles
+  for(const [i,tile] of [brick,roof,brick,undefined,roof].entries())assert.equal(parts[i].tile,tile)
 })
 
 test('area detail takes an explicit linked LOD and recovers if a level is malformed',async()=>{

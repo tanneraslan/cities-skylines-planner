@@ -47,7 +47,26 @@ export function projection({x,y,z,h,yaw,tilt,perspective,width,height,city},grou
     const depth=D-((c*(v-y)-s*(u-x))*b+(alt-h)*a)
     return depth>=near&&depth<=far
   }
-  return {screen,world,pick,at,inFront,far}
+  // Cull only if the entire building lies outside one clipping plane. In a
+  // street view the foundation can be below the screen and the roof above it.
+  // Test before dividing by depth, just as the renderer clips its triangles.
+  function intersectsVolume(outline,base,top,padding=0){
+    const dx=(width/2+padding)/f,dy=(height/2+padding)/f
+    let outside=63
+    for(const [u,v] of outline){
+      const t=c*(v-y)-s*(u-x),right=c*(u-x)+s*(v-y)
+      for(let i=0;i<2;i++){
+        const d=(i?top:base)-h
+        const depth=D-(t*b+d*a),w=P?depth:D,down=a*t-b*d
+        outside&=(depth<near?1:0)|(depth>far?2:0)|
+          (right< -dx*w?4:0)|(right>dx*w?8:0)|
+          (down< -dy*w?16:0)|(down>dy*w?32:0)
+        if(!outside)return true
+      }
+    }
+    return false
+  }
+  return {screen,world,pick,at,inFront,intersectsVolume,far}
 }
 
 // An oblique view has no linear pixel-to-ground scale. Sample all four sides

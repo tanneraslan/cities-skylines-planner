@@ -137,7 +137,7 @@ function barrier(points,kind){
 }
 
 // The obstacle needs short chords to follow a bend closely. On a cul-de-sac
-// those same chords can all be narrower than a single lot. Group neighboring
+// those same chords can all be narrower than a two-cell home. Group neighboring
 // chords for frontage only, keeping each side outside its own curb envelope.
 function curvedRows(pieces,fields,rows){
   const visit=(lo,hi)=>{
@@ -153,8 +153,13 @@ function curvedRows(pieces,fields,rows){
         left=Math.min(left,v);right=Math.max(right,v)
       }
     }
-    if(hi-lo>1&&(!f||f.length>24||bend>3)){
-      const mid=Math.floor((lo+hi)/2)
+    const mid=Math.floor((lo+hi)/2)
+    // A chord is shorter than its arc. Don't trade two usable single-cell
+    // frontages for one that still cannot take a two-cell house.
+    const splitNarrow=hi-lo>1&&f&&f.length<2*CELL-EPS&&
+      distance(first.f.start,pieces[mid-1].f.end)>=CELL-EPS&&
+      distance(pieces[mid].f.start,last.f.end)>=CELL-EPS
+    if(hi-lo>1&&(!f||f.length>4*CELL||bend>3||splitNarrow)){
       visit(lo,mid);visit(mid,hi)
     }else if(f.length>=CELL){
       const street=pieces[Math.floor((lo+hi-1)/2)].fields??fields
@@ -166,7 +171,7 @@ function curvedRows(pieces,fields,rows){
 }
 
 // On a finely segmented turnaround, a whole saved road edge can be shorter
-// than one cell. Reassemble these edges for frontage only. Keep each curb
+// than a two-cell lot. Reassemble these edges for frontage only. Keep each curb
 // strip as an obstacle, and never span a fork or a break in the street.
 function shortRows(short,joins,rows){
   function extend(piece,end){
@@ -271,7 +276,7 @@ function readRoads(city,plan,site,occupied,clearanceOnly=false){
     const fields={name:planned?.name||title?.title||e.prefab||'Road',source:'road',segmentId:key}
     const ends=[curve[0],curve[3]],length=distance(...ends)
     const nodes=Array.isArray(e.nodes)?e.nodes:[]
-    const piece=!through&&length>EPS&&length<CELL&&nodes.length===2?
+    const piece=!through&&length>EPS&&length<2*CELL&&nodes.length===2?
       {ends,fields,width,nodes,heights:[e.pts[1],e.pts[10]],parts:[]}:null
     if(e.kind==='roads')for(const id of nodes){
       if(!Number.isSafeInteger(id)||id<=0)continue
@@ -280,7 +285,7 @@ function readRoads(city,plan,site,occupied,clearanceOnly=false){
     }
     let pieces=[]
     const flush=()=>{
-      if(pieces.some(p=>p.f.length<CELL))curvedRows(pieces,fields,rows)
+      if(pieces.some(p=>p.f.length<2*CELL))curvedRows(pieces,fields,rows)
       else for(const {f,width} of pieces)
         rows.push({...frame(f.at(0,width),f.at(f.length,width)),...fields},
           {...frame(f.at(f.length,-width),f.at(0,-width)),...fields})

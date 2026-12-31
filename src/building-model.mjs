@@ -109,7 +109,11 @@ function decode(data,ref){
 
 const clay=[[.89,.58,.43],[.97,.84,.65],[.80,.49,.39],[.72,.75,.72]]
 const finishes=[[.33,.52,.59],[.42,.49,.55]]
-export function modelFaces(model,visit,index=0){
+export function modelFaces(model,visit){
+  // Study colors belong to the prefab. A change in draw order, inspection
+  // or the number of visible neighbors should not repaint an entire block.
+  let index=0
+  for(const ch of model.building?.name??'')index=(Math.imul(index,31)+ch.codePointAt(0))>>>0
   for(const [k,part] of model.parts.entries()){
     const {indices,positions:p}=part
     const base=k?finishes[Math.min(1,k-1)]:clay[index%clay.length]

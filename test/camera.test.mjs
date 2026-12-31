@@ -121,6 +121,30 @@ const raster={width:2,height:2,scale:1}
 const city={bounds:{minX:-150,maxX:150,minZ:-150,maxZ:150},seaLevel:0,terrain:raster,water:raster,
   heights:[3,3,3,3],depths:[0,0,0,0]}
 const vertices=data=>Array.from({length:data.length/6},(_,i)=>data[i*6])
+test('a visible tower facade keeps its model even when neither roof nor foundation is on screen',()=>{
+  const ground=()=>0
+  const tall={...model,info:{...model.info,heightM:240}}
+  for(const perspective of [true,false])for(const yaw of [0,32,129])for(const tilt of [49,73]){
+    const v={x:0,y:0,h:0,z:5,yaw,tilt,perspective,width:500,height:500}
+    Object.assign(v,projection(v,ground))
+    const point=v.at([250,perspective?950:720],0)
+    const pin={id:'tower',kind:'pin',status:'review',assetRef:ref,points:[point]}
+    const s={city:{buildingModels:true},plan:{features:[pin]},opacity:1,layers:{review:true}}
+    assert.ok(v.screen(point,0)[1]>700)
+    assert.ok(!v.inFront(point,240)||v.screen(point,240)[1]<0)
+    const key=modelKey(ref)
+    assert.equal(pinScene(s,v,new Map([[key,tall]]),ground).length,1)
+    assert.equal(pinScene(s,v,new Map([[key,model]]),ground).length,0)
+    s.selection=pin.id
+    const models=new Map([[key,tall],['full:'+key,model]])
+    assert.equal(pinScene(s,v,models,ground)[0].model,model)
+    pin.assetRef={...ref,assetName:'Downtown 65 floors'}
+    assert.equal(pinScene(s,v,new Map(),ground).length,1)
+    pin.points=[v.at([1800,250],0)]
+    assert.equal(pinScene(s,v,new Map(),ground).length,0)
+  }
+})
+
 test('reviewed lots retain their oriented model, direct hit target and fallback across projections',()=>{
   const a={...ref,frontageOffsetM:[[8,-8],[8,8]]}
   const pin={id:'a',kind:'pin',status:'review',assetRef:a,points:[[16,0]]}
@@ -167,6 +191,21 @@ test('near terrain is sub-metre and stitched rings cover the map without an enor
     assert.ok(detail)
     assert.ok(Math.abs(area-14336**2)<1)
   }
+})
+test('fallback volumes draw separately from annotations and study colors survive reordering',()=>{
+  const pin={id:'a',kind:'pin',status:'draft',points:[[0,0]],assetRef:ref}
+  const marker={id:'b',kind:'pin',status:'draft',points:[[80,0]]}
+  const s={city,plan:{features:[pin,marker]},layers:{draft:true}}
+  const buildings=planMesh(s,1,{buildingPass:true})
+  const ink=planMesh(s,1,{buildingPass:false})
+  assert.ok(buildings.length&&ink.length)
+  assert.ok(Math.max(...vertices(buildings))<=8)
+  assert.ok(Math.min(...vertices(ink))>70)
+  assert.equal(planMesh(s,1,{buildingPass:true,modeled:new Set(['a'])}).length,0)
+  assert.deepEqual(ink,planMesh(s,1,{buildingPass:false,modeled:new Set(['a'])}))
+  const wall={...model,parts:[{positions:Float32Array.of(-8,0,8,8,0,8,8,10,8),indices:Uint32Array.of(0,1,2)}]}
+  const drawing=i=>massMesh([{...entry,model:wall,i}]).vertices
+  assert.deepEqual(drawing(1),drawing(3))
 })
 test('moving a saved building draws only its live preview and cancelling brings the original back',()=>{
   const pin={id:'a',kind:'pin',status:'draft',points:[[0,0]],assetRef:ref}

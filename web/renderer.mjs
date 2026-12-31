@@ -257,7 +257,7 @@ export function renderer(canvas){
   }
   const batchOptions={upload:uploadGroup,release,maxLayers:Math.min(96,gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))}
   const buildings=buildingBatches(batchOptions),pins=buildingBatches(batchOptions)
-  const buffers=Array.from({length:4},()=>gl.createBuffer()),sizes=[0,0,0,0]
+  const buffers=Array.from({length:5},()=>gl.createBuffer()),sizes=[0,0,0,0,0]
   const heightTexture=gl.createTexture(),waterTexture=gl.createTexture()
   let source
   function grid(texture,unit,{width,height},internal,format,type,data){
@@ -371,15 +371,15 @@ export function renderer(canvas){
       paint(buffers[1],sizes[1])
     }
     for(const {buffer,texture,count} of buildings.resources)paint(buffer,count,texture??blank,3)
-    if(pins.resources.length){
-      gl.uniform1f(uniform('opacity'),opacity)
-      for(const {buffer,texture,count} of pins.resources)paint(buffer,count,texture??blank,3)
-    }
-    if(sizes[3]||sizes[2]){
+    // A distant estimated building must not paint over a nearer facade.
+    // Only the annotation layer bypasses the depth buffer.
+    gl.uniform1f(uniform('opacity'),opacity)
+    for(const {buffer,texture,count} of pins.resources)paint(buffer,count,texture??blank,3)
+    if(sizes[4])paint(buffers[4],sizes[4])
+    if(sizes[2])paint(buffers[2],sizes[2])
+    if(sizes[3]){
       gl.disable(gl.DEPTH_TEST)
-      gl.uniform1f(uniform('opacity'),opacity)
-      if(sizes[3])paint(buffers[3],sizes[3])
-      if(sizes[2])paint(buffers[2],sizes[2])
+      paint(buffers[3],sizes[3])
     }
   }
   return {upload,ground,buildings,pins,draw,flat}

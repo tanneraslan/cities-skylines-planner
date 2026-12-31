@@ -166,7 +166,7 @@ export function baseMesh(s,network,box,step,focus){
 export function massMesh(entries){
   const m=meshBuilder(true),layers=new Map(),surfaces=[]
   let textured=0
-  for(const [i,{base:h,lot,fit,model,i:slot,zi}] of entries.entries()){
+  for(const [i,{base:h,lot,fit,model}] of entries.entries()){
     const count=lot.namedFloors??2
     const roof=h+count*3.5+.75
     const outline=fit?.outline??lot.outline
@@ -187,7 +187,7 @@ export function massMesh(entries){
         m.vertex(transform(p,a),shade,uv,a/3*2,layer)
         m.vertex(transform(p,b),shade,uv,b/3*2,layer)
         m.vertex(transform(p,c),shade,uv,c/3*2,layer)
-      },zi+slot)
+      })
       if(painted)textured++
       surfaces[i]=pickSurface(m.result().subarray(start),9)
       continue
@@ -226,13 +226,13 @@ export function visiblePlans(s,{solo=false,showInk=true}={}){
 }
 
 export function planMesh(s,zoom,options={}){
-  const m=meshBuilder(false,options.editOnly?512:undefined),l=s.layers,city=s.city
+  const m=meshBuilder(false,options.editOnly?512:options.buildingPass?4096:undefined),l=s.layers,city=s.city
   const editing=s.buffer?.assetRef?s.buffer:null
   if(options.editOnly&&(!editing||l.buildings===false||options.showInk===false))return m.result()
   const terrain=p=>ground(city,p,l.water)
   const point=p=>[p[0],p[1],terrain(p)+2]
   const width=clamp(3/zoom,1.4,36)
-  for(const edge of options.editOnly?[]:city.utilities||[]){
+  for(const edge of options.editOnly||options.buildingPass?[]:city.utilities||[]){
     if(!l[edge.kind]||!['power','pipe'].includes(edge.kind))continue
     const c=[0,3,6,9].map(i=>[edge.pts[i],-edge.pts[i+2],edge.pts[i+1]])
     ribbon(m,path(c,10),width,edge.kind==='power'?[.65,.13,.4]:[.05,.4,.72],[1,1,1])
@@ -241,6 +241,7 @@ export function planMesh(s,zoom,options={}){
     ?editing.id?visiblePlans({...s,plan:{features:[editing]}},options):[editing]
     :visiblePlans(s,options)
   for(const f of plans){
+    if(options.buildingPass!==undefined&&options.buildingPass!==!!(f.kind==='pin'&&f.assetRef))continue
     if(!options.editOnly&&editing?.id&&f.id===editing.id)continue
     // Transit has its own shared service renderer in both projections.
     if(f.kind==='transit')continue

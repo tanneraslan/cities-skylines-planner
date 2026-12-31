@@ -69,6 +69,34 @@ test('a subdivided turnaround keeps four detached-house frontages across short, 
   verifyTurnaround([...segments.slice(5),...segments.slice(0,5)],28)
 })
 
+test('one-cell edges around a bend support detached homes across confirmed joins and cubic subdivisions',()=>{
+  // Each individual edge is 10.93 m, too narrow for a 16 m house.
+  const bulb=Array.from({length:9},(_,i)=>[28*Math.sin(i*Math.PI/8),-28*Math.cos(i*Math.PI/8)])
+  const network=bulb.slice(1).map((end,i)=>i%2?
+    {...edge(end,bulb[i]),nodes:[i+2,i+1]}:{...edge(bulb[i],end),nodes:[i+1,i+2]})
+  verifyTurnaround(network,28)
+  verifyTurnaround(network.slice().reverse(),28)
+  // A wider bulb cannot be split into four lots if each row stops at 24 m.
+  const r=36,k=.55228475*r
+  const arcs=[[[0,-r],[k,-r],[r,-k],[r,0]],[[r,0],[r,k],[k,r],[0,r]]]
+  verifyTurnaround(arcs.map(a=>({kind:'roads',prefab:'Small Road',pts:a.flatMap(([x,y])=>[x,0,-y])})),r)
+})
+
+test('joining short bends preserves single-cell sites and stops at forks',()=>{
+  const points=rectangle(-5,-40,40,0)
+  const rows=(length,fork=false)=>{
+    const joint=[length,0],end=[length*(1+Math.cos(Math.PI/8)),length*Math.sin(Math.PI/8)]
+    const network=[{...edge([0,0],joint),nodes:[1,2]},{...edge(joint,end),nodes:[2,3]}]
+    if(fork)network.push({...edge(joint,[length,36]),nodes:[2,4]})
+    const {zones}=detect(points,network,2)
+    verify(points,network,zones)
+    return zones.map(z=>z.lengthM)
+  }
+  assert.deepEqual(rows(8.1),[8.1,8.1])
+  assert.deepEqual(rows(12),[23.54])
+  assert.deepEqual(rows(12,true),[12,12])
+})
+
 test('short road segments never form one frontage across unconfirmed joins or intersections',()=>{
   const points=rectangle(-10,-35,40,35)
   const a={...edge([0,0],[6,0]),nodes:[1,2]},b={...edge([12,0],[6,0]),nodes:[3,2]}

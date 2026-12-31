@@ -92,7 +92,7 @@ function render(row){
     }
   }
   const triangle=raster(W,H,buf,depth,half,75000000)
-  for(const {model,index,warp} of row){
+  for(const {model,warp} of row){
     if(!model)continue
     function project(p,i,top,uv){
       const h=Math.max(0,p[i+1]),[u,z]=warp(p,i)
@@ -102,7 +102,7 @@ function render(row){
     modelFaces(model,(p,a,b,c,tone,{tile,uv},light)=>{
       triangle(project(p,a,false,uv),project(p,b,false,uv),project(p,c,false,uv),tone,false,tile,light)
       triangle(project(p,a,true,uv),project(p,b,true,uv),project(p,c,true,uv),tone,true,tile,light)
-    },index)
+    })
   }
   return finish(W,H,buf,depth)
 }

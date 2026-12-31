@@ -1,6 +1,6 @@
 import {projection,groundBounds} from './projection.mjs'
 import {sample} from '/spatial.mjs'
-import {pinEnvelope,footprint} from '/asset-pin.mjs'
+import {pinEnvelope,footprint,namedFloors} from '/asset-pin.mjs'
 import {terrainMesh,baseMesh,planMesh,massMesh,visiblePlans} from './city-mesh.mjs'
 import {api} from './host.mjs'
 import {unpackModel,roofMask,modelKey} from '/building-model.mjs'
@@ -80,12 +80,16 @@ export function pinScene(s,v,models,ground,options={},limit=32){
     const center=pin.points[0],spanM=a.lotCells.width*8,depthM=a.lotCells.depth*8
     const selected=pin===editing||pin.id===s.selection
     if(!selected&&v.z*Math.max(spanM,depthM)<6)continue
-    const base=ground(center)
-    if(!v.inFront(center,base))continue
-    const [x,y]=v.screen(center,base)
-    const margin=Math.max(40,Math.hypot(spanM,depthM)*v.z)
-    if(x< -margin||x>v.width+margin||y< -margin||y>v.height+margin)continue
-    const outline=footprint(pin),model=selected?inspected(models,modelKey(a)):models.get(modelKey(a))
+    const base=ground(center),outline=footprint(pin)
+    const key=modelKey(a),preview=models.get(key),model=selected?inspected(models,key):preview
+    // Keep the same conservative extent across the area-to-detail transition.
+    // Otherwise a shorter detail model could evict itself on every other draw.
+    const height=Math.max(preview?.info.heightM??0,model?.info.heightM??0,2+3.5*(namedFloors(a.assetName)??2))
+    const extra=Math.max(preview?.info.overhangM??0,model?.info.overhangM??0)
+    const scale=1+2*extra/Math.min(spanM,depthM)
+    const bounds=extra?outline.map(p=>p.map((u,i)=>center[i]+(u-center[i])*scale)):outline
+    if(!v.intersectsVolume(bounds,base,base+height+.07,16))continue
+    const [x,y]=v.screen(center,base+height/2)
     const lot={item:pin,assetId:a.assetId,center,outline,spanM,depthM,selected,showFront:!!a.frontageOffsetM}
     pins.push({lot,outline,model,base,top:base+(model?.info.heightM??0)+.07,
       distance:selected?-1:Math.hypot(x-v.width/2,y-v.height/2)})
@@ -100,7 +104,7 @@ export function setupCamera(s,map,{remember,toast}){
   const pitch=bar.querySelector('input'),compass=bar.querySelector('[data-orbit=north]')
   const isolate=bar.querySelector('[data-orbit=isolate]'),focus=document.querySelector('#modelFocus')
   const trigger=document.querySelector('#view3d'),cam=map.cam
-  let engine,baseKey,planKey,editKey,tile,groundTile,frame,modelNet
+  let engine,baseKey,planKey,pinKey,editKey,tile,groundTile,frame,modelNet
   let decks
   let yaw=0,tilt=49,perspective=true,showInk=true,solo=false
   const active=()=>!canvas.hidden
@@ -270,11 +274,17 @@ export function setupCamera(s,map,{remember,toast}){
       const editing=s.buffer?.assetRef?s.buffer:null
       const pins=pinScene(s,view(),models,ground,{solo,showInk})
       const modeled=new Set(pins.filter(e=>e.model).map(e=>e.lot.item.id))
-      const next=[s.plan.revision,s.selection,editing?.id,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,JSON.stringify([...modeled]),
+      const next=[s.plan.revision,s.selection,editing?.id,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,
         ...Object.keys(l).filter(k=>k.startsWith('svc_')&&l[k]===false)].join()
       if(next!==planKey){
-        engine.upload(3,planMesh(s,z,{solo,showInk,modeled}))
+        engine.upload(3,planMesh(s,z,{solo,showInk,buildingPass:false}))
         planKey=next
+        pinKey=null
+      }
+      const keys=JSON.stringify([...modeled])
+      if(pinKey!==keys){
+        engine.upload(4,planMesh(s,z,{solo,showInk,buildingPass:true,modeled}))
+        pinKey=keys
         editKey=null
       }
       // Updating a building shouldn't rebuild every planned road and utility.
