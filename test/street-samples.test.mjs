@@ -16,8 +16,9 @@ test('the public street importer separates neighboring faces and withholds build
     road([1,2,3,4,5,6,1],[[0,0],[100,0],[200,0],[200,80],[100,80],[0,80],[0,0]],'Loop'),
     road([2,5],[[100,0],[100,80]],'Cross'),...homes]
   const {city,sites}=streetSample('chicago',{elements})
-  assert.equal(sites.length,1)
-  assert.equal(sites[0].observed.length,3)
+  assert.equal(sites.length,2)
+  const empty=streetSample('chicago',{elements:elements.slice(0,2)})
+  assert.deepEqual(sites.map(s=>s.points),empty.sites.map(s=>s.points))
   assert.equal(sites[0].sides.length,4)
   assert.equal(city.network.length,7)
   assert.equal(city.places,undefined)

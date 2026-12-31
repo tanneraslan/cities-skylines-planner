@@ -22,7 +22,7 @@ export async function extract(dir,key,download){
   if(!existsSync(path)&&download){
     const [type,...bounds]=samples[key]
     const bulbs=type==='court'?'node[highway=turning_circle]('+bounds+');':''
-    const query='[out:json][timeout:20];('+bulbs+'way[highway]('+bounds+');way[building]('+bounds+'););out geom;'
+    const query='[out:json][timeout:20];('+bulbs+'way[highway]('+bounds+'););out geom;'
     const response=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query),{
       headers:{'User-Agent':'CitiesSkylinesPlanner/0.1 (https://github.com/tanneraslan/cities-skylines-planner)'},
       signal:AbortSignal.timeout(35000)
@@ -113,16 +113,10 @@ export function streetSample(key,data){
   const k=111320*Math.cos(lat*Math.PI/180)
   const project=p=>[(p.lon-lon)*k,(lat-p.lat)*111320]
   const inside=([x,y])=>Math.abs(x)<(e-w)*k/2&&Math.abs(y)<(n-s)*111320/2
-  const nodes=new Map(),bulbs=[],buildings=[]
+  const nodes=new Map(),bulbs=[]
   for(const {id,type:kind,tags:t={},geometry:g,nodes:ids} of data.elements){
     if(kind==='node'&&t.highway==='turning_circle')bulbs.push(id)
     if(kind!=='way'||!g?.length)continue
-    if(t.building&&ids[0]===ids.at(-1)&&!['no','shed','garage','garages','carport','roof'].includes(t.building)){
-      const poly=g.slice(1).map(project)
-      if(Math.abs(area(poly))<35)continue
-      const center=poly.reduce(([x,y],[u,v])=>[x+u/poly.length,y+v/poly.length],[0,0])
-      buildings.push({poly,center,name:t['addr:street']})
-    }
     if(!['residential','living_street','unclassified','tertiary','secondary','primary'].includes(t.highway)||
       t.bridge&&t.bridge!=='no'||t.tunnel&&t.tunnel!=='no')continue
     let prev
@@ -147,9 +141,8 @@ export function streetSample(key,data){
   const plan={snapshot:key,revision:0,features:[],networkTitles}
   const sites=[]
   for(const site of type==='court'?courts(nodes,inside,bulbs):blocks(nodes,inside)){
-    const boundary=selection(city,{kind:'area',points:site.points})
-    const observed=buildings.filter(h=>boundary.contains(h.center)&&(!site.axis||!h.name||site.axis.name===h.name))
-    if(observed.length>=3)sites.push({...site,observed})
+    selection(city,{kind:'area',points:site.points})
+    sites.push(site)
   }
-  return {city,plan,type,sites,buildings:buildings.length,bulbs:bulbs.length}
+  return {city,plan,type,sites,project,bulbs:bulbs.length}
 }
