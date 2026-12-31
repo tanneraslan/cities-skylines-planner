@@ -684,7 +684,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
         throw Error('Street '+streetLetter(i)+' has pinned choices. Unpin them to move that corner.')
     }
   }
-  async function detect(points,realign=false){
+  async function detect(points,realign=false,pattern=filters.pattern()){
     model.faceStreet(false)
     cancel()
     if(!realign)clear()
@@ -695,6 +695,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       const choice=realign&&model.orientations[orient.value]
       const preferred=realign?(choice?[choice.start,choice.end]:undefined):model.preferred
       const data=await api('lot-zones',{snapshot,revision,options:{points,depth,preferred,
+        ...(pattern==='rows'?{pattern}:{}),
         ...(mode==='auto'?{}:{frontageMode:mode})}})
       if(!current(id))return
       const {zones,warnings,orientations=[]}=data
@@ -704,6 +705,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
         keepRows(zones)
         clear()
       }
+      model.pattern=pattern
       model.requestedDepth=depth
       model.frontageMode=mode
       const saved=zones.filter(z=>z.source==='zoning').length
@@ -854,6 +856,8 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   async function find(shuffle=false,all=false,only=false,edit=null){
     if(building||requesting||!zone()||!form.reportValidity())return
     if(changed()){status.textContent='Map changed. Reopen the site.';return}
+    if(custom&&!shuffle&&!only&&!edit&&model.site&&!locked()&&filters.pattern()!==(model.pattern??'auto'))
+      return detect(model.site,true)
     const id=++generation
     if(!shuffle&&!only&&!edit&&model.zones.length>1&&model.zones.some(z=>z.dirty))all=true
     requesting=true;search.disabled=true;filling=all

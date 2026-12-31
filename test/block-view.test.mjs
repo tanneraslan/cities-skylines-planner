@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {inflateSync} from 'node:zlib'
-import {blockView} from '../src/block-view.mjs'
+import {blockView,studyThumbnail} from '../src/block-view.mjs'
 
 const building={name:'Narrow house',lotCells:{width:1,depth:2}}
 const lot={spanM:8,depthM:16,item:{assetRef:{assetName:building.name,assetId:'one'}},
@@ -39,4 +39,30 @@ test('model and frontage turn together with the street camera fixed',async()=>{
   assert.equal(color(740,600),0xcfddceff)
   assert.notEqual(color(420,600),0xcfddceff)
   assert.equal(color(420,600),color(420,500))
+})
+
+test('vanilla study cards sample local materials and keep antialiased edges transparent',()=>{
+  const positions=Float32Array.of(-4,0,4, 4,0,4, 4,8,4, -4,8,4, 4,8,-4, -4,8,-4)
+  const indices=Uint32Array.of(0,1,2,0,2,3,3,2,4,3,4,5)
+  const uv=Float32Array.of(0,0,1,0,1,1,0,1,1,0,0,0)
+  const tile=new Uint8Array(128*128*4)
+  for(let i=0;i<128*128;i++)tile.set(i%128<64?[210,20,25,255]:[15,20,220,255],4*i)
+  const study=studyThumbnail({building,parts:[{positions,indices,uv,tile}]})
+  assert.equal(study.mimeType,'image/png')
+  assert.equal(study.bytes.readUInt32BE(16),176)
+  assert.equal(study.bytes.readUInt32BE(20),152)
+  const color=pixels(study.bytes)
+  assert.equal(color(0,0),0)
+  let red=0,blue=0,smooth=0
+  for(let y=0;y<152;y++)for(let x=0;x<176;x++){
+    const rgb=color(x,y),alpha=rgb&255
+    if(alpha>0&&alpha<255)smooth++
+    if(rgb>>>24>150)red++
+    if(((rgb>>>8)&255)>150)blue++
+  }
+  assert.ok(red>500&&blue>500&&smooth>50)
+  const clay=order=>pixels(studyThumbnail({building,parts:[{positions,indices:order}]}).bytes)
+  const front=clay(indices)(88,76),back=clay(indices.slice().reverse())(88,76)
+  assert.equal(front&255,255)
+  assert.equal(front,back)
 })

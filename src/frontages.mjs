@@ -457,7 +457,7 @@ function closestOrientation(orientations,preferred){
   return winner
 }
 
-function distribute(rows,site,depth,occupied,city,zones,priority){
+function distribute(rows,site,depth,occupied,city,zones,priority,{minLength=CELL,minDepth=1,mark=!!priority}={}){
   if(!rows.length)return
   const freehand=rows[0].source==='boundary'
   const maxDepth=Math.min(depth,Math.floor((Math.hypot(site.bounds[2]-site.bounds[0],site.bounds[3]-site.bounds[1])+EPS)/CELL),
@@ -469,21 +469,22 @@ function distribute(rows,site,depth,occupied,city,zones,priority){
     if(c<=a||Math.max(Math.abs(b),Math.abs(d))>.05||c<=0||a>=f.length)return []
     return spansFor(f,site,cells,occupied,city).filter(({lo,hi})=>hi>a+EPS&&lo<c-EPS)
   }
-  for(let cells=maxDepth;cells>0;cells--){
+  for(let cells=maxDepth;cells>=minDepth;cells--){
     const candidates=(fixed??merge(rows,cells)).map(f=>{
       return {f,best:Math.max(0,...spans(f,cells).map(s=>s.hi-s.lo))}
-    }).filter(r=>r.best>=CELL-EPS).sort((a,b)=>b.best-a.best)
+    }).filter(r=>r.best>=minLength-EPS).sort((a,b)=>b.best-a.best)
     for(const {f} of candidates){
       // Re-clip against all earlier claims so no two streets get the corner.
       for(const {lo,hi,rearL,rearR} of spans(f,cells)){
         if(zones.length>=MAX_ZONES)return
+        if(hi-lo<minLength-EPS)continue
         if(cells<depth&&cells===1&&zones.length&&f.source!=='zoning')continue
         if(hi-lo>1023*CELL)throw Error('Choose a shorter street section under 8,184 m.')
         const polygon=[f.at(lo,0),f.at(hi,0),f.at(rearR,cells*CELL),f.at(rearL,cells*CELL)]
         const [start,end]=polygon
         const id=f.source+'-'+[...start,...end].map(v=>Math.round(v*100)).join('-')
         zones.push({id,start,end,polygon,depth:cells,side:'right',lengthM:round(hi-lo),
-          name:f.name,segmentId:f.segmentId,source:f.source,...(priority?{preferred:true}:{})})
+          name:f.name,segmentId:f.segmentId,source:f.source,...(mark?{preferred:true}:{})})
         occupied.push(barrier(polygon))
       }
       if(freehand&&zones.length)return
@@ -491,8 +492,93 @@ function distribute(rows,site,depth,occupied,city,zones,priority){
   }
 }
 
-export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode='auto'},zoning){
+// Compare opposing curbs in the first street's frame. The usable spans
+// already stop at side streets, water and existing buildings. A nearly
+// parallel strip must face inward across a substantial shared run.
+function opposite(a,b,depth){
+  const [u,v]=a.local(b.start),[x,y]=a.local(b.end)
+  if(u<=x||Math.abs(v-y)>.22*(u-x))return
+  const left=Math.max(0,x),right=Math.min(a.length,u),overlap=right-left
+  if(overlap<Math.max(2*CELL,.5*Math.min(a.length,b.length))-EPS)return
+  const gap=v+(y-v)*(u-(left+right)/2)/(u-x)
+  if(gap<2*Math.min(2,depth)*CELL-EPS||gap>Math.max(2*depth*CELL,overlap)*1.5)return
+  return {overlap,gap}
+}
+
+function continuousRows(sources,site,occupied,city,zones,priority){
+  const runs=[]
+  for(const source of sources)for(const choice of source.choices){
+    if(source.explicit&&choice!==priority)continue
+    const f=frame(choice.start,choice.end)
+    if(f.length>=2*CELL-EPS)runs.push({...f,choice,source,preferred:choice===priority})
+  }
+  // Keep each decision local. A polygon can contain several differently
+  // oriented blocks. Never select a single axis for the entire drawing.
+  site.spend(runs.length*runs.length)
+  for(const a of runs){
+    a.score=a.length;a.gap=Infinity
+    if(a.choice.source==='boundary')continue
+    for(const b of runs){
+      if(b===a)continue
+      const pair=opposite(a,b,a.source.limit)
+      if(!pair||pair.gap>=a.gap)continue
+      a.partner=b;a.gap=pair.gap;a.score=a.length+pair.overlap
+    }
+  }
+  runs.sort((a,b)=>Number(b.preferred)-Number(a.preferred)||
+    Number(b.choice.source==='zoning')-Number(a.choice.source==='zoning')||
+    b.score-a.score||b.length-a.length)
+  function claim(run,limit){
+    const {choice,source,preferred}=run
+    if(run.used||zones.length>=MAX_ZONES)return false
+    run.used=true
+    if(choice.source==='boundary'&&zones.length)return false
+    const before=zones.length
+    // Don't turn the narrow gap between back yards into a crosswise
+    // sliver. A player-picked edge always gets the first opportunity.
+    const minLength=Math.max(2*CELL,run.sideOfPair&&!preferred?run.length/2:0)
+    const rows=source.rows.filter(f=>{
+      const [a,b]=f.local(choice.start),[c,d]=f.local(choice.end)
+      return c>a&&c>0&&a<f.length&&Math.max(Math.abs(b),Math.abs(d))<=.05
+    })
+    // On a taper, taking the deepest possible corner first can split one
+    // long terrace into several stubs. Compare the widest unbroken run at
+    // each depth, rewarding frontage by one extra cell of equivalent area.
+    const minDepth=Math.min(2,source.limit)
+    let score=0,bestDepth
+    for(let depth=limit;depth>=minDepth;depth--){
+      if((depth+1)*run.length<=score)break
+      for(const f of merge(rows,depth)){
+        const [a]=f.local(choice.start),[b]=f.local(choice.end)
+        for(const {lo,hi} of spansFor(f,site,depth,occupied,city)){
+          const width=Math.min(b,hi)-Math.max(a,lo)
+          if(width<minLength-EPS||width*(depth+1)<=score)continue
+          score=width*(depth+1);bestDepth=depth
+        }
+      }
+    }
+    if(!bestDepth)return false
+    distribute(rows,site,bestDepth,occupied,city,zones,choice,{mark:preferred,minLength,minDepth})
+    return zones.length>before
+  }
+  for(const a of runs){
+    if(a.used)continue
+    const b=a.partner
+    // Split shallow blocks before reserving either curb. Re-clip both
+    // sides against the original geometry and the other side's claims.
+    const depth=b&&!b.used?Math.min(a.source.limit,Math.ceil(Math.floor((a.gap+EPS)/CELL)/2)):a.source.limit
+    if(!claim(a,depth)||!b||!claim(b,b.source.limit))continue
+    for(const side of runs){
+      const [x,y]=a.local(side.start),[u,v]=a.local(side.end)
+      if(Math.abs(v-y)>Math.abs(u-x)&&Math.min(x,u)<a.length+CELL&&Math.max(x,u)>-CELL&&
+        Math.min(y,v)<a.gap+CELL&&Math.max(y,v)>-CELL)side.sideOfPair=true
+    }
+  }
+}
+
+export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode='auto',pattern='auto'},zoning){
   if(!Number.isInteger(depth)||depth<1||depth>128)throw Error('Use a lot depth of 1–128 cells.')
+  if(!['auto','rows'].includes(pattern))throw Error('Choose automatic or continuous rows.')
   if(!['auto','saved','estimated'].includes(frontageMode))throw Error('Choose automatic, saved or estimated frontage.')
   const site=selection(city,{kind:'area',points})
   const turns=new Set()
@@ -546,7 +632,13 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
   const orientations=sources.flatMap(s=>s.choices)
   // Honor one street before allocating the rest by depth and usable width.
   // The same clipping, water, grid and obstruction checks apply to both.
-  if(preferred!==undefined){
+  if(pattern==='rows'){
+    const priority=preferred!==undefined?closestOrientation(orientations,preferred):null
+    continuousRows(sources,site,occupied,city,zones,priority)
+    if(preferred!==undefined&&!zones.some(z=>z.preferred))
+      warnings.push('That frontage cannot fit a continuous row. Try another street.')
+    if(!zones.length)warnings.push('Rows need at least 16 m of continuous frontage. Try automatic layout or another edge.')
+  }else if(preferred!==undefined){
     const priority=closestOrientation(orientations,preferred)
     if(priority){
       const {rows,limit}=sources.find(s=>s.choices.includes(priority))
@@ -554,14 +646,14 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     }
     if(!zones.length)warnings.push('That frontage is no longer available. Showing automatic alignment.')
   }
-  for(const {rows,limit,explicit} of sources){
+  if(pattern==='auto')for(const {rows,limit,explicit} of sources){
     if(explicit)continue
     if(zones.length&&rows[0]?.source==='boundary')continue
     distribute(rows,site,limit,occupied,city,zones)
   }
-  if(!zones.length&&frontageMode==='saved'){
+  if(!zones.length&&pattern==='auto'&&frontageMode==='saved'){
     warnings.push(zoning?.grid||zoning?.blocks?.length?'No continuous saved cells reach a street edge inside this area.':'This snapshot has no saved zoning cells.')
-  }else if(!zones.length)warnings.push('No open strip at least 8 m wide and deep. Include more land along the street.')
+  }else if(!zones.length&&pattern==='auto')warnings.push('No open strip at least 8 m wide and deep. Include more land along the street.')
   if(frontageMode==='auto'&&zoning?.grid&&zones.length&&!zones.some(z=>z.source==='zoning'))
     warnings.push('No usable saved frontage here. These strips are estimates only.')
   if(!zoning?.grid&&zones.some(z=>z.source==='zoning'))

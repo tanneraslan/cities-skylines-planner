@@ -4,13 +4,13 @@ import {lstat,readFile} from 'node:fs/promises'
 import {defaultRoots} from './vanilla.mjs'
 
 const themes={NA:'North American',EU:'European'}
-const zone=/^Zone(?:NA)?(?:Residential(?:Low|Medium|MediumRow|High|Mixed)?|Commercial(?:Low|High)?|Industrial|Office(?:Low|High)?)$/
+const zone=/^Zone(?:NA)?(?:Residential(?:Low|LowRent|Medium|MediumRow|High|Mixed)?|Commercial(?:Low|High)?|Industrial|Office(?:Low|High)?)$/
 const roots=defaultRoots()
 export async function gameIcon(id,locations=roots){
   if(typeof id!=='string'||!Object.hasOwn(themes,id)&&!zone.test(id))return
   const name=themes[id]??id
-  for(const root of locations){
-    const file=join(root,'Cities2_Data','StreamingAssets','~UI~','HookUI','Media','Game',
+  for(const root of locations)for(const folder of ['Content/Game/UI','StreamingAssets/~UI~/HookUI']){
+    const file=join(root,'Cities2_Data',folder,'Media','Game',
       themes[id]?'Themes':'Icons',name+'.svg')
     try{
       const info=await lstat(file)

@@ -293,11 +293,12 @@ function frontage(p){
 
 // Filter before the per-size shortlist. A rare building that satisfies all
 // locks may be far below the top twelve buildings for its size.
+const rowHome=c=>c.a.facets?.housing==='row'
 function shortlist(ranked,p,mix,matches){
   const groups=new Map()
   for(const c of ranked){
     if(c.pinnedOnly||matches&&!matches(c.a))continue
-    const key=[c.span,c.back,c.a.facets?.position,...mix.map(m=>m.key(c.a))].join(':')
+    const key=[c.span,c.back,c.a.facets?.position,rowHome(c),...mix.map(m=>m.key(c.a))].join(':')
     if(!groups.has(key))groups.set(key,[])
     const pool=groups.get(key)
     if(pool.length<=p.maxCount&&!pool.some(v=>v.family===c.family))pool.push(c)
@@ -351,7 +352,12 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
   const {slots,step}=p,cell=CELL/step,spacing=p.spacingM/step
   const stops=[...locked.keys()].map(i=>i*cell).sort((a,b)=>a-b)
   const states=Array.from({length:slots+1},()=>[])
-  states[0][0]={score:0,covered:0,lots:[]}
+  // Keep separate solutions for an open edge, a first attached house
+  // awaiting its neighbor, and a run that can end or continue here.
+  // A deliberate single-site placement or targeted edit keeps its footprint.
+  const pair=p.maxCount>1&&!p.selectionOnly
+  const open=0,pending=1,continuing=2
+  states[0][0]={score:0,covered:0,lots:[],edge:open}
   // A fractional tail from tracing a street should not force a larger,
   // distorted site over a row of clean rectangular lots.
   const coverageKey=v=>p.length-v<.5?p.length:v
@@ -391,7 +397,8 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
     for(const prev of states[tick]){
       if(!prev)continue
       const n=prev.lots.length
-      if(!reservation&&better(prev,skip[n]))skip[n]=prev
+      if(!reservation&&prev.edge!==pending&&better(prev,skip[3*n]))
+        skip[3*n]=prev.edge===open?prev:{...prev,edge:open}
       if(n===p.maxCount)continue
       // Score the *change* in squared error. A constant per-match reward
       // would bias the solver toward as many one-cell parcels as possible.
@@ -411,6 +418,9 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
         return a=>Math.max(-2,Math.min(2,base+2*(need.get(m.key(a))??0)))
       })
       for(const {pool,span,coverage,weight} of options){
+        const attached=pair&&rowHome(pool[0])
+        if(prev.edge===pending&&!attached)continue
+        const edge=!attached?open:reservation||prev.edge!==open?continuing:pending
         let choice,best=-Infinity
         for(const c of pool){
           const used=prev.lots.some(l=>l.choice.family===c.family)
@@ -424,12 +434,13 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
         let balance=0
         for(const change of goals)balance+=change(choice.a)
         const path={score:prev.score+coverage*(weight+best)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}
-        if(better(path,next[n+1]))
-          next[n+1]={...path,lots:[...prev.lots,{offset,choice,pinned:!!reservation?.pinned}]}
+        const index=3*(n+1)+edge
+        if(better(path,next[index]))
+          next[index]={...path,edge,lots:[...prev.lots,{offset,choice,pinned:!!reservation?.pinned}]}
       }
     }
   }
-  const winner=states[slots].filter(Boolean).sort((a,b)=>compare(b,a))[0]
+  const winner=states[slots].filter(v=>v&&v.edge!==pending).sort((a,b)=>compare(b,a))[0]
   if(!winner)throw Error('A pinned lot conflicts with the available space. Unpin it or restore the earlier dimensions.')
   return winner.lots
 }
@@ -540,6 +551,8 @@ function assemble(context,row,fit=null){
   const gaps=[],lots=[]
   let cursor=0
   if(!choices.length&&!row.length)warnings.push(whyOpen(context))
+  else if(!row.length&&p.maxCount>1&&choices.every(rowHome))
+    warnings.push('Row homes need at least two neighboring lots. Try a longer clear frontage or choose a single building manually.')
   else if(!row.length)warnings.push(obstructions.length?
     'No continuous space remains between '+obstructions.join(', ')+'. Try a different street edge or reduce the depth.':
     'No rectangular footprint fits the clear part of this zone. Try a shallower row or a longer edge.')

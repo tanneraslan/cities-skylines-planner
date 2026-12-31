@@ -5,6 +5,7 @@ import {category} from './building-labels.mjs'
 // of a label so it never becomes a claim that a prefab can spawn on a zone.
 export const tagText=z.string().trim().min(1).max(64).regex(/^[^,\x00-\x1f\x7f]+$/)
 export const mixUses=['residential','mixed','commercial','office','industrial']
+const comparison=max=>z.strictObject({op:z.enum(['eq','gte','lte']),value:z.int().min(1).max(max)}).optional()
 export const buildingFilters=z.strictObject({
   groups:z.array(z.string().trim().min(1).max(100)).max(32).optional(),
   collections:z.array(z.string().trim().min(1).max(100)).max(32).optional(),
@@ -13,7 +14,11 @@ export const buildingFilters=z.strictObject({
   theme:z.enum(['NA','EU']).optional(),
   infill:z.boolean().optional(),
   density:z.enum(['low','medium','high','unknown']).optional(),
-  position:z.enum(['corner','center','unknown']).optional(),
+  housing:z.enum(['row','low-rent']).optional(),
+  lotWidth:comparison(128),
+  lotDepth:comparison(128),
+  level:comparison(5),
+  position:z.enum(['corner','center','unknown','left','right']).optional(),
   standalone:z.boolean().optional()
 })
 const weight=z.number().int().min(1).max(100)
@@ -45,6 +50,32 @@ const patterns={
   office:/\boffices?\b/,
   mixed:/\bmixed\b/
 }
+// A one-cell frontage alone says nothing about the architecture or rent.
+// Only read building-specific evidence, never a pack's title or shared tags.
+function housingType(own,zone,name,creatorTags){
+  for(const [labels,source] of [[own,'player'],[[zone],'zone'],[[name],'name'],[creatorTags,'creator']]){
+    const kinds=new Set()
+    for(const label of labels){
+      const s=source==='zone'||source==='name'?label:tokens(label)
+      if(/\b(?:no|non|not|without|former|converted|unknown|unverified|decorative|fake)\b/.test(s))continue
+      if(/\blow ?rent\b/.test(s))kinds.add('low-rent')
+      if(/\b(?:row ?(?:houses?|homes?|housing)|town ?(?:houses?|homes?))\b/.test(s)||
+         /\bresidential (?:(?:low|medium|high) (?:density )?)?row\b/.test(s)||
+         (s==='row'&&(source==='creator'||source==='player')))kinds.add('row')
+    }
+    if(kinds.size===1)return {housing:[...kinds][0],housingSource:source}
+    if(kinds.size>1)break
+  }
+  return {housing:null,housingSource:null}
+}
+function levelOf(a){
+  if(Number.isInteger(a.level)&&a.level>=1&&a.level<=5)return {level:a.level,levelSource:'prefab'}
+  // Floor counts and numbered designs are unrelated to a game level.
+  const ids=[...a.name.matchAll(/(?:^|[ _(-])(?:L|Lv|Level)[ _-]?(\d+)(?=[ _)-]|$)/gi)]
+  if(ids.length===1&&/^[1-5]$/.test(ids[0][1]))return {level:Number(ids[0][1]),levelSource:'name'}
+  return {level:null,levelSource:null}
+}
+const cells=n=>Number.isInteger(n)&&n>0?n:null
 export function facetsFor(pkg,a,review,manualTags=[],standalone=false){
   const name=tokens(a.name)
   const zone=tokens(a.zoneName??'')
@@ -78,15 +109,32 @@ export function facetsFor(pkg,a,review,manualTags=[],standalone=false){
   const reviewTags=review?[...(review.style??[]),review.era].filter(t=>typeof t==='string'&&tagText.safeParse(t).success):[]
   const packageTags=(pkg.tags??[]).filter(t=>typeof t==='string'&&t!=='Prefab'&&t!=='Building'&&tagText.safeParse(t).success)
   const creatorTags=(a.creatorTags??[]).filter(t=>tagText.safeParse(t).success)
+  const home=role!=='service'&&(!rowUse||rowUse==='residential'||rowUse==='mixed')
+    ?housingType(own,zone,name,creatorTags):{housing:null,housingSource:null}
   const tags=uniqueTags([...own,...creatorTags,...reviewTags,...uses,...packageTags])
   const result={access:actual??null,density,densitySource,position,uses,role,rowEligible,rowUse,standalone,tags,manualTags:own,creatorTags,packageTags,reviewTags}
   // Only use explicit theme markers, never infer the continent from a creator.
   const labels=[a.zoneName,a.name].filter(Boolean)
   const theme=labels.map(s=>/^(?:North American|NA)(?:[ _-]|[A-Z])/.test(s)?'NA':
     /^(?:European|EU)(?:[ _-]|[A-Z])/.test(s)?'EU':null).find(Boolean)
-  return {...result,...category(pkg,a,result),...(theme?{theme}:{})}
+  return {...result,...category(pkg,a,result),...(theme?{theme}:{}),...home,...levelOf(a),
+    lotWidth:cells(a.lotCells?.width),lotDepth:cells(a.lotCells?.depth)}
 }
 
+function matchesNumber(actual,filter){
+  if(!filter)return true
+  if(!Number.isInteger(actual))return false
+  return filter.op==='gte'?actual>=filter.value:filter.op==='lte'?actual<=filter.value:actual===filter.value
+}
+function matchesPosition({position,access},requested){
+  if(!requested||position===requested)return true
+  // Side-specific searches require the game access flag, not a name hint.
+  if(requested==='center')return access==='All'
+  if(requested!=='left'&&requested!=='right')return false
+  if(access==='All'||access==='LeftAndRightCorner')return true
+  return requested==='left'?access==='LeftCorner'||access==='LeftAndBackCorner':
+    access==='RightCorner'||access==='RightAndBackCorner'
+}
 export function matchesFilters(facets,packageId,f={}){
   return ((!f.collections?.length&&!f.groups?.length)||f.collections?.includes(packageId)||
     (facets.rowEligible&&!!f.groups?.includes(facets.groupId)))&&
@@ -94,12 +142,14 @@ export function matchesFilters(facets,packageId,f={}){
     (!f.theme||f.theme===facets.theme)&&
     (f.infill==null||f.infill===facets.rowEligible)&&
     (!f.density||f.density===facets.density)&&
-    (!f.position||f.position===facets.position)&&
+    (!f.housing||f.housing===facets.housing)&&
+    matchesPosition(facets,f.position)&&matchesNumber(facets.level,f.level)&&
+    matchesNumber(facets.lotWidth,f.lotWidth)&&matchesNumber(facets.lotDepth,f.lotDepth)&&
     (f.standalone==null||f.standalone===facets.standalone)&&
     (!f.tags?.length||f.tags.every(tag=>facets.tags.some(v=>tagKey(v)===tagKey(tag))))
 }
 
 export function hasFilters(f={}){
   return !!(f.groups?.length||f.collections?.length||f.tags?.length||f.density||f.position||f.use||f.theme||
-    typeof f.infill==='boolean'||typeof f.standalone==='boolean')
+    f.housing||f.lotWidth||f.lotDepth||f.level||typeof f.infill==='boolean'||typeof f.standalone==='boolean')
 }

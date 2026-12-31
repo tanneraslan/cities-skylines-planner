@@ -12,7 +12,7 @@ process.env.PLANNER_HOME=home
 let server,browser
 try{
   const {makeServer}=await import('../src/server.mjs')
-  const {catalogFacets,findBuildings}=await import('../src/building-search.mjs')
+  const {catalogFacets,catalogFacetCounts,findBuildings}=await import('../src/building-search.mjs')
   const {assetKey}=await import('../src/asset-tags.mjs')
   const {demo}=await import('../src/base.mjs')
   const snapshot=demo.manifest.id
@@ -43,6 +43,10 @@ try{
   await page.route('**/api/pack-icon?*',r=>r.fulfill({contentType:'image/png',body:pixel}))
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('**/api/building-facets',r=>r.fulfill({json:{snapshot,...catalogFacets(catalog,[],tags)}}))
+  await page.route('**/api/building-facet-counts?*',r=>{
+    const filters=JSON.parse(new URL(r.request().url()).searchParams.get('filters'))
+    return r.fulfill({json:{snapshot,...catalogFacetCounts(catalog,filters,[],tags)}})
+  })
   await page.route('**/api/asset-tags',r=>{
     const edit=r.request().postDataJSON()
     tags.set(assetKey(edit),edit.tags)
@@ -74,6 +78,19 @@ try{
   await page.click('[data-pick-filter=collections]')
   assert.equal(await page.locator('.bf-selection').count(),2)
   await page.click('[data-more]')
+  await page.click('[data-housing=row]')
+  await page.waitForSelector('[data-bf-status]:text("0 buildings")')
+  await page.click('[data-housing=low-rent]')
+  assert.equal(await page.getAttribute('[data-housing=row]','aria-pressed'),'false')
+  await page.click('[data-tier=high]')
+  assert.equal(await page.getAttribute('[data-housing=low-rent]','aria-pressed'),'false')
+  await page.click('[data-field=lotWidth][data-step="1"]')
+  await page.click('[data-field=lotWidth][data-step=op]')
+  await page.click('[data-corner=center]')
+  await page.waitForSelector('[data-bf-status]:text("1 building")')
+  await page.click('[data-corner=center]')
+  await page.click('[data-field=lotWidth][data-step=clear]')
+  await page.click('[data-tier=high]')
   await page.selectOption('[data-filter=infill]','true')
   await page.click('[data-kind=residential]')
   await page.click('.bf-foot [data-close]')

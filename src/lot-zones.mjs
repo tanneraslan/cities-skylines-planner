@@ -9,6 +9,7 @@ export const zoneOptions=z.strictObject({
   points:z.array(z.tuple([z.number(),z.number()])).min(3).max(512).optional(),
   preferred:z.array(z.tuple([z.number(),z.number()])).length(2).optional(),
   frontageMode:z.enum(['auto','saved','estimated']).default('auto'),
+  pattern:z.enum(['auto','rows']).default('auto'),
   depth:z.int().min(1).max(128).default(4)
 })
 
@@ -25,13 +26,13 @@ function frontageLayers(m,city){
 }
 
 export function lotZones(m,plan,input){
-  const {areaId,points,depth,preferred,frontageMode}=zoneOptions.parse(input)
+  const {areaId,points,depth,preferred,frontageMode,pattern}=zoneOptions.parse(input)
   if(m.id!==plan.snapshot)throw Error('Map changed. Reopen this area.')
   if(!!areaId===!!points)throw Error('Choose one saved area or draw a polygon.')
   const area=areaId?plan.features.find(f=>f.id===areaId&&f.snapshot===m.id&&['draft','accepted'].includes(f.status)):{kind:'area',points}
   const site=selection(m,area)
   const city=loadCity(m),{places,zoning}=frontageLayers(m,city)
-  const result=detectFrontages({...city,places},plan,{points:site.sides.map(([a])=>a),depth,preferred,frontageMode},zoning)
+  const result=detectFrontages({...city,places},plan,{points:site.sides.map(([a])=>a),depth,preferred,frontageMode,pattern},zoning)
   const gridSource=zoning?.grid?'saved-grid':zoning?.blocks?.length?'painted-cells':'unavailable'
   const planned=new Set(plan.features.filter(f=>f.kind==='road').map(f=>f.id))
   const evidence=({source,segmentId})=>source==='zoning'?gridSource:source==='road'?

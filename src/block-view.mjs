@@ -145,31 +145,57 @@ function finish(W,H,buf,depth){
   return png(W,H,buf)
 }
 
-// An on-demand three-quarter silhouette for items with no local artwork.
-// Share the block renderer's triangle budget and camera-independent lighting.
-// Frame actual geometry, so the view is useful even for deep or odd lots.
+// A three-quarter view of the local mesh, not an in-game thumbnail.
+// Frame the geometry itself, avoiding excess whitespace on deep or odd lots.
 export function studyThumbnail(data){
   const model={...data,info:modelInfo(data)}
   if(model.info.triangles>50000)return null
-  const W=176,H=152,buf=Buffer.alloc(W*H*4),depth=new Float32Array(W*H).fill(-Infinity)
+  // Two samples per axis keep narrow trim and sloping roof edges legible.
+  const W=352,H=304,buf=Buffer.alloc(W*H*4),depth=new Float32Array(W*H).fill(-Infinity)
   let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity
-  const c=Math.cos(.55),s=Math.sin(.55)
+  const c=Math.cos(.54),s=Math.sin(.54),up=Math.sin(.43),front=Math.cos(.43)
   function project(p,i){
     const x=-p[i]*c+p[i+2]*s,z=p[i]*s+p[i+2]*c,h=Math.max(0,p[i+1])
-    return [x,.5*z-h*.866,.866*z+h*.5]
+    return [x,up*z-h*front,front*z+h*up]
   }
-  for(const part of model.parts)for(const j of part.indices){
-    const [x,y]=project(part.positions,j*3)
-    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
-  }
-  const scale=Math.min((W-18)/(r-l),(H-18)/(b-t))
+  modelFaces(model,(p,a,d,e)=>{
+    for(const i of [a,d,e]){
+      const [x,y]=project(p,i)
+      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+    }
+  })
+  const scale=Math.min((W-28)/(r-l),(H-28)/(b-t))
   if(!Number.isFinite(scale))return null
-  function point(p,i){
+  function point(p,i,uv){
     const [x,y,z]=project(p,i)
-    return [W*.5+(x-.5*(l+r))*scale,H*.5+(y-.5*(t+b))*scale,z]
+    const j=i/3*2
+    return [W*.5+(x-.5*(l+r))*scale,H*.5+(y-.5*(t+b))*scale,z,uv?.[j],uv?.[j+1]]
   }
-  const draw=raster(W,H,buf,depth,H,2500000)
-  modelFaces(model,(p,a,b,c,tone)=>draw(point(p,a),point(p,b),point(p,c),tone,false))
-  for(let i=0;i<depth.length;i++)if(Number.isFinite(depth[i]))buf[i*4+3]=255
-  return {mimeType:'image/png',bytes:Buffer.from(finish(W,H,buf,depth),'base64')}
+  const draw=raster(W,H,buf,depth,H,10000000)
+  modelFaces(model,(p,i,j,k,_,{tile,uv})=>{
+    // Two-sided daylight. A reversed winding in a lower LOD shouldn't
+    // turn the entire street-facing wall black. Leave untextured clay neutral.
+    const ux=p[j]-p[i],uy=p[j+1]-p[i+1],uz=p[j+2]-p[i+2]
+    const vx=p[k]-p[i],vy=p[k+1]-p[i+1],vz=p[k+2]-p[i+2]
+    const x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx
+    const sign=front*(s*x+c*z)+up*y<0?-1:1
+    const light=.66+.46*Math.max(0,sign*(-.37*x+.72*y+.57*z)/Math.hypot(x,y,z))
+    draw(point(p,i,uv),point(p,j,uv),point(p,k,uv),
+      [.86*light,.87*light,.85*light],false,tile,light)
+  })
+  const image=Buffer.alloc(W*H)
+  for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2){
+    const out=y*W+2*x
+    let red=0,green=0,blue=0,n=0
+    for(let j=0;j<4;j++){
+      const q=(y+(j>>1))*W+x+(j&1)
+      if(!Number.isFinite(depth[q]))continue
+      red+=buf[4*q];green+=buf[4*q+1];blue+=buf[4*q+2];n++
+    }
+    if(!n)continue
+    // Average only covered samples for straight-alpha PNG output.
+    image[out]=Math.round(red/n);image[out+1]=Math.round(green/n)
+    image[out+2]=Math.round(blue/n);image[out+3]=Math.round(n*255/4)
+  }
+  return {mimeType:'image/png',bytes:Buffer.from(png(W/2,H/2,image),'base64')}
 }

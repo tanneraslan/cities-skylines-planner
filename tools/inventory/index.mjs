@@ -122,7 +122,9 @@ export async function inventoryStamp(gameRoot){
 
 export async function readBuildingPreview(options){
   if(options?.packageId!=='cs2:game')return buildingResource(options,false)
-  const model=await readBuildingModel({...options,detail:'thumbnail'})
+  // Use the same linked LOD and bounded 128 px material pages as the
+  // whole-block view. Missing materials still produce a neutral study.
+  const model=await readBuildingModel({...options,detail:'area'})
   if(!model)return null
   try{
     const {studyThumbnail}=await import('../../src/block-view.mjs')

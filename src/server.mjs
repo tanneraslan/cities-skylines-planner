@@ -2,7 +2,7 @@ import {extensions,capabilities,preview} from './extensions.mjs'
 import {worldGuide} from './world-guide.mjs'
 import {buildScene} from './scene.mjs'
 import {survey} from './survey.mjs'
-import {searchBuildings,buildingFacets,saveAssetTags} from './building-search.mjs'
+import {searchBuildings,buildingFacets,buildingFacetCounts,saveAssetTags} from './building-search.mjs'
 import {gameIcon} from '../tools/inventory/game-icons.mjs'
 import {getView,setView} from './agent-view.mjs'
 import { createServer } from 'node:http'
@@ -132,6 +132,7 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         return ok(survey(m,workspace.state(m),input))
       }
       if(path==='/api/building-facets')return ok(await buildingFacets())
+      if(path==='/api/building-facet-counts')return ok(await buildingFacetCounts(JSON.parse(url.searchParams.get('filters')??'{}')))
       if(path==='/api/buildings'){
         const input=Object.fromEntries(url.searchParams)
         for(const key of ['width','depth','limit','offset'])if(key in input)input[key]=Number(input[key])

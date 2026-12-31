@@ -105,7 +105,7 @@ function entry(pkg,a,review,facets) {
   }
   return {pkg,a,review,facets,phrases,full:compact(a.name),packageName:compact(pkg.name??''),
     personal:[...facets.manualTags,...facets.creatorTags].map(compact),
-    metadata:[...facets.tags,facets.position,facets.density,facets.groupName,facets.displayName].filter(t=>t!=='unknown').map(compact)}
+    metadata:[...facets.tags,facets.position,facets.density,facets.housing,facets.groupName,facets.displayName].filter(t=>t&&t!=='unknown').map(compact)}
 }
 
 function matchTerms(row,terms,query,prefer) {
@@ -132,6 +132,14 @@ function matchTerms(row,terms,query,prefer) {
   return {rank,fields:[...fields],excerpt,boost}
 }
 
+function addHousing(row,kind){
+  if(!row.housingTypes){
+    row.housingTypes=[]
+    row.housing=kind
+  }
+  if(row.housing!==kind)row.housing=null
+  if(kind&&!row.housingTypes.includes(kind))row.housingTypes.push(kind)
+}
 // The expensive work belongs to the inventory, not a single map selection.
 // Keep one index, then apply the same identity, evidence and filters to each query.
 function indexBuildings(catalog,reviews,tags){
@@ -177,16 +185,19 @@ function indexBuildings(catalog,reviews,tags){
       item.facets={...facetsFor(pkg,{...a,zoneUse:[...clues][0]},review,facets.manualTags,facets.standalone),zoneHint:true}
     }
   }
-  const use={},infill={true:0,false:0}
+  const use={},infill={true:0,false:0},housing={row:0,'low-rent':0}
   for(const {pkg,a,review,facets,key,collision,pack} of candidates){
     const kind=facets.rowUse??'unknown'
     use[kind]=(use[kind]??0)+1
     infill[facets.rowEligible]++
+    addHousing(pack,facets.housing)
+    if(facets.housing)housing[facets.housing]++
     if(facets.rowEligible){
       rowEligible++
       if(!groups.has(facets.groupId))groups.set(facets.groupId,{id:facets.groupId,name:facets.groupName,
         packageId:pkg.id,packageName:pkg.name,zoneName:facets.zoneName,count:0,density:facets.density,use:facets.rowUse})
       const group=groups.get(facets.groupId)
+      addHousing(group,facets.housing)
       if(facets.theme)for(const source of [group,pack]){
         source.themes??=[]
         if(!source.themes.includes(facets.theme))source.themes.push(facets.theme)
@@ -215,12 +226,38 @@ function indexBuildings(catalog,reviews,tags){
     }
   }
   const sort=(a,b)=>compare(tagKey(a.name),tagKey(b.name))||compare(a.id,b.id)
-  return {rows,warnings:[...warnings],facets:{groups:[...groups.values()].sort(sort),collections:collections.sort(sort),use,infill,density,position,rowEligible,
+  return {rows,warnings:[...warnings],facets:{groups:[...groups.values()].sort(sort),collections:collections.sort(sort),use,infill,density,position,housing,rowEligible,
     tags:[...counts.values()].sort(sort),total:rows.length,standalone:collections.filter(c=>c.standalone).length}}
 }
 
 export function catalogFacets(catalog,reviews=[],tags=new Map()){
   return indexBuildings(catalog,reviews,tags).facets
+}
+// Count matching members, not averages or representative assets. Send only
+// nonzero counts so the picker can reuse its catalog of artwork and labels.
+function countFacets(index,filters){
+  const groups=new Map(),collections=new Map(),tags=new Map()
+  const examples=new Map()
+  const add=(map,key)=>map.set(key,(map.get(key)??0)+1)
+  const names=new Map(index.facets.tags.map(t=>[tagKey(t.name),t.name]))
+  let total=0,rowEligible=0
+  for(const {pkg,facets,a,collision} of index.rows){
+    if(!matchesFilters(facets,pkg.id,filters))continue
+    total++
+    add(collections,pkg.id)
+    if(facets.rowEligible){
+      rowEligible++
+      add(groups,facets.groupId)
+      if(!collision&&a.lotCells&&!examples.has(facets.groupId))
+        examples.set(facets.groupId,{packageId:pkg.id,version:pkg.version,assetId:a.id,assetName:a.name,packageName:pkg.name})
+    }
+    for(const name of facets.tags)add(tags,names.get(tagKey(name)))
+  }
+  return {total,rowEligible,groups:Object.fromEntries(groups),collections:Object.fromEntries(collections),
+    tags:Object.fromEntries(tags),examples:Object.fromEntries(examples)}
+}
+export function catalogFacetCounts(catalog,filters={},reviews=[],tags=new Map()){
+  return countFacets(indexBuildings(catalog,reviews,tags),buildingFilters.parse(filters))
 }
 export function findBuildings(catalog,reviews,options={},tags=new Map()){
   return matchesFor(indexBuildings(catalog,reviews,tags),parameters(options),false)
@@ -314,6 +351,11 @@ async function current(fresh=false){
 export async function buildingFacets(){
   const {index,snapshot}=await current()
   return {snapshot,...index.facets,warnings:index.warnings}
+}
+export async function buildingFacetCounts(filters={}){
+  const input=buildingFilters.parse(filters)
+  const {index,snapshot}=await current()
+  return {snapshot,...countFacets(index,input)}
 }
 export async function saveAssetTags(input){
   const edit=editTags.parse(input)
