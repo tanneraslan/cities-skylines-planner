@@ -28,6 +28,16 @@ test('a building across an occupied lot cannot complete a row',()=>{
   const r=street(40,[row],{},[place])
   assert.deepEqual(r.lots.map(l=>l.offsetM),[16,24,32])
 })
+test('adjacent row homes favor a common depth over alternating tiny and deep variants',()=>{
+  const homes=[1,2,3,4,5,6].map(i=>({...asset(i),lotCells:{width:1,depth:i<=3?5:2}}))
+  for(const variant of [0,1,5,42]){
+    const r=street(48,homes,{depth:5,variant})
+    assert.equal(r.gapM,0)
+    assert.ok(r.lots.every(l=>l.depthM===40))
+  }
+  const pinned=[{offsetM:16,assetId:homes[4].assetId}]
+  assert.equal(street(48,homes,{depth:5,pinned}).lots[2].depthM,16)
+})
 test('player-specified single lots and pins are preserved',()=>{
   assert.equal(street(8,[row],{maxCount:1}).lots.length,1)
   const pinned=[{assetId:row.assetId,version:'1',offsetM:0}]

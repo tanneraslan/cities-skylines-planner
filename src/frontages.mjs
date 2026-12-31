@@ -313,9 +313,47 @@ export function networkClearance(city,plan,bounds){
   return occupied
 }
 
+// At a cul-de-sac the through road at the mouth can otherwise consume the
+// entire stem. Require a real dead end inside the drawing, a confirmed fork,
+// and a short, continuous chain. Never infer an end from the lasso alone.
+function courtSegments(city,site){
+  const joins=new Map(),ends=[],keys=new Set()
+  const nearby=pad(site.bounds,128)
+  for(const {e,curve,key,box} of roadIndex(city.network??[])){
+    if(e.kind!=='roads'||e.nodes?.length!==2||!intersects(box,nearby))continue
+    if(!e.nodes.every(id=>Number.isSafeInteger(id)&&id>0))continue
+    for(const i of [0,1]){
+      const node=e.nodes[i],other=e.nodes[1-i]
+      if(!joins.has(node))joins.set(node,[])
+      const arm={node,other,key,start:curve[i*3],end:curve[(1-i)*3],height:e.pts[10-i*9],entry:e.pts[1+i*9]}
+      joins.get(node).push(arm)
+      ends.push(arm)
+    }
+  }
+  for(const first of ends){
+    if(joins.get(first.node).length!==1||!site.contains(first.start))continue
+    const chain=[]
+    let arm=first,length=0
+    while(arm&&chain.length<32){
+      length+=distance(arm.start,arm.end)
+      if(length>120)break
+      chain.push(arm.key)
+      const next=joins.get(arm.other)
+      if(next.some(a=>distance(arm.end,a.start)>.025||Math.abs(arm.height-a.entry)>.25))break
+      if(next.length>=3){
+        if(length>=2*CELL)for(const k of chain)keys.add(k)
+        break
+      }
+      const prev=arm
+      arm=next.find(a=>a.key!==prev.key)
+    }
+  }
+  return keys
+}
+
 // Convert row runs into uninterrupted street-facing columns. A hole in the
 // middle of a column cuts off its rear cells even when those carry zoning.
-function readGrid(zoning,site,roads){
+function readGrid(zoning,site,roads,limit){
   const rows=[]
   for(const block of zoning?.grid??zoning?.blocks??[]){
     const [width,height]=block.size
@@ -350,6 +388,26 @@ function readGrid(zoning,site,roads){
       rows.push({...f,length:(i-start)*CELL,depth,source:'zoning',name:road?.name??(zoning.grid?'Saved grid':'Painted cells'),segmentId:road?.segmentId})
     }
   }
+  if(!limit||!zoning?.grid)return rows
+  // A single extra-deep column can cut a uniform street into three pieces
+  // and leave none wide enough for a two-cell house. Trim just that column
+  // to a neighbor's usable depth, even across save block seams. Never grow
+  // a column, bridge a missing cell, or swallow a shallow isolated site.
+  for(const row of rows){
+    const deep=Math.min(limit,row.depth)
+    if(row.length!==CELL||deep<3)continue
+    site.spend(rows.length)
+    let neighbor=0
+    for(const r of rows){
+      if(r===row)continue
+      const [a,h]=row.local(r.start),[b,k]=row.local(r.end)
+      if(b<=a||Math.max(Math.abs(h),Math.abs(k))>.025||
+          Math.min(Math.abs(CELL-a),Math.abs(b))>.025)continue
+      neighbor=Math.max(neighbor,r.depth)
+    }
+    if(neighbor>=Math.max(2,deep-2)&&neighbor<deep)row.trim=neighbor
+  }
+  for(const row of rows)if(row.trim)row.depth=row.trim
   return rows
 }
 
@@ -369,7 +427,15 @@ function merge(rows,depth){
       }
       merged.splice(i,1)
       const start=a<0?next.start:prev.start
-      const f=frame(start,a<0?prev.end:next.end)
+      let f=frame(start,a<0?prev.end:next.end)
+      if(prev.source==='road'){
+        // A nearly straight join can put the chord a few millimetres
+        // inside its own road strip. Support both curb pieces from the
+        // property side instead of throwing away the whole frontage.
+        const offset=Math.max(0,f.local(prev.end)[1],f.local(next.start)[1],
+          f.local(prev.start)[1],f.local(next.end)[1])
+        if(offset>EPS)f=frame(f.at(0,offset),f.at(f.length,offset))
+      }
       next={...prev,...f,length:prev.length+next.length}
       i=0
     }
@@ -558,6 +624,10 @@ function facingPair(priority,orientations,depth,site,occupied){
   }
   if(!best)return
   const {mid,gap}=best
+  if(clearAcross(a,mid,gap,site,occupied,true))return best
+}
+
+function clearAcross(a,mid,gap,site,occupied,roadsOnly=false){
   const box=extents([a.at(mid,0),a.at(mid,gap)])
   site.spend(occupied.length+site.sides.length)
   const crosses=([p,q])=>{
@@ -566,11 +636,10 @@ function facingPair(priority,orientations,depth,site,occupied){
     const at=v+(y-v)*(mid-u)/(x-u)
     return at>EPS&&at<gap-EPS
   }
-  if(site.sides.some(crosses)||occupied.some(b=>b.kind&&intersects(box,b.box)&&edges(b.points).some(crosses)))return
-  return best
+  return !site.sides.some(crosses)&&!occupied.some(b=>(!roadsOnly||b.kind)&&intersects(box,b.box)&&edges(b.points).some(crosses))
 }
 
-function continuousRows(sources,site,occupied,city,zones,priority,pair){
+function continuousRows(sources,site,occupied,city,zones,priority,pair,pairedOnly=false){
   const runs=[]
   for(const source of sources)for(const choice of source.choices){
     if(source.explicit&&choice!==priority&&choice!==pair?.choice)continue
@@ -587,7 +656,7 @@ function continuousRows(sources,site,occupied,city,zones,priority,pair){
       if(b===a)continue
       const pair=opposite(a,b,a.source.limit)
       if(!pair||pair.gap>=a.gap)continue
-      a.partner=b;a.gap=pair.gap;a.score=a.length+pair.overlap
+      a.partner=b;a.gap=pair.gap;a.mid=pair.mid;a.score=a.length+pair.overlap
     }
   }
   runs.sort((a,b)=>Number(b.preferred)-Number(a.preferred)||
@@ -629,10 +698,20 @@ function continuousRows(sources,site,occupied,city,zones,priority,pair){
   for(const a of runs){
     if(a.used)continue
     const b=a.partner
+    // In automatic mode only take a clear two-sided block first. Single
+    // streets, turnarounds and small gaps keep the compact infill pass.
+    if(pairedOnly&&(!b||b.used||b.partner!==a||a.length<4*CELL||b.length<4*CELL||
+        a.gap>=(a.source.limit+3)*CELL||a.length<a.gap||!clearAcross(a,a.mid,a.gap,site,occupied)))continue
     // Split shallow blocks before reserving either curb. Re-clip both
     // sides against the original geometry and the other side's claims.
     const depth=b&&!b.used?Math.min(a.source.limit,Math.ceil(Math.floor((a.gap+EPS)/CELL)/2)):a.source.limit
-    if(!claim(a,depth)||!b||!claim(b,b.source.limit))continue
+    const before=zones.length,barriers=occupied.length
+    if(!claim(a,depth)||!b||!claim(b,b.source.limit)){
+      // A missing rear cell or an obstruction may have made the partner
+      // unusable. Give the full depth back to the compact pass in that case.
+      if(pairedOnly){zones.length=before;occupied.length=barriers}
+      continue
+    }
     for(const side of runs){
       const [x,y]=a.local(side.start),[u,v]=a.local(side.end)
       if(Math.abs(v-y)>Math.abs(u-x)&&Math.min(x,u)<a.length+CELL&&Math.max(x,u)>-CELL&&
@@ -663,7 +742,8 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
   }
   const roads=readRoads(city,plan,site,occupied)
   if(roads.length>2000)throw Error('Choose a smaller area to inspect individual frontages.')
-  const grid=frontageMode==='estimated'?[]:readGrid(zoning,site,roads)
+  const grid=frontageMode==='estimated'?[]:readGrid(zoning,site,roads,
+    pattern==='auto'&&!preferred?depth:0)
   if(grid.length+roads.length>2000||occupied.length>5000)
     throw Error('Choose a smaller area to inspect individual frontages.')
   const sources=[]
@@ -724,6 +804,14 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     }
     if(!zones.length)warnings.push('That frontage is no longer available. Showing automatic alignment.')
   }
+  if(pattern==='auto'&&!preferred&&depth>=3&&sources.some(s=>!s.explicit&&s.rows[0]?.source!=='boundary')){
+    const courts=courtSegments(city,site)
+    if(courts.size)for(const {rows,limit,explicit} of sources){
+      if(!explicit)distribute(rows.filter(r=>courts.has(r.segmentId)),site,limit,occupied,city,zones,null,
+        {minLength:2*CELL,minDepth:2})
+    }
+    continuousRows(sources,site,occupied,city,zones,null,null,true)
+  }
   if(pattern==='auto')for(const {rows,limit,explicit} of sources){
     if(explicit)continue
     if(zones.length&&rows[0]?.source==='boundary')continue
@@ -732,6 +820,8 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
   if(!zones.length&&gameGrid){
     warnings.push(orientations.length?'No usable game cells here. Pick a curb with Face street to try a custom layout.':
       'No game cells or usable street edges here. Include more of the block or draw a street line.')
+  }else if(gameGrid&&!priority&&replaced.size){
+    warnings.push('Some curbs have only partial game zoning. Use Face street to try the full street edge.')
   }else if(!zones.length&&pattern==='auto'&&frontageMode==='saved'){
     warnings.push(zoning?.grid||zoning?.blocks?.length?'No continuous saved cells reach a street edge inside this area.':'This snapshot has no saved zoning cells.')
   }else if(!zones.length&&pattern==='auto')warnings.push('No open strip at least 8 m wide and deep. Include more land along the street.')

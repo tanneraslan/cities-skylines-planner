@@ -51,6 +51,55 @@ function verifyTurnaround(network,r){
   assert.equal(bearings.size,4)
 }
 
+test('near-collinear curb joins stay on the land side of both road reserves',()=>{
+  for(const bend of [-.014,.014])for(const reversed of [true,false]){
+    const points=rectangle(-70,0,70,48)
+    const roads=[edge([-90,0],[0,0]),edge([0,0],[90,bend])]
+    const {zones}=detect(points,reversed?roads.reverse():roads)
+    verify(points,roads,zones)
+    assert.deepEqual(zones.map(z=>[z.lengthM,z.depth]),[[140,4]])
+  }
+})
+
+test('automatic layout divides a narrow block before either side can take five cells',()=>{
+  const points=rectangle(0,0,128,64)
+  const network=points.map((p,i)=>edge(p,points[(i+1)%4]))
+  const {zones}=detect(points,network,5)
+  verify(points,network,zones)
+  assert.deepEqual(zones.map(z=>[z.lengthM,z.depth]),[[112,3],[112,3]])
+  const grid=[1,-1].map(sign=>({size:[14,5],pos:[64,0,-32+sign*4],direction:[0,sign],
+    runs:Array.from({length:5},(_,i)=>[i,0,14])}))
+  const saved=detect(points,network,5,{grid}).zones
+  verify(points,network,saved)
+  assert.deepEqual(saved.map(z=>[z.source,z.lengthM,z.depth]),[['zoning',112,3],['zoning',112,3]])
+  grid[1].runs.length=1
+  assert.equal(detect(points,network,5,{grid}).zones[0].depth,5)
+})
+
+test('one extra rear cell does not split a saved street at a serialization seam',()=>{
+  const points=rectangle(0,0,40,48)
+  const grid=[0,1,2].map(i=>({size:[i===1?1:2,5],pos:[8+12*i,0,-28],direction:[0,1],
+    runs:Array.from({length:i===1?5:4},(_,r)=>[r,0,i===1?1:2])}))
+  const {zones}=detect(points,[east],5,{grid})
+  verify(points,[east],zones)
+  assert.deepEqual(zones.map(z=>[z.source,z.lengthM,z.depth]),[['zoning',40,4]])
+  assert.deepEqual(detect(points,[east],5,{grid:[grid[0],grid[2]]}).zones.map(z=>z.lengthM),[16,16])
+})
+
+test('a short dead end holds both sides before the through street, unless the player chooses it',()=>{
+  const points=rectangle(-40,0,40,80)
+  const network=[edge([-100,0],[0,0]),edge([0,0],[100,0]),edge([0,0],[0,48])]
+  network.forEach((e,i)=>{e.nodes=[[1,2],[2,3],[2,4]][i]})
+  const {zones,orientations}=detect(points,network,5)
+  verify(points,network,zones)
+  assert.deepEqual(zones.map(z=>[z.segmentId,z.lengthM,z.depth]),[['base-2',40,4],['base-2',40,4]])
+  const through=orientations.find(o=>o.segmentId!=='base-2')
+  const picked=detectFrontages({...city,network},plan,{points,depth:5,preferred:[through.start,through.end]})
+  assert.equal(picked.zones[0].preferred,true)
+  assert.equal(picked.zones[0].segmentId,through.segmentId)
+  assert.equal(detect(points,network,5,{grid:[]}).zones.length,0)
+})
+
 test('a tight cul-de-sac creates buildable lots facing the bulb instead of a street on the rear boundary',()=>{
   const r=28,k=.55228475*r
   const arcs=[[[0,-r],[k,-r],[r,-k],[r,0]],[[r,0],[r,k],[k,r],[0,r]]]

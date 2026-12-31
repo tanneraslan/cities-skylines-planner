@@ -434,7 +434,12 @@ function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new 
       // we already measure coverage across the entire row, so remove that
       // bonus and prefer several doors over a single campus on a tie.
       const scale=p.maxCount===1?0:span/p.width+Math.min(2,Math.abs(span-3)*.18)
-      options.push({pool,span,coverage,weight:frontage-cost-scale})
+      // Repetition penalties and shuffle noise otherwise favor alternating
+      // tiny and deep plots. Compare against actual clear depth here so
+      // shallow corners stay useful. Full frontage still wins first.
+      const unused=Math.max(0,room[span]-back)
+      const depthCost=p.maxCount===1||reservation?0:Math.min(3,unused*.8)
+      options.push({pool,span,coverage,weight:frontage-cost-scale-depthCost})
     }
     for(const prev of states[tick]){
       if(!prev)continue
@@ -481,7 +486,11 @@ function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new 
         const next=states[advance]
         let balance=0
         for(const change of goals)balance+=change(choice.a)
-        const path={score:prev.score+coverage*(weight+best)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}
+        const last=prev.lots.at(-1)
+        const touching=last&&Math.abs(last.offset+last.choice.span*CELL+p.spacingM-offset)<EPS
+        const change=touching&&!reservation?Math.abs(last.choice.back-choice.back):0
+        const depthPenalty=Math.min(3,change*(attached?1.5:.75))
+        const path={score:prev.score+coverage*(weight+best-depthPenalty)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}
         const index=3*(n+1)+edge
         if(better(path,next[index]))
           next[index]={...path,edge,lots:[...prev.lots,{offset,choice,pinned:!!reservation?.pinned}]}
