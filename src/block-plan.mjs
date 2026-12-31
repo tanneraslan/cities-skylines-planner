@@ -123,7 +123,8 @@ function varied(choices,variant){
   let seed=variant
   return choices.map(c=>{
     seed=(Math.imul(seed,1664525)+1013904223)>>>0
-    return {...c,score:c.score+seed/2**31}
+    // Shuffle facades within a terrace before changing its parcel rhythm.
+    return {...c,score:c.score+seed/2**31*(c.terrace ? .25 : 1)}
   }).sort((a,b)=>b.score-a.score)
 }
 
@@ -460,7 +461,10 @@ function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new 
       // The single-site finder rewards the widest candidate. For a street
       // we already measure coverage across the entire row, so remove that
       // bonus and prefer several doors over a single campus on a tie.
-      const scale=p.maxCount===1?0:span/p.width+Math.min(2,Math.abs(span-3)*.18)
+      // An attached run can repeat narrow lots. Wider units still close
+      // longer streets under the lot limit or satisfy explicit preferences.
+      const widthCost=c.terrace?Math.min(3,(span-1)*1.35):Math.min(2,Math.abs(span-3)*.18)
+      const scale=p.maxCount===1?0:span/p.width+widthCost
       // Repetition penalties and shuffle noise otherwise favor alternating
       // tiny and deep plots. Compare against actual clear depth here so
       // shallow corners stay useful. Full frontage still wins first.
@@ -494,7 +498,7 @@ function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new 
         return a=>Math.max(-2,Math.min(2,base+2*(need.get(m.key(a))??0)))
       })
       for(const {pool,span,coverage,weight} of options){
-        const attached=pair&&rowHome(pool[0])
+        const attached=pool[0].terrace
         if(prev.edge===pending&&!attached)continue
         const end=tick+span*cell,advance=Math.min(slots,end+spacing)
         const interrupted=breaks&&breaks[end]!==breaks[advance]
@@ -506,7 +510,8 @@ function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new 
           const used=prev.lots.some(l=>l.choice.family===c.family)
           const adjacent=prev.lots.at(-1)?.choice.family===c.family
           const same=priorFamily.get(offset)===c.family
-          const value=c.score-Number(used)*4-Number(adjacent)*4-(prior.get(offset)===c.a.assetId?6:same?4:0)
+          const repetition=Number(used)*4+Number(adjacent)*4+(prior.get(offset)===c.a.assetId?6:same?4:0)
+          const value=c.score-repetition*c.repeatWeight
           if(value>best){best=value;choice=c}
           if(!used&&!same)break
         }
@@ -517,7 +522,8 @@ function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new 
         const touching=last&&Math.abs(last.offset+last.choice.span*CELL+p.spacingM-offset)<EPS
         const change=touching&&!reservation?Math.abs(last.choice.back-choice.back):0
         const depthPenalty=Math.min(3,change*(attached?1.5:.75))
-        const path={score:prev.score+coverage*(weight+best-depthPenalty)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}
+        const widthPenalty=attached&&touching&&prev.edge!==open&&!reservation&&last.choice.span!==span?1.5:0
+        const path={score:prev.score+coverage*(weight+best-depthPenalty-widthPenalty)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}
         const index=3*(n+1)+edge
         if(better(path,next[index]))
           next[index]={...path,edge,lots:[...prev.lots,{offset,choice,pinned:!!reservation?.pinned}]}
@@ -574,8 +580,13 @@ function prepare(city,plan,input,matches,canWarp){
     const hits=c.hits.filter(h=>!retail.test(h)||retail.test(tokens(c.a.name+' '+(c.a.reviewExcerpt??''))))
     const group=family(c.a)
     const rowBonus=p.maxCount>1&&c.a.facets?.uses?.length?1.1:0
-    const penalty=(fixedFamilies.has(group)?4:neighbors.has(group)?2.5:0)+(c.a.facets?.access==='All'?2:0)
-    return [{...c,hits,...cues,pinnedOnly,family:group,score:c.score+rowBonus-penalty-5*(c.hits.length-hits.length)-(cues.supports?0:4)}]
+    const terrace=p.maxCount>1&&!p.selectionOnly&&rowHome(c)
+    // Repeated designs are ordinary in attached housing. Bound their
+    // combined influence even when a neighbor is also pinned or reshuffled.
+    const repeatWeight=terrace ? .05 : 1
+    const repeated=fixedFamilies.has(group)?4:neighbors.has(group)?2.5:0
+    const penalty=repeated*repeatWeight+(c.a.facets?.access==='All'?2:0)
+    return [{...c,hits,...cues,pinnedOnly,terrace,repeatWeight,family:group,score:c.score+rowBonus-penalty-5*(c.hits.length-hits.length)-(cues.supports?0:4)}]
   }).sort((a,b)=>b.score-a.score)
   const {available,yards,obstructions,besideStreet}=space(city,plan,p)
   // Send the same limits used on drop to the map once per row. Merge

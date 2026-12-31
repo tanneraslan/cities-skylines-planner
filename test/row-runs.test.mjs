@@ -43,3 +43,29 @@ test('player-specified single lots and pins are preserved',()=>{
   const pinned=[{assetId:row.assetId,version:'1',offsetM:0}]
   assert.equal(street(8,[row],{pinned}).lots[0].pinned,true)
 })
+test('a repeatable narrow row keeps its parcel widths across nearby streets and shuffles',()=>{
+  const widths=r=>r.lots.map(l=>l.spanM)
+  for(const variant of [0,1,5,42]){
+    const r=street(80,[row,wide],{variant,nearby:[row.assetId]})
+    assert.deepEqual(widths(r),Array(10).fill(8))
+    const pinned=[{assetId:row.assetId,offsetM:16}]
+    assert.deepEqual(widths(street(80,[row,wide],{...r.nextShuffle,pinned})),widths(r))
+    const long=street(120,[row,wide],{variant})
+    assert.equal(long.gapM,0)
+    assert.equal(long.lots.length,12)
+    const spans=widths(long)
+    assert.equal(spans.filter((w,i)=>i&&w!==spans[i-1]).length,1)
+  }
+})
+test('narrow rows can vary facades and still respect a wider pin or requested style',()=>{
+  const other=asset(4)
+  const r=street(64,[row,other,wide])
+  assert.equal(new Set(r.lots.map(l=>l.assetId)).size,2)
+  assert.ok(r.lots.every(l=>l.spanM===8))
+  const pinned=street(64,[row,wide],{pinned:[{assetId:wide.assetId,offsetM:16}]})
+  assert.equal(pinned.gapM,0)
+  assert.deepEqual(pinned.lots.map(l=>l.spanM),[8,8,16,8,8,8,8])
+  assert.equal(pinned.lots[2].pinned,true)
+  const brick={...wide,name:'Brick Townhouse'}
+  assert.deepEqual(street(64,[row,brick],{character:'brick'}).lots.map(l=>l.spanM),[16,16,16,16])
+})
