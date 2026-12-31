@@ -8,6 +8,17 @@ const lot={spanM:8,depthM:16,item:{assetRef:{assetName:building.name,assetId:'on
   center:[8,8],outline:[[0,12],[0,4],[16,4],[16,12]],pose:{center:[8,8],bearing:270}}
 const placement={origin:[0,0],back:[0,1]}
 
+test('agent previews include the planned setback and the side yards in facade measurements',async()=>{
+  const lots=[0,11].map(offsetM=>({...lot,pose:undefined,offsetM,center:[offsetM+4,8],
+    outline:[[offsetM,0],[offsetM+8,0],[offsetM+8,16],[offsetM,16]]}))
+  const model={building,parts:[{positions:Float32Array.of(-3,0,6,3,0,6,3,8,6,-3,8,6,0,0,0),
+    indices:Uint32Array.of(0,1,2,0,2,3,0,4,1)}]}
+  const {composition}=await blockView(lots,async()=>model,null,placement,{spacingM:3,setback:2})
+  assert.equal(composition.score,null)
+  assert.deepEqual(composition.spacing.betweenM,[5])
+  assert.deepEqual(composition.spacing.fronts.map(f=>f.setbackM),[4,4])
+})
+
 // The internal PNG writer emits a single IDAT with unfiltered RGBA rows.
 function pixels(image){
   const bytes=Buffer.from(image,'base64'),width=bytes.readUInt32BE(16)

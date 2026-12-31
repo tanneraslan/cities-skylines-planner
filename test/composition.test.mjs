@@ -19,6 +19,34 @@ function model(parts=[wall()],heightM=12){
 }
 const pair=[lot('A'),lot('B',8)]
 
+test('a spaced street reports measured fronts including yards rather than a downtown penalty',()=>{
+  const models=[model([wall(-4,2,1)]),model([wall(-2,4,0)])]
+  const measure=side=>composeRow([lot('A',0,side),lot('B',10.5,side)],models,{spacingM:2.5,setback:4})
+  const right=measure(1),left=measure(-1)
+  assert.equal(right.score,null)
+  assert.equal(right.wallPercent,null)
+  assert.deepEqual(right.spacing.fronts,[{startM:0,endM:6,setbackM:7},{startM:12.5,endM:18.5,setbackM:8}])
+  assert.deepEqual(right.spacing.betweenM,[6.5])
+  assert.deepEqual(left.spacing.betweenM,[2.5])
+  assert.equal(left.spacing.minimumLotGapM,2.5)
+  assert.doesNotMatch(right.reasons.join(' '),/shallower|unintended gap/)
+})
+
+test('low residential yards keep unknown gaps for missing or protruding geometry and exclude moved addresses',()=>{
+  const facets={rowUse:'residential',density:'low'}
+  const lots=['A','B','C','D'].map((id,i)=>({...lot(id,i*8),facets}))
+  const house=model([wall(-3,3,1)]),over=model()
+  over.info.overhangM=1
+  const measured=composeRow(lots,[house,house,null,over])
+  assert.deepEqual(measured.spacing.betweenM,[2,null,null])
+  assert.equal(measured.spacing.fronts[3],null)
+  assert.equal(measured.score,null)
+  const moved=composeRow([{...lots[0],pose:{center:[4,6]}},lots[1]],[house,house])
+  assert.deepEqual(moved.spacing.fronts,[])
+  const attached=lots.slice(0,2).map(l=>({...l,facets:{...facets,housing:'row'}}))
+  assert.equal(composeRow(attached,[model(),model()]).score,100)
+})
+
 test('a moved building keeps its height but cannot earn the old street-wall score',()=>{
   const pose={center:[16,10],bearing:0}
   const edited=[pair[0],{...pair[1],pose,center:pose.center,outline:[[12,6],[20,6]]}]

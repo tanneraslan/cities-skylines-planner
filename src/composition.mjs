@@ -1,4 +1,4 @@
-// A downtown street-wall study of the supplied meshes, in lot coordinates.
+// A street-level study of the supplied meshes, in lot coordinates.
 // The proposed front edge is the reference, not a curb or a property survey.
 const round=n=>Math.round(n*10)/10
 const pct=fraction=>Math.round(100*fraction)
@@ -40,9 +40,11 @@ function profile(model,span,depth){
     }
   }
   const offsets=[],wall=new Uint8Array(n)
-  let covered=0
+  let covered=0,first=n,last=0
   for(let j=0;j<n;j++){
     if(!Number.isFinite(low[j])||!Number.isFinite(high[j]))continue
+    first=Math.min(first,j)
+    last=j+1
     const near=depth/2-Math.max(low[j],high[j]),far=depth/2-Math.min(low[j],high[j])
     offsets.push(far)
     if(near>=-2&&far<=2){wall[j]=1;covered++}
@@ -51,7 +53,7 @@ function profile(model,span,depth){
   offsets.sort((a,b)=>a-b)
   const mid=Math.floor(offsets.length/2)
   const median=(offsets[mid]+offsets[Math.floor((offsets.length-1)/2)])/2
-  return {wall,pitch,covered:covered*pitch,setbackM:round(median)}
+  return {wall,pitch,covered:covered*pitch,setbackM:round(median),left:first*pitch,right:(n-last)*pitch}
 }
 
 // Report order runs from A to B. A row on the left has reversed local X.
@@ -62,9 +64,14 @@ function reversed(lots){
   return (b[0]-a[0])*(v[0]-u[0])+(b[1]-a[1])*(v[1]-u[1])<0
 }
 
-export function composeRow(lots,models){
+export function composeRow(lots,models,{spacingM=0,setback=0}={}){
   const result={score:null,wallPercent:null,largestGapM:null,maxHeightStepM:null,repeatedPairs:0,
     measured:0,total:lots.length,reasons:[],lots:[]}
+  // A street with deliberately separated lots should not be graded against
+  // a continuous downtown wall. Don't infer housing type from parcel size.
+  const spaced=spacingM>0||lots.length>0&&lots.every(({facets:f})=>
+    f?.rowUse==='residential'&&f.density==='low'&&f.housing!=='row')
+  if(spaced)result.spacing={minimumLotGapM:spacingM,lotSetbackM:setback,fronts:[],betweenM:[]}
   // A moved lot keeps its original shuffle address. Neither that address nor
   // a slice in asset coordinates describes its wall along the street anymore.
   if(lots.some(l=>l.pose)){
@@ -72,7 +79,7 @@ export function composeRow(lots,models){
       const model=Array.isArray(models)?models[i]:models.get(idOf(lot))
       return {lot:i+1,heightM:model?.info.heightM??null,setbackM:null,wallPercent:null}
     })
-    result.reasons.push('Street continuity is unscored after a move or rotation. Check the frontage and gaps in the preview.')
+    result.reasons.push('Check the frontage and gaps in the preview after a move or rotation.')
     return result
   }
   const flip=reversed(lots),cache=new Map()
@@ -88,6 +95,18 @@ export function composeRow(lots,models){
     const data=cache.get(model),heightM=model?.info.heightM??null
     const details={lot:i+1,heightM,setbackM:data?.setbackM??null,wallPercent:data?pct(data.covered/spanM):null}
     result.lots.push(details)
+    if(spaced){
+      // Measure the projection along the street, not a 3D collision distance.
+      // The profile clips at lot edges, so do not report overhangs as clear.
+      const {fronts,betweenM}=result.spacing
+      const front=data&&!model.info.overhangM&&Number.isFinite(lot.offsetM)?{
+        setbackM:round(setback+data.setbackM),
+        startM:round(lot.offsetM+(flip?data.right:data.left)),
+        endM:round(lot.offsetM+spanM-(flip?data.left:data.right))
+      }:null
+      fronts.push(front)
+      if(i)betweenM.push(front&&fronts[i-1]?round(front.startM-fronts[i-1].endM):null)
+    }
     if(i){
       const prior=lots[i-1],between=(lot.offsetM??0)-(prior.offsetM??0)-prior.spanM
       if(between>0){
@@ -118,6 +137,18 @@ export function composeRow(lots,models){
     }
   }
   const {measured,total,reasons,maxHeightStepM:step,repeatedPairs}=result
+  if(spaced){
+    const {fronts,betweenM}=result.spacing
+    const measuredFronts=fronts.filter(Boolean).length
+    if(measuredFronts!==total)reasons.push('Measured '+measuredFronts+' of '+total+' fronts. Missing or overhanging models leave gaps unknown.')
+    const gaps=betweenM.filter(Number.isFinite)
+    if(gaps.length){
+      const min=Math.min(...gaps),i=betweenM.indexOf(min)
+      reasons.push('Closest measured fronts · lots '+(i+1)+' and '+(i+2)+' · '+min+' m apart along the street.')
+    }
+    reasons.push('Setbacks include the distance from the selected street line to each lot. Verify side clearances in game.')
+    return result
+  }
   if(!total||measured!==total){
     reasons.push(total?'Street-level geometry available for '+measured+' of '+total+' lots. Check the remaining lots in game.':'Choose buildings to inspect the street wall.')
     return result

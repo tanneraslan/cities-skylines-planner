@@ -43,6 +43,11 @@ try{
     // Count distinct projected roof placements on the real map canvas.
     await page.addInitScript(()=>{
       const draw=CanvasRenderingContext2D.prototype.drawImage
+      const text=CanvasRenderingContext2D.prototype.fillText
+      CanvasRenderingContext2D.prototype.fillText=function(label,...args){
+        if(this.canvas.id==='map'&&/^≈ .* m gap$/.test(label))window.lastGap=label
+        return text.call(this,label,...args)
+      }
       window.roofs=new Set()
       CanvasRenderingContext2D.prototype.drawImage=function(image,...args){
         if(this.canvas.id==='map'&&image.width===160&&image.height===160){
@@ -231,6 +236,7 @@ try{
   await op('next')
   const start=rows.length
   await page.locator('[name=maxCount]').evaluate(input=>{
+    input.form.elements.spacingM.value='3'
     input.value='2'
     input.dispatchEvent(new Event('input',{bubbles:true}))
     input.form.requestSubmit()
@@ -239,6 +245,19 @@ try{
   await focus(models?'8 of 8 models':'8 estimated boxes')
   assert.equal(rows.length,start+4,'Changing shared preferences updates other streets too')
   assert.ok(rows.slice(start).every(r=>r.lots.length===2))
+  if(models){
+    const spacing=lots.locator('[data-composition] summary')
+    await spacing.filter({hasText:'Building spacing ·'}).waitFor()
+    await spacing.click()
+    await page.waitForFunction(()=>window.lastGap)
+    const gap=await page.evaluate(()=>window.lastGap)
+    assert.ok(parseFloat(gap.slice(2))>3,'The projected gap includes both side yards')
+    await page.evaluate(()=>{window.lastGap=null})
+    await page.click('[data-orbit=flat]')
+    await page.waitForFunction(()=>window.lastGap)
+    assert.equal(await page.evaluate(()=>window.lastGap),gap)
+    await page.click('#view3d')
+  }
   const aligned=page.waitForRequest(r=>r.url().endsWith('/api/lot-zones'))
   await page.selectOption('[data-orient]',{index:1})
   assert.equal((await aligned).postDataJSON().options.preferred.length,2)

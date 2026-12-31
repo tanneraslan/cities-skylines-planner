@@ -490,10 +490,25 @@ function distribute(rows,site,depth,occupied,city,zones,priority,{minLength=CELL
     }).filter(r=>r.best>=minLength-EPS).sort((a,b)=>b.best-a.best)
     for(const {f} of candidates){
       // Re-clip against all earlier claims so no two streets get the corner.
-      for(const {lo,hi,rearL,rearR} of spans(f,cells)){
+      let shallow
+      for(let {lo,hi,rearL,rearR} of spans(f,cells)){
         if(zones.length>=MAX_ZONES)return
         if(hi-lo<minLength-EPS)continue
         if(cells<depth&&cells===1&&zones.length&&f.source!=='zoning')continue
+        if(cells>1&&f.source==='road'&&(rearL>lo+EPS||rearR<hi-EPS)&&rearR-rearL>=minLength-EPS){
+          // Keep gentle tapers for fitting. On a steep wedge a few metres
+          // of triangular tip can steal a complete cell from the next strip.
+          // A leading tip can also shift the first address off a full cell.
+          const count=m=>Math.floor((m+EPS)/CELL)
+          shallow??=spans(f,cells-1)
+          for(const s of shallow){
+            if(s.rearL>rearL+EPS||s.rearR<rearR-EPS)continue
+            const shift=rearL>lo+EPS&&count(rearR-rearL)===count(rearR-lo)
+            if(rearL-s.rearL>=minLength-EPS&&(shift||cells>2&&count(rearL-s.rearL)>count(lo-s.rearL)))lo=rearL
+            if(cells>2&&s.rearR-rearR>=minLength-EPS&&count(s.rearR-rearR)>count(s.rearR-hi))hi=rearR
+            break
+          }
+        }
         if(hi-lo>1023*CELL)throw Error('Choose a shorter street section under 8,184 m.')
         const polygon=[f.at(lo,0),f.at(hi,0),f.at(rearR,cells*CELL),f.at(rearL,cells*CELL)]
         const [start,end]=polygon

@@ -143,9 +143,12 @@ register('plan_block','Generate an infill row. Services and untagged signatures 
       report.fit=unsquare&&lots.length?await extensions.get('unsquare').fitRow({lots:lots.map(({outline,spanM,depthM})=>({outline,spanM,depthM})),...settings}):fitLots(lots,settings)
     }
     if(includeImage&&lots.length&&!m.demo){
-      const view=await blockView(lots,readBuildingModel,report.fit,report.placement)
+      const view=await blockView(lots,readBuildingModel,report.fit,report.placement,report)
       report[picture]=view.png
-      report.visualReview={leftToRight:view.details,downtownContinuity:view.composition,
+      const {spacing,...downtownContinuity}=view.composition
+      report.visualReview={leftToRight:view.details,downtownContinuity,
+        ...(spacing?{buildingSpacing:{...spacing,
+          reference:'Estimated from original street-level models. Fronts follow lot order from A to B. Distances run along the street between consecutive projected facades. Null means unknown. These are not collision checks.'}}:{}),
         key:'Street view above, roofs below. Gray lines mark the setback reference. Gold and gray marks follow the lot fronts. Gray lots lack a model. Base color where available, otherwise study colors. No game tints, props or terrain. Street continuity uses original geometry and is unscored after manual moves or rotations. Verify access and collisions separately.'+
           (polygon||options.polygon?' Shape preview only. Blocked buildings retain original shapes.':'')}
     }

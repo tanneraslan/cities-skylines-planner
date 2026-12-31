@@ -5,7 +5,7 @@ import {png} from './png.mjs'
 import {composeRow} from './composition.mjs'
 import {fittedTransform} from './lot-fit.mjs'
 
-export async function blockView(lots,read,fit,placement){
+export async function blockView(lots,read,fit,placement,layout){
   if(!lots.length)return null
   if(typeof read!=='function')throw TypeError('A building model reader is required.')
   // Keep the camera on the selected street even when the first building
@@ -42,7 +42,7 @@ export async function blockView(lots,read,fit,placement){
   }
   const details=row.slice().sort((a,b)=>a.x-b.x).map(({index,model})=>({lot:index+1,
     geometry:model?{...model.info,baseColor:model.parts.some(p=>p.tile),projectedLotPercent:roofMask(model)?.percent??null}:null}))
-  return {details,png:render(row),composition:composeRow(lots,row.map(v=>v.model))}
+  return {details,png:render(row),composition:composeRow(lots,row.map(v=>v.model),layout)}
 }
 
 function render(row){

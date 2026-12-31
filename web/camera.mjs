@@ -154,6 +154,7 @@ export function setupCamera(s,map,{remember,toast}){
     const block=s.blockPick??s.parkedLots
     if(!block){if(active())map.redraw();return}
     block.roofs=null
+    block.spacingStudy=null
     document.querySelector('.frontage [data-composition]')?.replaceChildren()
     for(const el of document.querySelectorAll('.frontage [data-model],.frontage [data-height]'))
       el.textContent='Model unverified'
@@ -211,6 +212,41 @@ export function setupCamera(s,map,{remember,toast}){
     }
     return entries
   }
+  function studyStreet(block){
+    const row=block?.report,lots=row?.lots
+    if(!lots?.length||block.dragHint)return
+    const card=document.querySelector('.frontage [data-composition]')
+    if(!card||scoreKey===row&&card.firstChild)return
+    if(!lots.every(lot=>models.has(keyOf(lot))))return
+    scoreKey=row
+    const score=composeRow(lots,lots.map(lot=>models.get(keyOf(lot))),row)
+    const summary=document.createElement('summary'),detail=document.createElement('details')
+    detail.append(summary)
+    block.spacingStudy=null
+    if(score.spacing){
+      const range=values=>{
+        const lo=Math.min(...values),hi=Math.max(...values)
+        return (lo===hi?lo:lo+'–'+hi)+' m'
+      }
+      const fronts=score.spacing.fronts.filter(Boolean),gaps=score.spacing.betweenM.filter(Number.isFinite)
+      summary.textContent='Building spacing'+(gaps.length?' · '+range(gaps):'')
+      if(fronts.length){
+        detail.append('Facade setbacks · '+range(fronts.map(f=>f.setbackM)))
+        block.spacingStudy={row,detail,spacing:score.spacing}
+        detail.ontoggle=()=>{
+          if(detail.open)detail.scrollIntoView({block:'nearest'})
+          map.redraw()
+        }
+      }
+    }else{
+      summary.textContent='Street continuity'+(score.score==null?'':' · '+score.score+'/100')
+      if(score.wallPercent!=null)detail.append(score.wallPercent+'% street wall · '+score.largestGapM+' m longest gap')
+    }
+    for(const reason of [...score.reasons,'Selected frontage only. Original models before adjustments.']){
+      const line=document.createElement('small');line.textContent=reason;detail.append(line)
+    }
+    card.replaceChildren(detail)
+  }
   function syncBuildingMesh(block,pins){
     entries=scene(block)
     // Load the selected building first, then its street, then the other rows.
@@ -238,21 +274,7 @@ export function setupCamera(s,map,{remember,toast}){
       const m=inspected(models,heightEl.dataset.height)
       heightEl.textContent=m?m.info.heightM+' m tall · '+m.info.widthM+' × '+m.info.depthM+' m footprint span':m===undefined?'Reading height…':'Estimated volume · exact height unavailable'
     }
-    const card=document.querySelector('.frontage [data-composition]')
-    const rowReady=lots.every(lot=>models.has(keyOf(lot)))
-    if(!rowReady&&card&&card.firstChild){card.replaceChildren();scoreKey=null}
-    if(lots.length&&card&&rowReady&&(scoreKey!==block.report||!card.firstChild)){
-      scoreKey=block.report
-      const score=composeRow(lots,lots.map(lot=>models.get(keyOf(lot))))
-      const summary=document.createElement('summary'),detail=document.createElement('details')
-      summary.textContent='Street continuity'+(score.score==null?'':' · '+score.score+'/100')
-      detail.append(summary)
-      if(score.wallPercent!=null)detail.append(score.wallPercent+'% street wall · '+score.largestGapM+' m longest gap')
-      for(const reason of [...score.reasons,'Selected frontage only. Original models before adjustments.']){
-        const line=document.createElement('small');line.textContent=reason;detail.append(line)
-      }
-      card.replaceChildren(detail)
-    }
+    studyStreet(block)
     for(const [i,lot] of lots.entries()){
       const model=lot.selected?inspected(models,keyOf(lot)):models.get(keyOf(lot)),info=model?.info
       const el=document.querySelector('.frontage [data-lot="'+i+'"] [data-model]')
@@ -281,6 +303,7 @@ export function setupCamera(s,map,{remember,toast}){
         flatModels(s.blockPick,models,map.screen,flat.clientWidth,flat.clientHeight):[]
       if(refs.length)queue.sync(refs)
       else if(flatPreview)queue.clear()
+      if(refs.length)studyStreet(s.blockPick)
       flatPreview=!!refs.length
       return
     }
@@ -365,7 +388,7 @@ export function setupCamera(s,map,{remember,toast}){
     s.orbiting=false
     flatPreview=!!(s.blockPick&&s.city?.buildingModels)
     if(!flatPreview)queue.clear()
-    entries=[];scoreKey=null
+    entries=[]
     engine?.buildings.clear()
     engine?.pins.clear()
     pinVolumes.clear()

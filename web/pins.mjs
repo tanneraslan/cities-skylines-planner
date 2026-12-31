@@ -101,13 +101,13 @@ export function paintGrip(ctx,grip,label){
   ctx.restore()
 }
 
-export function paintReadout(ctx,[x,y],label,warning=false){
+export function paintReadout(ctx,[x,y],label,warning=false,centered=false){
   ctx.save()
   ctx.font='bold 12px "Segoe UI",sans-serif'
   ctx.textAlign='center';ctx.textBaseline='middle'
   const width=ctx.canvas.clientWidth||ctx.canvas.width,height=ctx.canvas.clientHeight||ctx.canvas.height
   const w=Math.min(ctx.measureText(label).width+18,width-8)
-  const left=Math.max(4,Math.min(width-w-4,x+18+w<=width-4?x+18:x-18-w))
+  const left=Math.max(4,Math.min(width-w-4,centered?x-w/2:x+18+w<=width-4?x+18:x-18-w))
   const top=Math.max(4,Math.min(height-28,y-12))
   ctx.fillStyle=warning?'#9a3023':'#143939'
   ctx.beginPath();ctx.roundRect(left,top,w,24,6);ctx.fill()

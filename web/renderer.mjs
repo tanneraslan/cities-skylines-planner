@@ -16,26 +16,41 @@ export function buildingBatches({upload,release,maxLayers=96}){
     active=[]
   }
   function sync(entries,build){
+    try{return update(entries,build)}
+    catch(error){
+      // Groups retire their old buffers as they finish. If a later group
+      // fails, the previous draw list may already refer to released buffers.
+      clear()
+      for(const e of entries)e.surface=undefined
+      throw error
+    }
+  }
+  function update(entries,build){
     const live=new Set(),next=[]
     let textured=0,rebuilt=0
     for(let start=0;start<entries.length;){
       const first=entries[start],key=first.zi+':'+first.i
       if(live.has(key))throw Error('Duplicate lot in building preview.')
-      let end=start,triangles=0,pages=0,resolution
+      // Anchor each six-lot group to street addresses, including slots still
+      // loading. A detailed facade only splits the group containing that lot.
+      const stop=first.i-first.i%6+6,pages=new Set()
+      let end=start,triangles=0,resolution
       while(end<entries.length&&end-start<6){
         const e=entries[end]
-        if(e.zi!==first.zi)break
-        let count=0,bytes
+        if(e.zi!==first.zi||e.i>=stop)break
+        const faces=e.model?.info?.triangles??0
+        if(end>start&&triangles+faces>65536)break
+        // massMesh assigns layers by tile identity across all parts and lots.
+        // A rejected candidate starts over with a fresh set in the next group.
+        let bytes
         for(const part of e.model?.parts??[]){
           if(!part.tile)continue
+          if(bytes&&bytes!==part.tile.byteLength)throw Error('Mismatched building texture dimensions.')
           bytes=part.tile.byteLength
-          count++
+          pages.add(part.tile)
         }
-        const faces=e.model?.info?.triangles??0
-        if(end>start&&(triangles+faces>65536||pages+count>maxLayers||
-          (resolution&&bytes&&resolution!==bytes)))break
+        if(end>start&&(pages.size>maxLayers||resolution&&bytes&&resolution!==bytes))break
         triangles+=faces
-        pages+=count
         resolution??=bytes
         end++
       }

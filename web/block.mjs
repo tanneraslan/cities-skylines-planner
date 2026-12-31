@@ -1170,6 +1170,53 @@ export function paintBlock(ctx,s,screen){
     }
     ctx.restore()
   }
+  function spacingGuide(){
+    const study=b.spacingStudy,p=b.report?.placement
+    if(!study?.detail.open||study.row!==b.report||!p||b.dragHint||b.facing||b.fit?.adjustedCount||b.zones[b.active]?.dirty)return
+    const {fronts,lotSetbackM,betweenM}=study.spacing
+    const at=(x,d)=>p.origin.map((v,i)=>v+p.along[i]*x+p.back[i]*(d-lotSetbackM))
+    const view=s.orbiting?s.projection.view():null
+    ctx.save()
+    ctx.lineCap='round'
+    function mark(a,d,dashed=false){
+      ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...d)
+      ctx.setLineDash(dashed?[3,3]:[])
+      ctx.lineWidth=dashed?3:5;ctx.strokeStyle='#fffc';ctx.stroke()
+      ctx.lineWidth=dashed?1.5:3;ctx.strokeStyle=dashed?'#163e40':'#0077a1';ctx.stroke()
+    }
+    let label
+    for(const [i,f] of fronts.entries()){
+      if(!f)continue
+      const h=view&&s.projection.entry(b.report.lots[i])?.base
+      const pixel=q=>!view?screen(q):h!=null&&view.inFront(q,h)?view.screen(q,h):null
+      const a=pixel(at(f.startM,f.setbackM)),d=pixel(at(f.endM,f.setbackM))
+      if(!a||!d||length(a,d)<6)continue
+      const street=pixel(at((f.startM+f.endM)/2,0))
+      if(street)mark(street,mid(a,d),true)
+      mark(a,d)
+      const gap=betweenM[i-1]
+      if(gap>0){
+        const prev=pixel(at(fronts[i-1].endM,f.setbackM))
+        if(!prev)continue
+        mark(prev,a,true)
+        const anchor=mid(prev,a)
+        const x=f.startM-gap/2,edge=pixel(at(x,0)),outside=pixel(at(x,-2))
+        if(!edge||!outside||length(edge,outside)<.1)continue
+        if(anchor[0]>=0&&anchor[1]>=0&&anchor[0]<ctx.canvas.clientWidth&&anchor[1]<ctx.canvas.clientHeight&&
+          (!label||gap<label.gap)){
+          const unit=outside.map((v,k)=>(v-edge[k])/length(edge,outside))
+          const reach=32+40*Math.abs(unit[0])
+          label={gap,anchor,at:edge.map((v,k)=>v+unit[k]*reach)}
+        }
+      }
+    }
+    if(label){
+      mark(label.anchor,label.at,true)
+      ctx.setLineDash([])
+      paintReadout(ctx,label.at,'≈ '+label.gap+' m gap',false,true)
+    }
+    ctx.restore()
+  }
   function activeBadge(){
     if(b.facing||!b.site||b.active<0)return
     const z=b.zones[b.active]
@@ -1218,7 +1265,7 @@ export function paintBlock(ctx,s,screen){
         }
       }
     }
-    activeBadge();faceGuide();b.paintControl?.(ctx)
+    spacingGuide();activeBadge();faceGuide();b.paintControl?.(ctx)
     ctx.restore();return
   }
   function paintRoof(lot,fit){
@@ -1276,6 +1323,6 @@ export function paintBlock(ctx,s,screen){
     const radius=Math.min(11,(length(a,d)-2)/2)
     if(radius>=6||lot.pinned||on)badge(fit?.adjusted?quadPoint(outline,.5,.5):lot.center,lot.pinned?'◆':i+1,on||lot.pinned||fit?.blocked,Math.max(6,radius))
   }
-  activeBadge();faceGuide();b.paintControl?.(ctx)
+  spacingGuide();activeBadge();faceGuide();b.paintControl?.(ctx)
   ctx.restore()
 }

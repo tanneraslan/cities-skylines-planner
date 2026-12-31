@@ -197,6 +197,25 @@ test('angled outer wall is available to Unsquare on road and free boundary, inde
   }
 })
 
+test('a triangular frontage keeps full addresses across depth changes, on either end of the street',()=>{
+  const shop={name:'Store',lotCells:{width:2,depth:2},assetId:'pdx_mods:10:000000000000000000000001',
+    packageId:'pdx_mods:10',packageName:'Test',version:'1'}
+  for(const x of [0,96])for(const reverse of [false,true]){
+    const points=[[0,8],[96,8],[x,56]]
+    if(reverse)points.reverse()
+    const network=[east]
+    const {zones}=detectFrontages({...city,network},plan,{points,depth:4,preferred:[[96,8],[0,8]]})
+    verify(points,network,zones)
+    const lots=zones.flatMap(({start,end,depth,polygon,side,preferred})=>{
+      assert.ok(preferred)
+      return planBlock({...city,id:'test',network},{...plan,revision:0,snapshot:'test'},
+        {start,end,side,depth,polygon},[shop]).lots
+    })
+    assert.equal(lots.length,4)
+    assert.deepEqual(lots.map(l=>l.center[0]).sort((a,b)=>a-b),x?[40,56,72,88]:[8,24,40,56])
+  }
+})
+
 test('saved grid is authoritative, honors unpainted slots, joins adjacent blocks and stops at missing cells',()=>{
   const block=(x,runs)=>({size:[4,4],pos:[x,0,-24],direction:[0,1],runs})
   const rows=[0,1,2,3].map(row=>[row,0,4])
