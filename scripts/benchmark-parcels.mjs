@@ -55,6 +55,7 @@ function summary(key,list){
   const sum=k=>list.reduce((n,r)=>n+r[k],0)
   const pct=k=>+(100*sum(k)/list.length).toFixed(1)
   return {key,sites:list.length,parcels:sum('parcels'),lots:sum('lots'),
+    splitParcels:sum('splitParcels'),mergedLots:sum('mergedLots'),
     coverage:pct('coverage'),outside:pct('outside'),overlap:pct('overlap'),divisions:pct('divisions'),
     street:sum('checkedM2')?+(100*sum('sameM2')/sum('checkedM2')).toFixed(1):null}
 }

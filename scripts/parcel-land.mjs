@@ -127,12 +127,19 @@ export function compareLand(site,parcels,lots){
   }
   const actual=total-a[0],generated=total-b[0]
   const bestA=new Float64Array(a.length),bestB=new Float64Array(b.length)
+  const lotsPerParcel=new Uint32Array(a.length),parcelsPerLot=new Uint32Array(b.length)
   let checked=0,same=0
   for(const [id,n] of pairs){
     const x=Math.floor(id/b.length),y=id%b.length
     const score=n/(a[x]+b[y]-n)
     bestA[x]=Math.max(bestA[x],score)
     bestB[y]=Math.max(bestB[y],score)
+    // Count substantial containment in each direction. Ignore overlaps below
+    // 8 square metres (32 cells), including slivers at a study window edge.
+    if(n>=32){
+      if(3*n>=2*b[y])lotsPerParcel[x]++
+      if(3*n>=2*a[x])parcelsPerLot[y]++
+    }
     const name=observed[x-1].name
     if(name&&(site.axis||site.sides.some(s=>normalize(s.name)===name))){
       checked+=n
@@ -141,7 +148,14 @@ export function compareLand(site,parcels,lots){
   }
   const weighted=(counts,scores)=>counts.reduce((sum,n,i)=>sum+n*scores[i],0)
   const ratio=(n,d)=>d?n/d:0
+  const multiple=counts=>{
+    const indices=[]
+    for(let i=1;i<counts.length;i++)if(counts[i]>=2)indices.push(i-1)
+    return indices
+  }
+  const split=multiple(lotsPerParcel),merged=multiple(parcelsPerLot)
   return {observed,stats:{id:site.id,parcels:observed.length,lots:lots.length,
+    splitParcels:split.length,mergedLots:merged.length,flags:{split,merged},
     landM2:actual/4,plannedM2:generated/4,sharedM2:common/4,checkedM2:checked/4,sameM2:same/4,
     coverage:ratio(common,actual),outside:ratio(generated-common,generated),
     overlap:ratio(common,actual+generated-common),

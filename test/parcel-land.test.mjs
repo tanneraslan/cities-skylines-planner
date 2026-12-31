@@ -17,13 +17,38 @@ test('covering the same land cannot hide merged or split properties',()=>{
   assert.equal(exact.divisions,1)
   assert.equal(exact.landM2,200)
   assert.equal(exact.alignment,null)
-  for(const s of [score(two,[site.points]),score(one,[half,other])]){
+  assert.deepEqual(exact.flags,{split:[],merged:[]})
+  const merged=score(two,[site.points]),split=score(one,[half,other])
+  assert.deepEqual(merged.flags,{split:[],merged:[0]})
+  assert.deepEqual(split.flags,{split:[0],merged:[]})
+  for(const s of [merged,split]){
     assert.equal(s.coverage,1)
     assert.equal(s.overlap,1)
     assert.equal(s.divisions,.5)
   }
   assert.equal(score(two,[]).divisions,0)
   assert.equal(score(two,[half]).coverage,.5)
+})
+
+test('equal counts can conceal a split and a merge on the same block',()=>{
+  const land=read([feature(half),feature(rect(10,0,15,10)),feature(rect(15,0,20,10))])
+  const lots=[rect(0,0,5,10),other,rect(5,0,10,10)].map(plot)
+  const {stats}=compareLand(site,land,lots)
+  assert.equal(stats.coverage,1)
+  assert.equal(stats.parcels,stats.lots)
+  assert.equal(stats.splitParcels,1)
+  assert.equal(stats.mergedLots,1)
+  assert.deepEqual(stats.flags,{split:[0],merged:[1]})
+})
+
+test('an offset lot or a clipped edge sliver does not signal consolidation',()=>{
+  const land=read([feature(half),feature(other)])
+  const shifted=compareLand(site,land,[plot(rect(5,0,15,10))]).stats
+  assert.deepEqual(shifted.flags,{split:[],merged:[]})
+  const edge=rect(19.5,0,30,10)
+  const clipped=read([feature(half),feature(edge)])
+  assert.equal(compareLand(site,clipped,[plot(site.points)]).stats.mergedLots,0)
+  assert.equal(compareLand(site,read([feature(site.points)]),[plot(half),plot(edge)]).stats.splitParcels,0)
 })
 
 test('stacked condos, rights of way and holes never count as additional properties',()=>{

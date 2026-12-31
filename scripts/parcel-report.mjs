@@ -14,19 +14,22 @@ const sites=[]
 for(const [key,run] of Object.entries(report)){
   if(!Object.hasOwn(sources,key)||run.source!==sources[key][0])throw Error('Unknown parcel source')
   for(const s of run.sites){
-    if(!s.map?.parcels)throw Error('Run the parcel benchmark with --maps')
+    if(!s.map?.parcels||!s.flags||(s.trial&&!s.trial.flags))throw Error('Re-run the parcel benchmark with --maps to include split and merge diagnostics')
     sites.push({...s,key})
   }
 }
 sites.sort((a,b)=>(b.coverage-b.divisions)-(a.coverage-a.divisions))
-function diagram(m,mode,id){
+function diagram(m,mode,id,flags){
   const [x,y,r,b]=extents(m.points)
   const view=[x-9,y-9,r-x+18,b-y+18].join(' ')
   const zone='<polygon points="'+coords(m.points)+'"/>'
   const line=(points,c,w)=>'<polyline fill="none" stroke="'+c+'" stroke-width="'+w+'" points="'+coords(points)+'"/>'
   const clip='site-'+id+'-'+mode
-  const property=m.parcels.map(rings=>'<path fill-rule="evenodd" d="'+rings.map(r=>'M'+coords(r)+'Z').join('')+'"/>').join('')
-  const plots=m.lots.map(l=>'<polygon points="'+coords(l.poly)+'"/>').join('')
+  const highlight=(panel,indices)=>new Set(mode===panel?indices:[])
+  const split=highlight('land',flags.split),merged=highlight('plan',flags.merged)
+  const flag=on=>on?' fill="#f29c77"':''
+  const property=m.parcels.map((rings,i)=>'<path'+flag(split.has(i))+' fill-rule="evenodd" d="'+rings.map(r=>'M'+coords(r)+'Z').join('')+'"/>').join('')
+  const plots=m.lots.map((l,i)=>'<polygon'+flag(merged.has(i))+' points="'+coords(l.poly)+'"/>').join('')
   const showLand=mode==='land',overlay=mode==='overlay'
   return '<svg viewBox="'+view+'" role="img" aria-label="'+({land:'Public parcel boundaries',plan:'Simulated full lots',overlay:'Real property lines over generated lots'})[mode]+'">'+
     '<defs><clipPath id="'+clip+'">'+zone+'</clipPath></defs><g fill="#ebe7dd">'+zone+'</g>'+
@@ -38,12 +41,12 @@ function diagram(m,mode,id){
 }
 function card(s,i,trial=false){
   const m=s.map
-  const label=(mode,name,stat,footer)=>'<figure><figcaption>'+name+'<b>'+stat+'</b></figcaption>'+diagram(m,mode,i)+'<footer>'+footer+'</footer></figure>'
+  const label=(mode,name,stat,footer)=>'<figure><figcaption>'+name+'<b>'+stat+'</b></figcaption>'+diagram(m,mode,i,s.flags)+'<footer>'+footer+'</footer></figure>'
   const area=n=>Math.round(n).toLocaleString('en-US')+' m²'
-  return '<article '+(trial?'hidden ':'')+'data-mode="'+(trial?'trial':'standard')+'" data-city="'+esc(s.key)+'" data-fill="'+s.coverage+'" data-fit="'+s.divisions+'">'+
+  return '<article '+(trial?'hidden ':'')+'data-mode="'+(trial?'trial':'standard')+'" data-city="'+esc(s.key)+'" data-fill="'+s.coverage+'" data-fit="'+s.divisions+'" data-split="'+s.splitParcels+'" data-merged="'+s.mergedLots+'">'+
     '<h2>'+esc(title(s.key))+' <small>'+esc(m.streets.slice(0,4).join(' / '))+'</small></h2><section>'+
-    label('land','Recorded land',s.parcels+' parcels',area(s.landM2)+' within study boundary')+
-    label('plan',trial?'8 m trial':'Planner',s.lots+' lots',area(s.plannedM2)+(s.alignment==null?'':' · '+pct(s.alignment)+' street match on checked land'))+
+    label('land','Recorded land',s.parcels+' parcels · '+s.splitParcels+' split',area(s.landM2)+' within study boundary')+
+    label('plan',trial?'8 m trial':'Planner',s.lots+' lots · '+s.mergedLots+' merged',area(s.plannedM2)+(s.alignment==null?'':' · '+pct(s.alignment)+' street match on checked land'))+
     label('overlay','Boundary overlay',pct(s.divisions)+' lot fit',pct(s.coverage)+' covered · '+pct(s.outside)+' of plan outside parcels')+'</section></article>'
 }
 const cities=Object.keys(report).map(k=>'<option value="'+esc(k)+'">'+esc(title(k))+'</option>').join('')
@@ -68,14 +71,16 @@ summary{cursor:pointer}a{color:#066c67}.key{display:inline-block;width:17px;bord
 <h1>How does the block divide?</h1>
 <p>Compare property boundaries with the full plots the planner assigns, including their yards. The first results show where a full block can hide a poor match to individual lots.</p>
 <p><i class="key" style="border-top:2px dashed #39304f"></i> Property line　<i class="key"></i> Planned front　<i class="key" style="border-top:10px solid #ebbd83"></i> Uncovered parcel land</p>
+<p><i class="key" style="border-top:10px solid #f29c77"></i> Coral highlights recorded parcels split across several lots on the left and planned lots combining several parcels in the middle.</p>
 <details><summary>How to read the atlas · Data sources</summary>
+<p>A split or merge requires at least two shapes each lying at least two thirds inside the same counterpart, with at least 8 m² of overlap each. This flags likely mismatches within the study boundary.</p>
 <p>Coverage measures parcel land inside planned lots. Lot fit measures how closely individual land units match. Each parcel and each planned lot is compared with its best counterpart using intersection over union, weighted by land area across both sets. Two equal parcels combined into one full lot score 100% for coverage and 50% for fit.</p>
 <p>Street match compares recorded and planned street names where available on overlapping land. It cannot verify entrances. The court samples include cropped pieces of lots and neighboring streets. Road widths are assumed. Tax parcels can differ from legal boundaries or buildable sites. These sketches are for simulation.</p>
 <p>The 8 m trial uses only one-cell-wide plots and splits long street fronts into batches of up to 12 plots. It is available for the three samples whose test collections include these narrower lots. It does not change the live planner.</p>
 <p>Public parcel layers · ${links}</p>
 <p>Streets © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · ODbL</p></details>
 <nav><select id="city" aria-label="City">${'<option value="">All areas</option>'+cities}</select>
-<select id="sort" aria-label="Sort sites"><option value="gap">Full blocks with mismatched divisions</option><option value="weak">Lowest lot fit</option><option value="best">Highest lot fit</option><option value="low">Least coverage</option></select>
+<select id="sort" aria-label="Sort sites"><option value="gap">Full blocks with mismatched divisions</option><option value="merged">Most lots merging parcels</option><option value="split">Most parcels split</option><option value="weak">Lowest lot fit</option><option value="best">Highest lot fit</option><option value="low">Least coverage</option></select>
 <label><input type="checkbox" id="trial"> 8 m trial</label>
 <span id="count"></span></nav>
 <main>${sites.map((s,i)=>card(s,i)).join('')}${trials.map((s,i)=>card(s,i+sites.length,true)).join('')}</main>
@@ -88,7 +93,7 @@ function update(){
  trial.disabled=!cards.some(el=>available(el)&&el.dataset.mode==='trial')
  if(trial.disabled)trial.checked=false
  const mode=trial.checked?'trial':'standard'
- const score=({dataset:d})=>({gap:d.fill-d.fit,weak:-d.fit,best:+d.fit,low:-d.fill})[order.value]
+ const score=({dataset:d})=>({gap:d.fill-d.fit,merged:+d.merged,split:+d.split,weak:-d.fit,best:+d.fit,low:-d.fill})[order.value]
  const visible=cards.filter(el=>available(el)&&el.dataset.mode===mode).sort((a,b)=>score(b)-score(a))
  for(const item of visible)item.hidden=false
  main.replaceChildren(...visible)
