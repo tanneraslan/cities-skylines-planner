@@ -207,9 +207,14 @@ function space(city,plan,p){
   const strip=[at(0,0),at(length,0),at(length,depth*CELL),at(0,depth*CELL)]
   const box=extents(strip),available=new Array(slots).fill(depth)
   const obstructions=new Set()
-  function reserve(points,label,curb=false){
+  // A reserved slot can indicate a side street (1), another obstruction
+  // (2), or both. Only an unambiguous crossing earns a corner preference.
+  const edges=new Uint8Array(slots)
+  function reserve(points,label,curb=false,street=false){
     if(!intersects(box,extents(points)))return
     const localPoly=curb?points.map(q=>curbPoint(local(q))):points.map(local)
+    const [a,d]=localPoly
+    const crossing=street&&Math.abs(d[1]-a[1])>Math.abs(d[0]-a[0])
     const [l,,r,b]=extents(localPoly)
     if(b<=EPS||r<=EPS||l>=length-EPS)return
     const poly=clip(clip(localPoly,1,0,1),0,length,-1)
@@ -217,7 +222,9 @@ function space(city,plan,p){
     for(let i=Math.max(0,Math.floor((l+EPS)/step));i<Math.min(slots,Math.ceil((r-EPS)/step));i++){
       const slice=clip(clip(poly,0,i*step,1),0,(i+1)*step,-1)
       if(!slice.length)continue
-      const cells=Math.max(0,Math.floor((Math.min(...slice.map(q=>q[1]))+EPS)/CELL))
+      const near=Math.min(...slice.map(q=>q[1]))
+      const cells=Math.max(0,Math.floor((near+EPS)/CELL))
+      if(!cells)edges[i]|=crossing&&near<=EPS?1:2
       if(cells<depth)blocked=true
       available[i]=Math.min(available[i],cells)
     }
@@ -236,15 +243,17 @@ function space(city,plan,p){
       if(s>=0&&s<length&&t>=0&&t<depth*CELL){
         const i=Math.floor(s/step)
         available[i]=Math.min(available[i],Math.floor(t/CELL))
+        if(t<CELL)edges[i]|=2
         obstructions.add('buildings with unknown footprints')
       }
     }
   }
   // The curb may enter a parcel even if its centreline misses the entire
   // block. Keep the same reservation when drawing directly or dragging.
-  for(const {points,kind} of networkClearance(city,plan,box))
-    reserve(points,kind==='roads'?'roads':'tracks',true)
-  return {available,obstructions:[...obstructions]}
+  for(const {points,kind,street} of networkClearance(city,plan,box))
+    reserve(points,kind==='roads'?'roads':'tracks',true,street)
+  const besideStreet=(start,end)=>edges[start-1]===1||edges[end]===1
+  return {available,besideStreet,obstructions:[...obstructions]}
 }
 
 // Work in street coordinates, including on the left side of an angled road.
@@ -364,7 +373,7 @@ function clearStarts(p,available,planes,ranked){
 
 // Keep a separate best path per cell and lot count. Forced transitions at
 // pinned offsets mean other widths can change freely on *both* sides.
-function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectanglesOnly=false){
+function arrange({ranked,p,available,zone,locked,mix,besideStreet},rejected=new Set(),rectanglesOnly=false){
   const groups=p.selectionOnly?[]:shortlist(ranked,p,mix)
   const prior=new Map(p.previous.map(l=>[l.offsetM,l.assetId]))
   const priorFamily=new Map()
@@ -417,7 +426,7 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
       if(tick+span*cell>limit||room[span]<back||rejected.has(slotKey(i,c)))continue
       const cost=zone.assess(i,c)
       if(!Number.isFinite(cost)||rectanglesOnly&&!reservation&&cost>0)continue
-      const end=!i||tick+span*cell===slots
+      const end=!i||tick+span*cell===slots||besideStreet(tick,tick+span*cell)
       const position=c.a.facets?.position
       const frontage=position==='corner'?(end?1:-2):position==='center'&&!end ? .5 : 0
       const coverage=Math.min(span*CELL,p.length-offset)
@@ -532,7 +541,7 @@ function prepare(city,plan,input,matches,canWarp){
     const penalty=(fixedFamilies.has(group)?4:neighbors.has(group)?2.5:0)+(c.a.facets?.access==='All'?2:0)
     return [{...c,hits,...cues,pinnedOnly,family:group,score:c.score+rowBonus-penalty-5*(c.hits.length-hits.length)-(cues.supports?0:4)}]
   }).sort((a,b)=>b.score-a.score)
-  const {available,obstructions}=space(city,plan,p)
+  const {available,obstructions,besideStreet}=space(city,plan,p)
   // Send the same limits used on drop to the map once per row. Merge
   // adjacent intervals so long, unobstructed streets need no cell arrays.
   const reserved=[]
@@ -545,7 +554,7 @@ function prepare(city,plan,input,matches,canWarp){
   const placement={origin:p.at(0,0),along:p.along,back:p.back,planes:zone.planes,reserved}
   const ranked=varied(choices,p.variant)
   const locked=reservations(ranked,eligible,p,mix)
-  return {p,city,plan,matches:eligible,zone,placement,fits,ranked,locked,available,obstructions,mix,manualOnly:matches.length-eligible.length}
+  return {p,city,plan,matches:eligible,zone,placement,fits,ranked,locked,available,besideStreet,obstructions,mix,manualOnly:matches.length-eligible.length}
 }
 
 function whyOpen({p,fits,matches,available,obstructions,manualOnly,mix}){
@@ -646,7 +655,8 @@ function assemble(context,row,fit=null){
     if(site?.frontage?.distanceM==null)notes.push('No saved road within 64 m in front.')
     const access=a.facets?.access
     if(access&&access!=='Front')notes.push('Check street access · '+access.replace(/([a-z])([A-Z])/g,'$1 $2')+'.')
-    else if(a.facets?.position==='corner'&&offset>EPS&&offset+span*CELL<p.length-EPS)
+    else if(a.facets?.position==='corner'&&offset>EPS&&offset+span*CELL<p.length-EPS&&
+        (pose||!context.besideStreet(offset/p.step,(offset+span*CELL)/p.step)))
       notes.push('Interior lot. Check corner access.')
     if(a.nameCollision||a.saveEvidence?.status==='conflicting')notes.push('Ambiguous asset name. Verify the package.')
     if(choice.repeats.length||row.some((l,i)=>(alternative?i!==index:i<index)&&l.choice.family===choice.family))notes.push('Design repeated.')

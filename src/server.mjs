@@ -179,6 +179,7 @@ export function makeServer(workspace=openWorkspace(),watch=null){
         const q=url.searchParams
         const result=await readBuildingPreview({packageId:q.get('id'),version:q.get('version'),assetId:q.get('assetId')})
         if(!result)return ok({source:'unavailable'})
+        if(result.source==='study')res.setHeader('X-Planner-Preview','study')
         return result.image?ok(result.image.bytes,result.image.mimeType):ok({source:'cover'})
       }
       if(path==='/api/cover'){

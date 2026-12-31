@@ -5,7 +5,11 @@ export async function api(path,body){
   if(!r.ok)throw Error((await r.json()).error)
   const type=r.headers.get('Content-Type')||''
   if(type.includes('json'))return r.json()
-  if(type.startsWith('image/'))return r.blob()
+  if(type.startsWith('image/')){
+    if(path.startsWith('building-preview?')&&r.headers.get('X-Planner-Preview')==='study')
+      return {source:'study',image:await r.blob()}
+    return r.blob()
+  }
   return r.arrayBuffer()
 }
 export function saveFile(name,blob){

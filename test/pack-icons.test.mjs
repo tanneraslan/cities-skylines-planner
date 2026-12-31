@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {crc32,deflateRawSync} from 'node:zlib'
 import {png} from '../src/png.mjs'
-import {readPackIcon} from '../tools/inventory/index.mjs'
+import {readBuildingPreview,readPackIcon} from '../tools/inventory/index.mjs'
+import {buildingAssets} from '../tools/inventory/prefabs.mjs'
 
 function archive(rows){
   const local=[],directory=[]
@@ -32,12 +33,13 @@ const uri='assetdb://Global/'+cid
 const image=Buffer.from(png(1,1,Buffer.from([0,128,255,255])),'base64')
 const text=(active=true,url=uri)=>JSON.stringify({$type:'0|Game.Prefabs.AssetPackPrefab, Game',name:'Sample',active:true,
   components:{$rcontent:[{$type:'1|Game.Prefabs.UIObject, Game',active,m_Icon:url}]}})
-function binary(enabled){
+function binary(enabled,root='AssetPackPrefab',nested=false){
   const str=s=>Buffer.concat([Buffer.from([1,s.length,0,0,0]),Buffer.from(s,'utf16le')])
   const type=s=>Buffer.concat([Buffer.from([2,47,0,0,0,0]),str('Game.Prefabs.'+s+', Game'),Buffer.alloc(4)])
   const active=on=>Buffer.concat([Buffer.from([43]),str('active'),Buffer.from([Number(on)])])
-  return Buffer.concat([type('AssetPackPrefab'),Buffer.from([39]),str('name'),str('Sample'),active(true),
-    Buffer.from([1]),str('components'),type('UIObject'),active(enabled),Buffer.from([39]),str('m_Icon'),str(uri)])
+  return Buffer.concat([type(root),Buffer.from([39]),str('name'),str('Sample'),active(true),
+    Buffer.from([1]),str('components'),type('UIObject'),active(enabled),
+    ...(nested?[type('OtherComponent'),active(true)]:[]),Buffer.from([39]),str('m_Icon'),str(uri)])
 }
 async function fixture(t){
   const gameRoot=await mkdtemp(join(tmpdir(),'planner-pack-test-'))
@@ -51,8 +53,23 @@ async function fixture(t){
   const put=(data,extra=[],bytes=image)=>writeFile(join(dir,'example.cok'),archive([
     ['Sample.Prefab',data],['Artwork.png.cid',cid],['Artwork.png',bytes],...extra]))
   const get=(version='4')=>readPackIcon({id:'pdx_mods:31',version,gameRoot})
-  return {put,get,enable}
+  return {put,get,enable,dir,gameRoot}
 }
+test('binary building icons require a unique active UI component on the exact member',async t=>{
+  const {put,dir,gameRoot}=await fixture(t)
+  const packageId='pdx_mods:31',file='example.cok'
+  const make=(enabled,nested)=>binary(enabled,'BuildingPrefab',nested)
+  await put(make(true))
+  const {assets:[asset]}=await buildingAssets(join(dir,file),packageId,file)
+  const get=()=>readBuildingPreview({gameRoot,packageId,version:'4',assetId:asset.id})
+  assert.deepEqual((await get()).image.bytes,image)
+  await put(make(false))
+  assert.equal((await get()).image,null)
+  await put(make(true,true))
+  assert.equal((await get()).image,null)
+  await put(make(true),[['Ambiguous.png.cid',cid]])
+  assert.equal((await get()).image,null)
+})
 test('pack artwork follows active text and binary icon references on the enabled version',async t=>{
   const {put,get,enable}=await fixture(t)
   for(const data of [text(),binary(true)]){

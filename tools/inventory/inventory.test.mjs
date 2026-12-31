@@ -77,7 +77,7 @@ function zip(members,zip64=false) {
 }
 const textAsset=JSON.stringify({$type:'0|Game.Prefabs.BuildingPrefab, Game',name:'Foundry',components:[{name:'Ignore'}],m_LotWidth:6,m_LotDepth:8});
 test('model follows exact package and content IDs, transforms the vertices and rejects ambiguous or broken data',async t=>{
-  const {put,scan,shape}=await setup(t,[member('1')],[item('1')])
+  const {put,scan,shape,picture}=await setup(t,[member('1')],[item('1')])
   await MeshoptEncoder.ready
   const pos=new Float32Array([1,0,2, 3,4,7, 1,4,9])
   const idx=new Uint32Array([0,1,2])
@@ -99,6 +99,18 @@ test('model follows exact package and content IDs, transforms the vertices and r
   const ref={packageId:p.id,version:p.version,assetId:p.assets[0].id}
   const model=await shape(ref)
   assert.deepEqual([...model.parts[0].positions],[0,2,1,-2,6,-4,0,6,-6])
+  const study=await picture(ref)
+  assert.equal(study.source,'study')
+  assert.equal(study.image.mimeType,'image/png')
+  assert.equal(study.image.bytes.readUInt32BE(16),176)
+  assert.equal(await picture({...ref,version:'2'}),null)
+  const icon=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+  const cid='1'.repeat(32)
+  const ui={$type:'Game.Prefabs.UIObject, Game',active:true,m_Icon:'assetdb://global/'+cid}
+  const original=JSON.stringify({...JSON.parse(building),components:{$rcontent:[ui]}})
+  await put('1_1','example.cok',zip([['foundry.Prefab',original],...entries.slice(1),['mesh.Geometry',raw,8],
+    ['art.png',icon],['art.png.cid',cid]]))
+  assert.deepEqual((await picture(ref)).image.bytes,icon)
   const packed=zip([...entries,['mesh.Geometry',raw,8],['unused.VTTexture','compressed',8]])
   // Simulate a large declared optional tile without allocating or extracting it.
   packed.writeUInt32LE(16*1024**2,packed.lastIndexOf(Buffer.from('unused.VTTexture'))-46+24)
@@ -107,6 +119,7 @@ test('model follows exact package and content IDs, transforms the vertices and r
   assert.equal(await shape({...ref,version:'2'}),null)
   await write(raw,[['duplicate.Geometry.cid',two]])
   assert.equal(await shape(ref),null)
+  assert.equal((await picture(ref)).image,null)
   await write(raw.subarray(0,-1))
   assert.equal(await shape(ref),null)
   const big=Buffer.from(raw);big.writeUInt32LE(0xffffffff,86)

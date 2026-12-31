@@ -59,6 +59,7 @@ test('vanilla study cards sample local materials and keep antialiased edges tran
   const tile=new Uint8Array(128*128*4)
   for(let i=0;i<128*128;i++)tile.set(i%128<64?[210,20,25,255]:[15,20,220,255],4*i)
   const study=studyThumbnail({building,parts:[{positions,indices,uv,tile}]})
+  assert.equal(studyThumbnail({building,parts:[{positions,indices:Uint32Array.of(0,4,4)}]}),null)
   assert.equal(study.mimeType,'image/png')
   assert.equal(study.bytes.readUInt32BE(16),176)
   assert.equal(study.bytes.readUInt32BE(20),152)

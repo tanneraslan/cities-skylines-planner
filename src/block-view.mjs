@@ -184,6 +184,7 @@ export function studyThumbnail(data){
       [.86*light,.87*light,.85*light],false,tile,light)
   })
   const image=Buffer.alloc(W*H)
+  let visible=false
   for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2){
     const out=y*W+2*x
     let red=0,green=0,blue=0,n=0
@@ -193,9 +194,10 @@ export function studyThumbnail(data){
       red+=buf[4*q];green+=buf[4*q+1];blue+=buf[4*q+2];n++
     }
     if(!n)continue
+    visible=true
     // Average only covered samples for straight-alpha PNG output.
     image[out]=Math.round(red/n);image[out+1]=Math.round(green/n)
     image[out+2]=Math.round(blue/n);image[out+3]=Math.round(n*255/4)
   }
-  return {mimeType:'image/png',bytes:Buffer.from(png(W/2,H/2,image),'base64')}
+  return visible?{mimeType:'image/png',bytes:Buffer.from(png(W/2,H/2,image),'base64')}:null
 }

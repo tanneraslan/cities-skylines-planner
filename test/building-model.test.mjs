@@ -78,6 +78,28 @@ test('proposed front follows a rotated lot without resizing or mirroring',()=>{
   assert.deepEqual(turn([3,1,-4],0),[6,13,31])
 })
 
+test('a sloping foundation only contributes its above-grade section to the projected roof',async()=>{
+  // The full rectangle spans the lot. Its first half is below the 10 cm
+  // projection plane. Both triangulations cross that plane.
+  const positions=Float32Array.of(-8,-.9,8, 8,-.9,8, 8,1.1,-8, -8,1.1,-8)
+  const rearWing={positions:Float32Array.of(-8,9,-8,8,9,-8,8,9,-4,-8,9,-4),indices:Uint32Array.of(0,1,2,0,2,3)}
+  const roof=indices=>({...model,parts:[{positions,indices:Uint32Array.from(indices)},rearWing]})
+  const slope=roof([0,1,2,0,2,3])
+  const {mask,n,percent}=roofMask(slope)
+  assert.equal(percent,50)
+  assert.ok(mask.subarray(0,n*n/2).every(v=>v===0))
+  assert.ok(mask.subarray(n*n/2).every(v=>v===1))
+  assert.deepEqual(roofMask(roof([3,2,1,3,1,0])).mask,mask)
+  const view=await blockView([lot],async()=>slope)
+  assert.equal(view.details[0].geometry.projectedLotPercent,50)
+})
+
+test('vertical facade triangles do not exhaust the mask budget before a roof arrives',()=>{
+  const positions=Float32Array.of(-8,0,8, -8,0,-8, -8,9,-8)
+  const indices=Uint32Array.from({length:12501*3},(_,i)=>i%3)
+  assert.equal(roofMask({...model,parts:[{positions,indices},...model.parts]})?.percent,75)
+})
+
 test('MCP picture reports street order, leaves unknown models open and contains no mesh arrays',async()=>{
   const missing={...lot,center:[26,10],item:{assetRef:{...ref,assetId:'missing'}}}
   const result=await blockView([lot,missing],async r=>r===ref?model:null)

@@ -237,13 +237,15 @@ function* routes(city,plan){
 function readRoads(city,plan,site,occupied,clearanceOnly=false){
   const titles=new Map(),rows=[]
   const short=new Set(),joins=new Map()
-  if(!clearanceOnly)for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
+  for(const title of plan.networkTitles??[])for(const id of title.segmentIds??[])titles.set(id,title)
   const box=pad(site.bounds,40),nearby=pad(box,160),arms=[]
-  const add=(points,kind)=>{
-    occupied.push(barrier(points,kind))
+  const add=(points,kind,street=false)=>{
+    const item=barrier(points,kind)
+    if(street)item.street=true
+    occupied.push(item)
     if(occupied.length>5000)throw Error('Choose a smaller area to inspect individual frontages.')
   }
-  function reserve(curve,kind,half,emit,flush){
+  function reserve(curve,kind,half,{emit,flush,street=false}={}){
     let previous
     chords(curve,(f,bend)=>{
       const width=half+bend
@@ -251,7 +253,7 @@ function readRoads(city,plan,site,occupied,clearanceOnly=false){
         previous=null;flush?.();return
       }
       const strip=[f.at(0,-width),f.at(f.length,-width),f.at(f.length,width),f.at(0,width)]
-      add(strip,kind)
+      add(strip,kind,street)
       // Adjacent chords leave a wedge on the outside of a bend.
       if(previous){
         for(const [i,j] of [[1,0],[2,3]])if(distance(previous[i],strip[j])>.001)
@@ -265,7 +267,6 @@ function readRoads(city,plan,site,occupied,clearanceOnly=false){
     if(!intersects(nearby,bounds))continue
     if(e.nodes?.length)arms.push(e)
     if(!intersects(box,bounds))continue
-    if(clearanceOnly){reserve(curve,e.kind,width);continue}
     const title=titles.get(key)
     const elevated=!planned&&city.heights&&city.terrain&&[0,3].every(k=>{
       const h=sample(city,'terrain',...curve[k])
@@ -273,6 +274,7 @@ function readRoads(city,plan,site,occupied,clearanceOnly=false){
     })
     const through=e.kind==='rails'||elevated||/highway|motorway|freeway|ramp|bridge|tunnel/i.test(e.prefab)||
       ['mainline','ramp'].includes(title?.role)
+    if(clearanceOnly){reserve(curve,e.kind,width,{street:!through});continue}
     const fields={name:planned?.name||title?.title||e.prefab||'Road',source:'road',segmentId:key}
     const ends=[curve[0],curve[3]],length=distance(...ends)
     const nodes=Array.isArray(e.nodes)?e.nodes:[]
@@ -291,7 +293,7 @@ function readRoads(city,plan,site,occupied,clearanceOnly=false){
           {...frame(f.at(f.length,-width),f.at(0,-width)),...fields})
       pieces=[]
     }
-    reserve(curve,e.kind,width,through?null:p=>pieces.push(p),flush)
+    reserve(curve,e.kind,width,{emit:through?null:p=>pieces.push(p),flush})
     if(piece&&pieces.length&&distance(pieces[0].f.start,ends[0])<EPS&&distance(pieces.at(-1).f.end,ends[1])<EPS){
       piece.parts=pieces.map(p=>({...p,fields}))
       short.add(piece)

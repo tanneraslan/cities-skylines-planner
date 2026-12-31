@@ -142,26 +142,41 @@ export function roofMask(model){
   const {width,depth}=model.building.lotCells
   const n=160,mask=new Uint8Array(n*n)
   const sx=n/(8*width),sy=n/(8*depth)
+  // Clipping a triangle against a horizontal plane leaves at most a quad.
+  const xs=new Float64Array(4),ys=new Float64Array(4),cut=.1
   let budget=2000000
   for(const {positions:p,indices} of model.parts){
     for(let j=0;j<indices.length;j+=3){
       const a=3*indices[j],b=3*indices[j+1],c=3*indices[j+2]
-      if(Math.max(p[a+1],p[b+1],p[c+1])<.1)continue
-      const ax=n/2+sx*p[a],ay=n/2-sy*p[a+2]
-      const bx=n/2+sx*p[b],by=n/2-sy*p[b+2]
-      const cx=n/2+sx*p[c],cy=n/2-sy*p[c+2]
-      const lo=Math.max(0,Math.ceil(Math.min(ay,by,cy)-.5))
-      const hi=Math.min(n,Math.ceil(Math.max(ay,by,cy)-.5))
+      if(Math.max(p[a+1],p[b+1],p[c+1])<cut)continue
+      // A vertical wall covers no pixels from above. Avoid scanning its
+      // entire height in the image for every repeated panel of a tower.
+      if((p[b]-p[a])*(p[c+2]-p[a+2])===(p[c]-p[a])*(p[b+2]-p[a+2]))continue
+      let count=0
+      for(let k=0,prev=c;k<3;k++){
+        const i=3*indices[j+k],above=p[i+1]>=cut
+        if(above!==(p[prev+1]>=cut)){
+          const t=(cut-p[prev+1])/(p[i+1]-p[prev+1])
+          xs[count]=n/2+sx*(p[prev]+t*(p[i]-p[prev]))
+          ys[count++]=n/2-sy*(p[prev+2]+t*(p[i+2]-p[prev+2]))
+        }
+        if(above){
+          xs[count]=n/2+sx*p[i]
+          ys[count++]=n/2-sy*p[i+2]
+        }
+        prev=i
+      }
+      const lo=Math.max(0,Math.ceil(Math.min(ys[0],ys[1],ys[2],ys[count-1])-.5))
+      const hi=Math.min(n,Math.ceil(Math.max(ys[0],ys[1],ys[2],ys[count-1])-.5))
       for(let y=lo;y<hi;y++){
         if(--budget<0)return null
         const v=y+.5
         let left=Infinity,right=-Infinity
-        function edge(u,h,x,k){
-          if((v<h)===(v<k))return
-          const t=u+(x-u)*(v-h)/(k-h)
+        for(let k=0,i=count-1;k<count;i=k++){
+          if((v<ys[i])===(v<ys[k]))continue
+          const t=xs[i]+(xs[k]-xs[i])*(v-ys[i])/(ys[k]-ys[i])
           left=Math.min(left,t);right=Math.max(right,t)
         }
-        edge(ax,ay,bx,by);edge(bx,by,cx,cy);edge(cx,cy,ax,ay)
         const start=Math.max(0,Math.ceil(left-.5)),end=Math.min(n,Math.ceil(right-.5))
         if(end>start)mask.fill(1,y*n+start,y*n+end)
       }

@@ -21,13 +21,15 @@ export function previewCache(request,limit=20){
       cache.delete(old)
       if(v.url)releaseImageURL(v.url)
     }
-    entry.pending=Promise.resolve().then(()=>cache.get(key)===entry?load():null).then(blob=>{
+    entry.pending=Promise.resolve().then(()=>cache.get(key)===entry?load():null).then(result=>{
       if(cache.get(key)!==entry)return null
+      const study=result?.source==='study'
+      const blob=study?result.image:result
       if(blob instanceof Blob&&['image/png','image/jpeg'].includes(blob.type)){
         entry.url=createImageURL(blob)
-        return entry.url
+        return {url:entry.url,study}
       }
-      return blob?.source==='cover'?'cover':null
+      return result?.source==='cover'?'cover':null
     }).catch(()=>{if(cache.get(key)===entry)cache.delete(key);return null})
     return entry.pending
   }
@@ -35,21 +37,21 @@ export function previewCache(request,limit=20){
     const current=generation
     const pair=new URLSearchParams({id:ref.packageId,version:ref.version}).toString()
     if(ref.coverOnly){
-      const url=await get(pair,()=>request('cover?'+pair))
-      return current===generation&&url&&url!=='cover'?{url,label:'Package cover'}:null
+      const cover=await get(pair,()=>request('cover?'+pair))
+      return current===generation&&cover?.url?{url:cover.url,label:'Package cover'}:null
     }
     if(ref.packIcon){
-      const url=await get('pack:'+pair,()=>request('pack-icon?'+pair))
+      const pack=await get('pack:'+pair,()=>request('pack-icon?'+pair))
       if(current!==generation)return null
-      if(url&&url!=='cover')return {url,label:'Pack image'}
+      if(pack?.url)return {url:pack.url,label:'Pack image'}
       if(!ref.assetId)return null
     }
     const key=pair+'&assetId='+encodeURIComponent(ref.assetId)
     const result=await get(key,()=>request('building-preview?'+key))
     if(current!==generation||!result)return null
-    if(result!=='cover')return {url:result,label:ref.packageId==='cs2:game'?'3D study':'Building preview'}
-    const url=await get(pair,()=>request('cover?'+pair))
-    return current===generation&&url&&url!=='cover'?{url,label:'Package cover'}:null
+    if(result!=='cover')return {url:result.url,label:result.study||ref.packageId==='cs2:game'?'3D study':'Building preview'}
+    const cover=await get(pair,()=>request('cover?'+pair))
+    return current===generation&&cover?.url?{url:cover.url,label:'Package cover'}:null
   }
   return {resolve,clear}
 }

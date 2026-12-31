@@ -175,9 +175,14 @@ async function iconFor(entries,load,id,archive,assetId,stamp){
   const raw=await load(matches[0],MAX_COMPRESSED_PREFAB)
   const building=readBuildingHeader(raw.subarray(0,SAMPLE),raw.subarray(-SAMPLE))
   if(!building)return null
-  const fallback={building,image:null}
-  if(building.encoding!=='text')return fallback
+  const fallback={building,image:null,hasMeshes:raw.includes(building.encoding==='binary'?binaryTag('m_Meshes'):Buffer.from('"m_Meshes"'))}
   try{
+    if(building.encoding==='binary'){
+      const cid=binaryIcon(raw,'BuildingPrefab')
+      if(cid)fallback.image=await linkedImage(entries,load,stamp,cid)
+      return fallback
+    }
+    if(building.encoding!=='text')return fallback
     // CS II's text notation includes scalar references before quoted values.
     const root=JSON.parse(raw.toString('utf8').trimStart().replace(/([:,\[]\s*)\$fstrref:(?=")/g,'$1'))
     if(!/^(?:\d+\|)?Game\.Prefabs\.BuildingPrefab, Game$/.test(root.$type))return fallback
@@ -185,7 +190,8 @@ async function iconFor(entries,load,id,archive,assetId,stamp){
     const ui=components?.filter(c=>c?.active===true&&/^(?:\d+\|)?Game\.Prefabs\.UIObject, Game$/.test(c.$type))
     const cid=ui?.length===1&&/^assetdb:\/\/global\/([0-9a-f]{32})$/i.exec(ui[0].m_Icon)?.[1]
     if(!cid)return fallback
-    return {building,image:await linkedImage(entries,load,stamp,cid)}
+    fallback.image=await linkedImage(entries,load,stamp,cid)
+    return fallback
   }catch{return fallback}
 }
 
@@ -198,19 +204,24 @@ function packReference(raw){
     const ui=root.components?.$rcontent?.filter(c=>c?.active===true&&/^(?:\d+\|)?Game\.Prefabs\.UIObject, Game$/.test(c.$type))
     return ui?.length===1&&iconId(ui[0].m_Icon)
   }
-  // Binary regional packs use tagged UTF-16 strings. Require the active
+  return binaryIcon(raw,'AssetPackPrefab')
+}
+function binaryIcon(raw,rootType){
+  // Binary prefabs use tagged UTF-16 strings. Require the active
   // component itself to own the icon, never a loose URL in other metadata.
   const tag=(kind,key)=>Buffer.concat([Buffer.from([kind,1,key.length,0,0,0]),binaryTag(key)])
   const active=tag(0x2b,'active'),components=tag(1,'components')
   const root=raw.indexOf(active),list=raw.indexOf(components)
   const type=binaryTag('Game.Prefabs.UIObject, Game'),ui=raw.indexOf(type)
-  if(raw[1]!==47||raw.toString('utf16le',11,11+2*raw.readUInt32LE(7))!=='Game.Prefabs.AssetPackPrefab, Game'||
+  if(raw[1]!==47||raw.toString('utf16le',11,11+2*raw.readUInt32LE(7))!=='Game.Prefabs.'+rootType+', Game'||
      root<0||raw[root+active.length]!==1||list<=root||ui<=list||raw.lastIndexOf(type)!==ui||
      raw[ui-11]!==2||raw[ui-10]!==47||raw[ui-5]!==1||raw.readUInt32LE(ui-4)!==type.length/2)return
   const body=raw.subarray(ui+type.length)
   const enabled=body.indexOf(active),icon=tag(0x27,'m_Icon'),at=body.indexOf(icon)
-  if(enabled<0||body[enabled+active.length]!==1||at<=enabled||body.lastIndexOf(icon)!==at||
-     body.subarray(0,at).includes(binaryTag('Game.Prefabs.'))||body.subarray(0,at).includes(Buffer.from([2,47])))return
+  if(enabled<4||body[enabled+active.length]!==1||at<=enabled||body.lastIndexOf(icon)!==at||
+     body.subarray(4,at).includes(binaryTag('Game.Prefabs.'))||
+     body.subarray(4,at).includes(Buffer.from([2,47]))||body.subarray(4,at).includes(Buffer.from([2,48]))||
+     body.subarray(enabled+active.length,at).includes(active))return
   const start=at+icon.length
   if(body[start]!==1||body.readUInt32LE(start+1)!==49)return
   return iconId(body.toString('utf16le',start+5,start+103))

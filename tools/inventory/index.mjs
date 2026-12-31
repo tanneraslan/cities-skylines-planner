@@ -121,16 +121,26 @@ export async function inventoryStamp(gameRoot){
 }
 
 export async function readBuildingPreview(options){
-  if(options?.packageId!=='cs2:game')return buildingResource(options,false)
+  const vanilla=options?.packageId==='cs2:game'
+  const resource=vanilla?null:await buildingResource(options,false)
+  const member=resource?{building:resource.building,image:resource.image}:null
+  // Only an independently verified pack member can fall back to its own
+  // geometry. Keep creator artwork first and package covers last.
+  if(!vanilla&&(!resource?.hasMeshes||member.image||!member.building.lotCells))return member
   // Use the same linked LOD and bounded 128 px material pages as the
   // whole-block view. Missing materials still produce a neutral study.
-  const model=await readBuildingModel({...options,detail:'area'})
-  if(!model)return null
   try{
+    const model=await readBuildingModel({...options,detail:'area'})
+    if(!model)return member
+    if(member){
+      const {name,lotCells}=member.building
+      if(model.building.name!==name||model.building.lotCells.width!==lotCells.width||
+        model.building.lotCells.depth!==lotCells.depth)return null
+    }
     const {studyThumbnail}=await import('../../src/block-view.mjs')
     const image=studyThumbnail(model)
-    return image?{building:model.building,image}:null
-  }catch{return null}
+    return image?{building:model.building,image,source:'study'}:member
+  }catch{return member}
 }
 export const readBuildingModel=async options=>{
   if(options?.packageId!=='cs2:game')return buildingResource(options,true)

@@ -14,6 +14,32 @@ const building=(i,width=4,depth=4,name='Mill '+i)=>({
   lotCells:{width,depth}
 })
 const match=building(1)
+test('a side street inside a frontage creates two more corner opportunities without touching reserved space',()=>{
+  const pool=Array.from({length:12},(_,i)=>({...building(i+1,2,2,'Shop '+(i+1)),facets:{position:i<6?'center':'corner'}}))
+  const street={kind:'roads',width:16,pts:[-48,-16,16,48].flatMap(z=>[56,0,z])}
+  const run=(e,extra={},tags=[])=>planBlock({...city,network:[e]},{...plan,networkTitles:tags},
+    {...opts,end:[112,0],...extra},pool)
+  const positions=r=>r.lots.map(l=>l.facets.position)
+  for(const side of ['right','left']){
+    const row=run(street,{side})
+    assert.deepEqual(row.lots.map(l=>l.offsetM),[0,16,32,64,80,96])
+    assert.deepEqual(positions(row),['corner','center','corner','corner','center','corner'])
+    assert.ok(row.lots.every(l=>!l.warnings.some(w=>w.includes('Interior lot'))))
+    const kept=run(street,{side,pinned:[{offsetM:32,assetId:pool[0].assetId}],
+      locks:[{offsetM:64,assetId:pool[1].assetId,fields:['frontage']}]})
+    assert.equal(kept.lots[2].assetId,pool[0].assetId)
+    assert.equal(kept.lots[3].facets.position,'center')
+  }
+  const simple=['corner','center','center','center','center','corner']
+  assert.deepEqual(positions(run({...street,kind:'rails'})),simple)
+  assert.deepEqual(positions(run({...street,prefab:'Highway Ramp'})),simple)
+  assert.deepEqual(positions(run({...street,pts:street.pts.map((v,i)=>i%3===1?12:v)})),simple)
+  assert.deepEqual(positions(run(street,{},[{role:'mainline',segmentIds:['base-0']}])),simple)
+  // An unconnected driveway near the rear of the first cell has no corner.
+  assert.deepEqual(positions(run({...street,pts:[-2,-16,-32,-48].flatMap(z=>[56,0,z])})),simple)
+  const crossed=planBlock({...city,network:[street,{...street,kind:'rails'}]},plan,{...opts,end:[112,0]},pool)
+  assert.deepEqual(positions(crossed),simple)
+})
 test('a floor limit needs a specific count in the prefab name',()=>{
   const r=planBlock(city,plan,{...opts,maxFloors:5},
     ['Mill 6-storey','Lofts L1','Office 2-6 Floors','Brick Podium Apartments 5 Storey'].map((name,i)=>building(i,4,4,name)))
