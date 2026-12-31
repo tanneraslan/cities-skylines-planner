@@ -10,22 +10,71 @@ export function modelKey(ref){
     ref.lotCells?.width,ref.lotCells?.depth])
 }
 
+// Cut a triangle at ground level instead of flattening a buried vertex
+// onto the street. A triangle can become a quad, with the same material
+// sampled at the intersection. Callers reuse one buffer per mesh part.
+function gradeCut(part,a,b,c,out){
+  const {positions:p,uv}=part
+  let n=0
+  for(let k=0,prev=c;k<3;k++){
+    const i=k===0?a:k===1?b:c
+    const y=p[i+1],h=p[prev+1]
+    if(y<0&&h>0||y>0&&h<0){
+      const t=h/(h-y)
+      out.positions[3*n]=p[prev]+t*(p[i]-p[prev])
+      out.positions[3*n+1]=0
+      out.positions[3*n+2]=p[prev+2]+t*(p[i+2]-p[prev+2])
+      if(out.uv){
+        const u=prev/3*2,v=i/3*2
+        out.uv[2*n]=uv[u]+t*(uv[v]-uv[u])
+        out.uv[2*n+1]=uv[u+1]+t*(uv[v+1]-uv[u+1])
+      }
+      n++
+    }
+    if(y>=0){
+      out.positions[3*n]=p[i]
+      out.positions[3*n+1]=y
+      out.positions[3*n+2]=p[i+2]
+      if(out.uv){
+        out.uv[2*n]=uv[i/3*2]
+        out.uv[2*n+1]=uv[i/3*2+1]
+      }
+      n++
+    }
+    prev=i
+  }
+  return n
+}
+
 export function modelInfo({building,parts}){
   if(!validLot(building.lotCells))throw Error('Invalid lot size')
   const {width,depth}=building.lotCells
   let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity,height=0,triangles=0
-  for(const {indices,positions:p,tile,uv} of parts){
+  const cut={positions:new Float32Array(12)}
+  for(const part of parts){
+    const {indices,positions:p,tile,uv}=part
     if(!triple(indices.length)||!triple(p.length))throw Error('Incomplete triangles')
     if(tile&&(!(uv instanceof Float32Array)||uv.length!==p.length/3*2||!uv.every(Number.isFinite)))
       throw Error('Invalid texture coordinates')
     triangles+=indices.length/3
-    for(const j of indices){
-      const i=j*3
-      if(!Number.isFinite(p[i])||!Number.isFinite(p[i+1])||!Number.isFinite(p[i+2]))
-        throw Error('Invalid building vertex')
-      if(p[i+1]<-.01)continue
-      x0=Math.min(x0,p[i]);x1=Math.max(x1,p[i]);height=Math.max(height,p[i+1])
-      z0=Math.min(z0,p[i+2]);z1=Math.max(z1,p[i+2])
+    for(let j=0;j<indices.length;j+=3){
+      const a=3*indices[j],b=3*indices[j+1],c=3*indices[j+2]
+      for(let k=0;k<3;k++){
+        const i=3*indices[j+k]
+        if(!Number.isFinite(p[i])||!Number.isFinite(p[i+1])||!Number.isFinite(p[i+2]))
+          throw Error('Invalid building vertex')
+      }
+      const clipped=Math.min(p[a+1],p[b+1],p[c+1])<0
+      const n=clipped?gradeCut(part,a,b,c,cut):3
+      if(n<3)continue
+      // Keep the source work budget, plus any additional rendered faces.
+      if(n===4)triangles++
+      const points=clipped?cut.positions:p
+      for(let k=0;k<n;k++){
+        const i=3*(clipped?k:indices[j+k])
+        x0=Math.min(x0,points[i]);x1=Math.max(x1,points[i]);height=Math.max(height,points[i+1])
+        z0=Math.min(z0,points[i+2]);z1=Math.max(z1,points[i+2])
+      }
     }
   }
   if(height<.1||x1<=x0||z1<=z0)throw Error('No building volume')
@@ -116,6 +165,7 @@ export function modelFaces(model,visit){
   for(const ch of model.building?.name??'')index=(Math.imul(index,31)+ch.codePointAt(0))>>>0
   for(const [k,part] of model.parts.entries()){
     const {indices,positions:p}=part
+    let cut
     const base=k?finishes[Math.min(1,k-1)]:clay[index%clay.length]
     for(let j=0;j<indices.length;j+=3){
       const a=indices[j]*3,b=indices[j+1]*3,c=indices[j+2]*3
@@ -127,7 +177,15 @@ export function modelFaces(model,visit){
       const light=.46+.54*Math.max(0,(.48*x+.72*y+.5*z)/len)
       const tone=k===0&&Math.abs(y)>.8*len?(p[a+1]>model.info.heightM-.45?[1,.96,.85]:[.48,.55,.58]):base
       const lit=.58+.51*Math.max(0,(.48*x+.72*y+.5*z)/len)
-      visit(p,a,b,c,[tone[0]*light,tone[1]*light,tone[2]*light],part,lit)
+      const color=[tone[0]*light,tone[1]*light,tone[2]*light]
+      if(Math.min(p[a+1],p[b+1],p[c+1])>=0){
+        visit(p,a,b,c,color,part,lit)
+      }else{
+        cut??={positions:new Float32Array(12),uv:part.tile?new Float32Array(8):null,tile:part.tile}
+        const n=gradeCut(part,a,b,c,cut)
+        if(n>=3)visit(cut.positions,0,3,6,color,cut,lit)
+        if(n===4)visit(cut.positions,0,6,9,color,cut,lit)
+      }
     }
   }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {modelInfo,packModel,unpackModel,roofMask,lotTransform} from '../src/building-model.mjs'
+import {modelInfo,modelFaces,packModel,unpackModel,roofMask,lotTransform} from '../src/building-model.mjs'
 import {blockView} from '../src/block-view.mjs'
 import {vanillaTiles} from '../tools/inventory/vanilla-model.mjs'
 
@@ -92,6 +92,49 @@ test('a sloping foundation only contributes its above-grade section to the proje
   assert.deepEqual(roofMask(roof([3,2,1,3,1,0])).mask,mask)
   const view=await blockView([lot],async()=>slope)
   assert.equal(view.details[0].geometry.projectedLotPercent,50)
+})
+
+test('a sloped foundation ends at grade in both preview geometry and material coordinates',()=>{
+  const positions=Float32Array.of(-4,-2,12, 4,-2,12, 4,2,-4, -4,2,-4)
+  const uv=Float32Array.of(0,0, 1,0, 1,1, 0,1)
+  const tile=new Uint8Array(128*128*4)
+  for(const order of [[0,1,2,0,2,3],[3,2,0,2,1,0]]){
+    const data={...model,parts:[{positions,indices:Uint32Array.from(order),uv,tile}]}
+    // Only two of the original vertices are above ground. The clipped
+    // footprint still has eight metres of depth and no street overhang.
+    const read=unpackModel(packModel(data).buffer,ref)
+    assert.equal(read.info.frontGapM,4)
+    assert.equal(read.info.depthM,8)
+    assert.equal(read.info.overhangM,0)
+    assert.equal(read.info.triangles,3)
+    let area=0,faces=0
+    modelFaces(read,(p,a,b,c,tone,part)=>{
+      faces++
+      assert.equal(part.tile,read.parts[0].tile)
+      for(const i of [a,b,c]){
+        assert.ok(p[i+1]>=0&&p[i+2]<=4)
+        assert.equal(part.uv[i/3*2],(p[i]+4)/8)
+        assert.equal(part.uv[i/3*2+1],(12-p[i+2])/16)
+      }
+      area+=Math.abs((p[b]-p[a])*(p[c+2]-p[a+2])-(p[c]-p[a])*(p[b+2]-p[a+2]))/2
+    })
+    assert.equal(faces,3)
+    assert.equal(area,64)
+    assert.deepEqual(read.parts[0].positions,positions)
+    assert.deepEqual(read.parts[0].uv,uv)
+  }
+})
+
+test('a buried wing touching grade at one edge adds no overhang or flattened triangles',()=>{
+  const wing={positions:Float32Array.of(-20,0,18, 20,0,18, 0,-3,25),indices:Uint32Array.of(0,1,2)}
+  const data={...model,parts:[...model.parts,wing]}
+  const info=modelInfo(data)
+  assert.equal(info.overhangM,0)
+  let faces=0
+  modelFaces({...data,info},()=>faces++)
+  assert.equal(faces,4)
+  wing.positions[7]=NaN
+  assert.throws(()=>modelInfo(data),/Invalid building vertex/)
 })
 
 test('vertical facade triangles do not exhaust the mask budget before a roof arrives',()=>{
