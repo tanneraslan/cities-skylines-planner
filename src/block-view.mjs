@@ -119,7 +119,35 @@ function render(row){
   return finish(W,H,buf,depth)
 }
 
+// Build only the levels used by this image. Repeated windows and fine trim
+// should average into a stable color when several texels occupy one pixel.
+function materialLevels(){
+  const cache=new Map()
+  let remaining=8*1024*1024
+  return (tile,size,level)=>{
+    let pages=cache.get(tile)
+    if(!pages){pages=[tile];cache.set(tile,pages)}
+    while(pages.length<=level){
+      const src=pages.at(-1),width=size>>(pages.length-1)
+      const bytes=src.length/4
+      if(bytes>remaining||width<2)break
+      remaining-=bytes
+      const dst=new Uint8Array(bytes),stride=width*4
+      let out=0
+      for(let row=0;row<src.length;row+=2*stride){
+        for(let i=row;i<row+stride;i+=8){
+          for(let j=i;j<i+3;j++)dst[out++]=(src[j]+src[j+4]+src[j+stride]+src[j+stride+4]+2)>>2
+          out++ // Base color uses RGB only, as in the WebGL facade shader.
+        }
+      }
+      pages.push(dst)
+    }
+    return pages[Math.min(level,pages.length-1)]
+  }
+}
+
 function raster(W,H,buf,depth,half,budget){
+  const material=materialLevels()
   // Barycentric z-buffer. Limit total work even for overlapping huge faces.
   function triangle(a,b,c,tone,overhead,tile,light){
     const x0=Math.max(0,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(W-1,Math.floor(Math.max(a[0],b[0],c[0])))
@@ -129,7 +157,19 @@ function raster(W,H,buf,depth,half,budget){
     budget-=(x1-x0+1)*(y1-y0+1)
     if(budget<0)throw Error('This block is too complex for a picture. Try fewer buildings.')
     // Both detail tiers use square power-of-two RGBA pages. Repeat negative UVs too.
-    const size=tile?Math.sqrt(tile.byteLength/4):0
+    let size=tile?Math.sqrt(tile.byteLength/4):0
+    if(tile){
+      // Both cameras are orthographic, so UV derivatives are constant on
+      // a face. Choose one resolution per triangle, then filter within it.
+      const du=b[3]-a[3],dv=b[4]-a[4],eu=c[3]-a[3],ev=c[4]-a[4]
+      const dx=(q*du-v*eu)**2+(q*dv-v*ev)**2
+      const dy=(u*eu-p*du)**2+(u*ev-p*dv)**2
+      const density=Math.max(dx,dy)*size*size/(det*det)
+      if(density>=2){
+        tile=material(tile,size,Math.round(.5*Math.log2(density)))
+        size=Math.sqrt(tile.byteLength/4)
+      }
+    }
     for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
       const r=((x-a[0])*q-(y-a[1])*p)/det,s=((y-a[1])*u-(x-a[0])*v)/det
       if(r<0||s<0||r+s>1)continue
@@ -137,10 +177,16 @@ function raster(W,H,buf,depth,half,budget){
       if(z<depth[k])continue
       depth[k]=z
       if(tile){
-        const tx=Math.floor((a[3]+r*(b[3]-a[3])+s*(c[3]-a[3]))*size)&(size-1)
-        const ty=Math.floor((a[4]+r*(b[4]-a[4])+s*(c[4]-a[4]))*size)&(size-1)
-        const ptr=(ty*size+tx)*4
-        for(let j=0;j<3;j++)buf[4*k+j]=Math.min(255,Math.round((tile[ptr+j]*.92+17)*light))
+        const tx=(a[3]+r*(b[3]-a[3])+s*(c[3]-a[3]))*size-.5
+        const ty=(a[4]+r*(b[4]-a[4])+s*(c[4]-a[4]))*size-.5
+        const ix=Math.floor(tx),iy=Math.floor(ty),fx=tx-ix,fy=ty-iy,mask=size-1
+        const left=(ix&mask)*4,right=((ix+1)&mask)*4
+        const top=(iy&mask)*size*4,bottom=((iy+1)&mask)*size*4
+        for(let j=0;j<3;j++){
+          const hi=tile[top+left+j]*(1-fx)+tile[top+right+j]*fx
+          const lo=tile[bottom+left+j]*(1-fx)+tile[bottom+right+j]*fx
+          buf[4*k+j]=Math.min(255,Math.round(((hi*(1-fy)+lo*fy)*.92+17)*light))
+        }
       }else for(let j=0;j<3;j++)buf[4*k+j]=Math.round(tone[j]*255)
     }
   }

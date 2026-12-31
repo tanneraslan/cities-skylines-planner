@@ -78,6 +78,28 @@ test('model and frontage turn together with the street camera fixed',async()=>{
   assert.equal(color(420,600),color(420,500))
 })
 
+test('study cards blend wrapped texels and average fine siding without changing the source page',()=>{
+  const positions=Float32Array.of(-4,0,4,4,0,4,4,8,4,-4,8,4,4,8,-4,-4,8,-4)
+  const indices=Uint32Array.of(0,1,2,0,2,3,3,2,4,3,4,5)
+  const card=(tile,uv)=>studyThumbnail({building,parts:[{positions,indices,uv,tile}]}).bytes
+  const seam=Float32Array.from({length:12},(_,i)=>i%2?1:-1)
+  const reference=card(new Uint8Array(128*128*4).fill(127),seam)
+  const stripes=new Uint8Array(128*128*4)
+  for(let i=0;i<stripes.length;i+=8)stripes.fill(254,i,i+4)
+  const original=stripes.slice()
+  // At a repeat boundary the left and right taps belong to opposite ends.
+  assert.ok(reference.equals(card(stripes,seam)))
+  const center=seam.map((v,i)=>i%2?v:v+1/256)
+  assert.ok(!reference.equals(card(stripes,center)))
+  // Even if the screen samples miss every second stripe, the face is gray.
+  const repeated=Float32Array.of(0,0,16,0,16,16,0,16,16,0,0,0)
+  assert.ok(reference.equals(card(stripes,repeated)))
+  assert.deepEqual(stripes,original)
+  for(let row=0;row<128;row++)stripes.fill(row%2?0:254,row*512,(row+1)*512)
+  assert.ok(reference.equals(card(stripes,seam)))
+  assert.ok(reference.equals(card(stripes,repeated)))
+})
+
 test('vanilla study cards sample local materials and keep antialiased edges transparent',()=>{
   const positions=Float32Array.of(-4,0,4, 4,0,4, 4,8,4, -4,8,4, 4,8,-4, -4,8,-4)
   const indices=Uint32Array.of(0,1,2,0,2,3,3,2,4,3,4,5)
