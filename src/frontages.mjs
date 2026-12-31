@@ -780,16 +780,26 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     const choices=orientationsFor(roads,site,occupied,city).filter(o=>{
       site.spend(saved.length)
       const f=frame(o.start,o.end),covered=[]
-      let lo=f.length,hi=0
       for(const slot of saved){
         const [u,v]=f.local(slot.start),[x,y]=f.local(slot.end)
         if(x<=u||Math.max(Math.abs(v),Math.abs(y))>=6||Math.abs(y-v)>=1||
             Math.min(x,f.length)-Math.max(0,u)<=EPS)continue
-        lo=Math.min(lo,u);hi=Math.max(hi,x)
-        if(u>=-EPS&&x<=f.length+EPS)covered.push(slot)
+        covered.push({slot,u,x})
       }
-      if(lo<=CELL+EPS&&f.length-hi<=CELL+EPS&&hi>lo)return false
-      for(const slot of covered)replaced.add(slot)
+      // Two saved runs can reach both corners and still miss a full cell
+      // in the middle. Only hide the estimated curb if the union covers it.
+      // Keep the existing one-cell tolerance at trimmed intersection ends.
+      covered.sort((a,b)=>a.u-b.u)
+      if(covered.length&&covered[0].u<=CELL+EPS){
+        let hi=covered[0].x,gap=false
+        for(let i=1;i<covered.length;i++){
+          const {u,x}=covered[i]
+          if(u-hi>=CELL-.025){gap=true;break}
+          hi=Math.max(hi,x)
+        }
+        if(!gap&&f.length-hi<=CELL+EPS)return false
+      }
+      for(const {slot,u,x} of covered)if(u>=-EPS&&x<=f.length+EPS)replaced.add(slot)
       return true
     })
     if(choices.length)sources.push({rows:roads,limit:depth,choices,explicit:true})

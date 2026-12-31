@@ -14,11 +14,13 @@ Use unprojected map coordinates in metres, east then south. Provide 3–512 poin
 
 | Mode | How the planner looks for a frontage |
 | --- | --- |
-| `auto` | Prefer the saved grid. Use estimates where the grid is unavailable or yields no usable street edge. A legacy snapshot can supply both paint and estimates. |
+| `auto` | Use the saved grid when present, even if a street has missing cells. Face street can explicitly select a road estimate. A legacy snapshot can supply both paint and estimates. |
 | `saved` | Require continuous recorded cells. Return no strips if none qualify. |
 | `estimated` | Ignore zoning data. Try saved street curves and then the drawn boundary. |
 
 Check `evidence` on each zone and orientation. A snapshot can have a grid even when a particular strip is an estimate. Only `saved-grid` represents the full saved cell data. Older `painted-cells` omit unpainted space. Check `road-estimate` against the curb and check `boundary` for actual street access. None guarantees game placement.
+
+If the saved grid skips a full cell in the middle of a usable curb, the automatic layout keeps the gap. **Face street** offers the full curb as a custom estimate. Selecting it still respects physical obstructions. Choose `saved` to restrict both the layout and street choices to recorded cells.
 
 ## Corner lots
 

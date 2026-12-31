@@ -367,6 +367,29 @@ test('saved-only never invents frontage in an excluded block and legacy paint re
   assert.throws(()=>run(null,'whatever'),/frontage/)
 })
 
+test('Face street offers a continuous curb across missing interior cells only by explicit choice',()=>{
+  const points=rectangle(0,8,72,40)
+  const block=(x,width=4)=>({size:[width,4],pos:[x,0,-24],direction:[0,1],
+    runs:[0,1,2,3].map(i=>[i,0,width])})
+  const grid=[block(56),block(16)]
+  const run=(opts={},blocks=grid,network=[east])=>detectFrontages({...city,network},plan,{points,...opts},{grid:blocks})
+  const auto=run()
+  assert.deepEqual(auto.zones.map(z=>[z.source,z.lengthM]),[['zoning',32],['zoning',32]])
+  assert.deepEqual(auto.orientations.map(o=>o.source),['road'])
+  assert.match(auto.warnings.join(' '),/partial game zoning/)
+  const {start,end}=auto.orientations[0],preferred=[end,start]
+  const custom=run({preferred})
+  assert.deepEqual(custom.zones.map(z=>[z.source,z.lengthM,z.preferred]),[['road',72,true]])
+  verify(points,[east],custom.zones)
+  assert.deepEqual(run({preferred,frontageMode:'saved'}).zones.map(z=>z.lengthM),[32,32])
+  assert.deepEqual(run({},[...grid,block(36,1)]).orientations.map(o=>o.source),['zoning'])
+  // A physical crossing must continue to split even an explicitly chosen street.
+  const crossing={...edge([36,-30],[36,70],'Rail','rails'),width:8}
+  const blocked=run({preferred},grid,[east,crossing])
+  assert.ok(blocked.zones.length)
+  assert.ok(blocked.zones.every(z=>z.polygon.every(([x])=>x<=32)||z.polygon.every(([x])=>x>=40)))
+})
+
 test('an isolated one-cell row remains available beside a deeper run',()=>{
   const grid=[{size:[4,4],pos:[16,0,-24],direction:[0,1],runs:[[0,0,4],[1,0,3],[2,0,3],[3,0,3]]}]
   const points=rectangle(0,8,32,40)
