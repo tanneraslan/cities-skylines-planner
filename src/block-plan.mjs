@@ -257,8 +257,7 @@ function space(city,plan,p){
 }
 
 // Work in street coordinates, including on the left side of an angled road.
-// Each lot gets the whole selected depth as a parcel. Shallower buildings
-// sit on the same building line and leave space behind them.
+// Shallower buildings keep the clear land behind them as yard space.
 function frontage(p){
   const depth=p.depth*CELL
   const raw=p.polygon?.map(p.local)??[[0,0],[p.length,0],[p.length,depth],[0,depth]]
@@ -270,7 +269,15 @@ function frontage(p){
   if(poly.length<3)throw Error('The building line misses this zone. Flip the frontage or reduce the setback.')
   const planes=boundary(poly,p.shape.clearanceM)
   const world=([x,y])=>p.at(x,y)
-  const plot=(from,to)=>slice(poly,from,to).map(world)
+  const plot=(from,to,available)=>{
+    // Use the same address slots as the building solver. A short prefab
+    // can fit in front of a track or another lot without owning its land.
+    const first=Math.max(0,Math.floor((from+EPS)/p.step))
+    const end=Math.min(available.length,Math.ceil((to-EPS)/p.step))
+    let rear=depth
+    for(let i=first;i<end;i++)rear=Math.min(rear,available[i]*CELL)
+    return slice(rear<depth?clip(poly,1,rear,-1):poly,from,to).map(world)
+  }
   // Cheap rectangle checks for interior lots. Evaluate clipped corners only
   // near the boundary, then send the winning row to Unsquare as one batch.
   const cache=new Map()
@@ -678,7 +685,7 @@ function assemble(context,row,fit=null){
     item.note+=' '+choice.useEvidence+'.'
     if(notes.length)item.note+=' '+notes.join(' ')
     const front=(fit?.lots[index].outline??outline).slice(0,2).map(q=>p.local(q)[0])
-    const plot=pose?outline:zone.plot(Math.min(...front),Math.max(...front))
+    const plot=pose?outline:zone.plot(Math.min(...front),Math.max(...front),context.available)
     return {name:a.name,displayName:pin.name,packageName:a.packageName,version:a.version,namedFloors:namedFloors(a.name),center,outline,plot,offsetM:offset,spanM:span*CELL,depthM:back*CELL,hits,warnings:notes,useEvidence:choice.useEvidence,
       ...(pose?{pose}:{}),assetId:a.assetId,facets:a.facets,manualTags:a.facets?.manualTags??[],pinned:row[index].pinned,
       lockedFields:context.locked.get(offset/CELL)?.fields??[],

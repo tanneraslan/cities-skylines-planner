@@ -245,9 +245,24 @@ test('leave space for saved roads and railways, choosing shallower compatible lo
   const row=planBlock({...city,network},plan,opts,[match,building(2,4,2)])
   assert.equal(row.action.op,'proposeGroup')
   assert.deepEqual(row.lots.map(l=>l.depthM),[16,16])
+  assert.ok(row.lots.every(l=>Math.max(...l.plot.map(q=>q[1]))===16))
   assert.match(row.warnings.join(' '),/tracks/)
   assert.doesNotMatch(row.lots[0].warnings.join(' '),/No saved road/)
   assert.equal(planBlock({...city,network},plan,opts,[match]).action,null)
+})
+test('a rear reservation shortens only the affected parcel, leaving clear yards intact',()=>{
+  const pool=[10,11,12,13].map(i=>building(i,2,2))
+  for(const side of ['right','left']){
+    const sign=side==='right'?1:-1
+    const prior={kind:'pin',status:'draft',points:[[24,sign*32]],assetRef:{lotCells:{width:1,depth:2}}}
+    const input={...opts,side,depth:5,spacingM:1.5,end:[51,0]}
+    const row=planBlock(city,{...plan,features:[prior]},input,pool)
+    assert.deepEqual(row.lots.map(l=>l.offsetM),[0,17.5,35])
+    assert.deepEqual(row.lots.map(l=>Math.max(...l.plot.map(q=>sign*q[1]))),[40,24,40])
+    assert.ok(row.lots.every(l=>l.depthM===16))
+    assert.ok(row.lots[1].alternatives.length)
+    assert.ok(row.lots[1].alternatives.every(l=>Math.max(...l.plot.map(q=>sign*q[1]))===24))
+  }
 })
 test('discard unsafe proposal payloads and reject stale, unbounded and malformed options',async()=>{
   const wet=planBlock({...city,depths:[3,3,3,3]},plan,opts,[match])
