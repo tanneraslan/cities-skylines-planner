@@ -87,6 +87,36 @@ test('declining a row releases its addresses while an active proposal prevents d
   assert.equal(second.action.op,'proposeGroup')
   assert.equal(mutate(city,declined,second.action,'agent').features.length,4)
 })
+test('a setback keeps the full bounded front yard without moving the building or claiming the road',()=>{
+  const home=building(7,2,2)
+  for(const sign of [1,-1]){
+    const polygon=[[0,0],[32,0],[32,sign*40],[0,sign*40]]
+    const input={...opts,side:sign===1?'right':'left',end:[32,0],setback:12,polygon,depth:5}
+    const road={kind:'roads',width:16,pts:[-20,0,32,52].flatMap(x=>[x,0,0])}
+    const front=poly=>Number(Math.min(...poly.map(q=>q[1]*sign)).toFixed(6))
+    const row=planBlock({...city,network:[road]},plan,input,[home])
+    assert.deepEqual(row.lots.map(l=>front(l.plot)),[8,8])
+    assert.deepEqual(row.lots.map(l=>front(l.outline)),[12,12])
+    assert.deepEqual(row.placement.origin,[0,sign*12])
+    const plain=planBlock(city,plan,input,[home])
+    assert.deepEqual(plain.lots.map(l=>front(l.plot)),[0,0])
+    assert.deepEqual(plain.action.items.map(i=>i.points),row.action.items.map(i=>i.points))
+    const free=planBlock(city,plan,{...input,polygon:undefined},[home])
+    assert.deepEqual(free.lots.map(l=>front(l.plot)),[12,12])
+  }
+})
+test('only clear front yards reach a tapered property edge across half-metre address slots',()=>{
+  const input={...opts,end:[33.5,0],spacingM:1.5,setback:12,depth:5,
+    polygon:[[0,0],[33.5,4],[33.5,40],[0,40]]}
+  const pin={kind:'pin',status:'draft',points:[[24,5]],assetRef:{lotCells:{width:1,depth:1}}}
+  const row=planBlock(city,{...plan,features:[pin]},input,[building(7,2,2)])
+  const [first,second]=row.lots
+  assert.ok(first.plot.some(([x,y])=>x===0&&y===0))
+  assert.ok(first.plot.some(([x,y])=>x===16&&Math.abs(y-16*4/33.5)<1e-6))
+  assert.equal(Math.min(...second.plot.map(q=>q[1])),9)
+  assert.deepEqual(row.lots.map(l=>l.offsetM),[0,17.5])
+  assert.deepEqual(row.placement.reserved,[])
+})
 test('a variant is repeatable and avoids treating upgrades as new facades',()=>{
   const pool=['Mill_L1_4x4','Mill_L2_4x4','Mill annex','Mill__UpgradeL1','Mill__YardA4'].map((name,i)=>building(i,4,4,name))
   const first=planBlock(city,plan,opts,pool)

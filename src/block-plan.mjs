@@ -204,7 +204,11 @@ function space(city,plan,p){
   // Unsquare may validate a shortened end lot. The nominal last cell can
   // extend past the actual property line, but its verified outline cannot.
   const length=Math.min(p.length,slots*step)
-  const strip=[at(0,0),at(length,0),at(length,depth*CELL),at(0,depth*CELL)]
+  // A drawn region can contain land between its curb and the building
+  // line. A bare line may be a road centerline, so never extend it back.
+  const front=p.setback&&p.polygon?Math.max(-p.setback,Math.min(0,...p.polygon.map(q=>local(q)[1]))):0
+  const yards=front< -EPS?new Float64Array(slots).fill(front):null
+  const strip=[at(0,front),at(length,front),at(length,depth*CELL),at(0,depth*CELL)]
   const box=extents(strip),available=new Array(slots).fill(depth)
   const obstructions=new Set()
   // A reserved slot can indicate a side street (1), another obstruction
@@ -215,11 +219,21 @@ function space(city,plan,p){
     const localPoly=curb?points.map(q=>curbPoint(local(q))):points.map(local)
     const [a,d]=localPoly
     const crossing=street&&Math.abs(d[1]-a[1])>Math.abs(d[0]-a[0])
-    const [l,,r,b]=extents(localPoly)
-    if(b<=EPS||r<=EPS||l>=length-EPS)return
+    const [l,top,r,b]=extents(localPoly)
+    if(b<=front+EPS||r<=EPS||l>=length-EPS)return
+    const start=Math.max(0,Math.floor((l+EPS)/step)),stop=Math.min(slots,Math.ceil((r-EPS)/step))
+    // A barrier entirely in the setback shortens the property, without
+    // consuming a building slot or creating a false corner opportunity.
+    if(yards&&top<0){
+      for(let i=start;i<stop;i++){
+        const band=clip(clip(localPoly,0,i*step,1),0,(i+1)*step,-1)
+        for(const [,y] of band)yards[i]=Math.max(yards[i],Math.min(0,y))
+      }
+    }
+    if(b<=EPS)return
     const poly=clip(clip(localPoly,1,0,1),0,length,-1)
     let blocked=false
-    for(let i=Math.max(0,Math.floor((l+EPS)/step));i<Math.min(slots,Math.ceil((r-EPS)/step));i++){
+    for(let i=start;i<stop;i++){
       const slice=clip(clip(poly,0,i*step,1),0,(i+1)*step,-1)
       if(!slice.length)continue
       const near=Math.min(...slice.map(q=>q[1]))
@@ -240,6 +254,7 @@ function space(city,plan,p){
     else if(place.kind==='building'&&place.pos){
       // Keep a mapped building's anchor free when no reliable size is known.
       const [s,t]=local([place.pos[0],-place.pos[2]])
+      if(yards&&s>=0&&s<length&&t<0&&t>=front)yards[Math.floor(s/step)]=0
       if(s>=0&&s<length&&t>=0&&t<depth*CELL){
         const i=Math.floor(s/step)
         available[i]=Math.min(available[i],Math.floor(t/CELL))
@@ -253,7 +268,7 @@ function space(city,plan,p){
   for(const {points,kind,street} of networkClearance(city,plan,box))
     reserve(points,kind==='roads'?'roads':'tracks',true,street)
   const besideStreet=(start,end)=>edges[start-1]===1||edges[end]===1
-  return {available,besideStreet,obstructions:[...obstructions]}
+  return {available,yards,besideStreet,obstructions:[...obstructions]}
 }
 
 // Work in street coordinates, including on the left side of an angled road.
@@ -269,14 +284,19 @@ function frontage(p){
   if(poly.length<3)throw Error('The building line misses this zone. Flip the frontage or reduce the setback.')
   const planes=boundary(poly,p.shape.clearanceM)
   const world=([x,y])=>p.at(x,y)
-  const plot=(from,to,available)=>{
+  const plot=(from,to,{available,yards})=>{
     // Use the same address slots as the building solver. A short prefab
     // can fit in front of a track or another lot without owning its land.
     const first=Math.max(0,Math.floor((from+EPS)/p.step))
     const end=Math.min(available.length,Math.ceil((to-EPS)/p.step))
-    let rear=depth
-    for(let i=first;i<end;i++)rear=Math.min(rear,available[i]*CELL)
-    return slice(rear<depth?clip(poly,1,rear,-1):poly,from,to).map(world)
+    let rear=depth,front=yards?-p.setback:0
+    for(let i=first;i<end;i++){
+      rear=Math.min(rear,available[i]*CELL)
+      if(yards)front=Math.max(front,yards[i])
+    }
+    const land=front< -EPS?clip(clip(raw,1,front,1),1,rear,-1)
+      :rear<depth?clip(poly,1,rear,-1):poly
+    return slice(land,from,to).map(world)
   }
   // Cheap rectangle checks for interior lots. Evaluate clipped corners only
   // near the boundary, then send the winning row to Unsquare as one batch.
@@ -557,7 +577,7 @@ function prepare(city,plan,input,matches,canWarp){
     const penalty=(fixedFamilies.has(group)?4:neighbors.has(group)?2.5:0)+(c.a.facets?.access==='All'?2:0)
     return [{...c,hits,...cues,pinnedOnly,family:group,score:c.score+rowBonus-penalty-5*(c.hits.length-hits.length)-(cues.supports?0:4)}]
   }).sort((a,b)=>b.score-a.score)
-  const {available,obstructions,besideStreet}=space(city,plan,p)
+  const {available,yards,obstructions,besideStreet}=space(city,plan,p)
   // Send the same limits used on drop to the map once per row. Merge
   // adjacent intervals so long, unobstructed streets need no cell arrays.
   const reserved=[]
@@ -570,7 +590,7 @@ function prepare(city,plan,input,matches,canWarp){
   const placement={origin:p.at(0,0),along:p.along,back:p.back,planes:zone.planes,reserved}
   const ranked=varied(choices,p.variant)
   const locked=reservations(ranked,eligible,p,mix)
-  return {p,city,plan,matches:eligible,zone,placement,fits,ranked,locked,available,besideStreet,obstructions,mix,manualOnly:matches.length-eligible.length}
+  return {p,city,plan,matches:eligible,zone,placement,fits,ranked,locked,available,yards,besideStreet,obstructions,mix,manualOnly:matches.length-eligible.length}
 }
 
 function whyOpen({p,fits,matches,available,obstructions,manualOnly,mix}){
@@ -685,7 +705,7 @@ function assemble(context,row,fit=null){
     item.note+=' '+choice.useEvidence+'.'
     if(notes.length)item.note+=' '+notes.join(' ')
     const front=(fit?.lots[index].outline??outline).slice(0,2).map(q=>p.local(q)[0])
-    const plot=pose?outline:zone.plot(Math.min(...front),Math.max(...front),context.available)
+    const plot=pose?outline:zone.plot(Math.min(...front),Math.max(...front),context)
     return {name:a.name,displayName:pin.name,packageName:a.packageName,version:a.version,namedFloors:namedFloors(a.name),center,outline,plot,offsetM:offset,spanM:span*CELL,depthM:back*CELL,hits,warnings:notes,useEvidence:choice.useEvidence,
       ...(pose?{pose}:{}),assetId:a.assetId,facets:a.facets,manualTags:a.facets?.manualTags??[],pinned:row[index].pinned,
       lockedFields:context.locked.get(offset/CELL)?.fields??[],

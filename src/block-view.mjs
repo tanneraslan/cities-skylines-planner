@@ -56,7 +56,7 @@ function render(row){
   const scale=Math.min((W-70)/(right-left),(half-70)/Math.max(back,high+.16*back))
   const origin=W/2-scale*(left+right)/2
   const floor=(half+(high-.16*(far+near))*scale)/2
-  // Fit rear yards into the plan without shrinking the street elevation.
+  // Fit front and rear yards into the plan without shrinking the street elevation.
   // Keep the two scales identical for legacy rows without parcel geometry.
   const land=row.flatMap(v=>v.parcel??[])
   const low=Math.min(far,...land.map(p=>p[1])),highZ=Math.max(near,...land.map(p=>p[1]))
@@ -69,7 +69,7 @@ function render(row){
   }
   rect(0,0,W,half,0xe6eff1ff);rect(0,half,W,half,0xf7f5edff)
   rect(0,half-1,W,2,0xb2c4c2ff)
-  rect(0,floor,W,9,0xabbabaff);rect(0,front,W,9,0xabbabaff)
+  rect(0,floor,W,9,0xabbabaff);rect(0,front+(highZ-near)*planScale,W,9,0xabbabaff)
   function fillPlot(points,color){
     const quad=points.map(([x,z])=>[planOrigin+x*planScale,front+z*planScale])
     const top=Math.round(Math.min(...quad.map(p=>p[1])))

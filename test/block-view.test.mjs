@@ -42,6 +42,16 @@ test('a clipped rear yard is visible in plan without shrinking the building elev
   assert.notEqual(after(576,700),0xcfddceff)
 })
 
+test('the plan shows front yard land between the building line and the street',async()=>{
+  const home={...lot,pose:undefined,center:[4,16],outline:[[0,8],[8,8],[8,24],[0,24]],
+    plot:[[0,0],[8,0],[8,32],[0,32]]}
+  const view=await blockView([home],async()=>null,null,{origin:[0,8],back:[0,1]})
+  const color=pixels(view.png)
+  assert.equal(color(576,750),0xe4ecd6ff)
+  assert.equal(color(576,800),0xabbabaff)
+  assert.equal(color(300,715),0xf7f5edff)
+})
+
 test('a first lot turned toward a side street retains its actual empty footprint and frontage',async()=>{
   const view=await blockView([lot],async()=>null,null,placement)
   const color=pixels(view.png)
