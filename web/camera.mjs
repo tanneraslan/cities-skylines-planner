@@ -59,6 +59,36 @@ export function modelQueue(redraw,load=loadModel){
 }
 
 const keyOf=lot=>modelKey(lot.item.assetRef)
+// The flat plan uses the same area previews as 3D. Keep the small silhouettes
+// when panning, but only request a bounded set of distinct visible models.
+export function flatModels(block,models,screen,width,height,limit=32){
+  if(!block||block.drawing)return []
+  const roofs=new Map(),visible=new Map()
+  const zones=block.zones?.length?block.zones:[{row:block.report}]
+  for(const {row} of zones)for(const lot of row?.lots??[]){
+    const key=keyOf(lot),cached=models.has(key)
+    // Remember unavailable geometry too. A large street should not cycle
+    // through failed requests as full model buffers leave the working set.
+    const shape=cached?models.get(key)?.mask??null:block.roofs?.get(key)
+    if(shape!==undefined){
+      roofs.set(key,shape)
+      if(!cached)continue
+    }
+    const corners=lot.outline.map(p=>screen(p))
+    const xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1])
+    const l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys)
+    if(r<0||b<0||l>width||t>height||Math.max(r-l,b-t)<6)continue
+    const priority=(cached?3:0)+(lot.selected?0:row===block.report?1:2)
+    const distance=Math.hypot(l+r-width,t+b-height)
+    const old=visible.get(key)
+    if(!old||priority<old.priority||priority===old.priority&&distance<old.distance)
+      visible.set(key,{ref:lot.item.assetRef,priority,distance})
+  }
+  block.roofs=roofs
+  return [...visible.values()].sort((a,b)=>a.priority-b.priority||a.distance-b.distance)
+    .slice(0,limit).map(v=>v.ref)
+}
+
 function inspected(models,key){
   const area=models.get(key),full=models.get('full:'+key)
   if(!full||area?.parts.some(p=>p.tile)&&!full.parts.some(p=>p.tile))return area
@@ -111,7 +141,7 @@ export function setupCamera(s,map,{remember,toast}){
   let update,entries=[],cache,scoreKey
   const pinVolumes=new Map()
   const queue=modelQueue(()=>{
-    if(active()&&!update)update=setTimeout(()=>{update=null;map.redraw()},150)
+    if((active()||s.blockPick)&&!update)update=setTimeout(()=>{update=null;map.redraw()},150)
   },(ref,detail)=>s.city?.buildingModels?loadModel(ref,detail):null)
   const {models}=queue
   // The same package version can gain or lose a dependency when changing
@@ -138,7 +168,11 @@ export function setupCamera(s,map,{remember,toast}){
     Object.assign(cache,projection(cache,ground))
     return cache
   }
-  function redraw(){if(active()&&!frame)frame=requestAnimationFrame(draw)}
+  let flatPreview=false
+  function redraw(){
+    if(!frame&&(active()||flatPreview||s.blockPick&&s.city?.buildingModels))
+      frame=requestAnimationFrame(draw)
+  }
   function deckPath(edge){
     const lines=decks?.get(edge)
     if(!lines)return null
@@ -194,7 +228,10 @@ export function setupCamera(s,map,{remember,toast}){
     const {textured,rebuilt}=engine.buildings.sync(entries,massMesh)
     const loading=entries.some(e=>e.model===undefined)
     if(!block)return
-    if(rebuilt||!block.roofs)block.roofs=new Map(entries.map(e=>[keyOf(e.lot),e.model?.mask]))
+    if(rebuilt||!block.roofs)block.roofs=new Map(entries.map(e=>{
+      const key=keyOf(e.lot)
+      return [key,e.model===undefined?block.roofs?.get(key):e.model?.mask??null]
+    }))
     const lots=block.report?.lots??[]
     const heightEl=document.querySelector('.selection-info [data-height]')
     if(heightEl){
@@ -238,7 +275,17 @@ export function setupCamera(s,map,{remember,toast}){
   }
   function draw(){
     frame=null
-    if(!active()||!canvas.clientWidth||!s.city)return
+    if(!active()){
+      const flat=document.querySelector('#map')
+      const refs=s.city?.buildingModels&&s.blockPick?
+        flatModels(s.blockPick,models,map.screen,flat.clientWidth,flat.clientHeight):[]
+      if(refs.length)queue.sync(refs)
+      else if(flatPreview)queue.clear()
+      flatPreview=!!refs.length
+      return
+    }
+    flatPreview=false
+    if(!canvas.clientWidth||!s.city)return
     try{
       engine??=renderer(canvas)
       const {x,y,z}=cam,{city,layers:l}=s
@@ -316,7 +363,9 @@ export function setupCamera(s,map,{remember,toast}){
   function close(){
     s.clearHover?.()
     s.orbiting=false
-    queue.clear();entries=[];scoreKey=null
+    flatPreview=!!(s.blockPick&&s.city?.buildingModels)
+    if(!flatPreview)queue.clear()
+    entries=[];scoreKey=null
     engine?.buildings.clear()
     engine?.pins.clear()
     pinVolumes.clear()

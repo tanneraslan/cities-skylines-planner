@@ -11,7 +11,7 @@ const hooks=registerHooks({resolve(specifier,context,next){
     return next(new URL('../src'+specifier,import.meta.url).href,context)
   return next(specifier,context)
 }})
-const {modelQueue,pinScene}=await import('../web/camera.mjs')
+const {modelQueue,pinScene,flatModels}=await import('../web/camera.mjs')
 const {baseMesh,terrainMesh,massMesh,planMesh,visiblePlans}=await import('../web/city-mesh.mjs')
 hooks.deregister()
 
@@ -96,6 +96,32 @@ test('an old response cannot replace a new package version or a reopened preview
 })
 
 const lot={assetId:'a',outline:[[-8,-8],[8,-8],[8,8],[-8,8]],center:[0,0],spanM:16,depthM:16}
+test('plan view prioritizes visible streets, shares footprints and drops stale versions',()=>{
+  const make=(assetId,x,selected=false)=>({...lot,selected,outline:lot.outline.map(([u,v])=>[u+x,v+50]),
+    item:{assetRef:{...ref,assetId}}})
+  const a=make('a',40),b=make('b',80),picked=make('p',90,true)
+  const report={lots:[a,b]},other={lots:[make('a',10),make('c',50),picked,make('d',125,true)]}
+  const block={zones:[{row:other},{row:report}],report}
+  const models=new Map()
+  const sync=limit=>flatModels(block,models,p=>p,100,100,limit).map(r=>r.assetId)
+  assert.deepEqual(sync(2),['p','a'])
+  assert.deepEqual(sync(),['p','a','b','c'])
+  const mask={percent:60},key=modelKey(ref)
+  models.set(key,{mask})
+  models.set(modelKey(picked.item.assetRef),null)
+  assert.deepEqual(sync(2),['b','c'])
+  assert.equal(block.roofs.get(key),mask)
+  models.clear()
+  assert.deepEqual(sync(),['b','c'])
+  assert.equal(block.roofs.get(key),mask)
+  a.item.assetRef.version='2'
+  block.zones.pop()
+  block.zones[0]={row:report}
+  assert.deepEqual(sync(),['a','b'])
+  assert.equal(block.roofs.has(key),false)
+  block.drawing='polygon'
+  assert.deepEqual(sync(),[])
+})
 const fit={adjusted:true,outline:[[-8,-8],[8,-8],[5,8],[-8,8]]}
 const entry={base:0,lot,fit,i:0,zi:0}
 const model={building:{name:'Shop',lotCells:ref.lotCells},parts:[{

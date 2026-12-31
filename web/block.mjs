@@ -559,7 +559,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     actions.style.visibility=''
     result.replaceChildren();status.textContent=''
     el('.lot-key').replaceChildren()
-    Object.assign(model,{hover:-1,report:null,roofs:null,fit:null,fitBoundary:null,fitSettings:null,options:null})
+    Object.assign(model,{hover:-1,report:null,fit:null,fitBoundary:null,fitSettings:null,options:null})
     map.redraw()
   }
   function draw(tool){
@@ -972,7 +972,6 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
         z.row=r;z.dirty=false
         if(z===zone()){
           model.options=data.options
-          model.roofs=null
           display(r)
         }else{zoneList();map.redraw()}
       }catch(err){
@@ -1222,14 +1221,34 @@ export function paintBlock(ctx,s,screen){
     activeBadge();faceGuide();b.paintControl?.(ctx)
     ctx.restore();return
   }
+  function paintRoof(lot,fit){
+    const roof=b.roofs?.get(modelKey(lot.item.assetRef))
+    if(!roof)return
+    const corners=(fit?.adjusted?fit.outline:lot.outline).map(p=>screen(p))
+    if(fit?.adjusted)return fittedRoof(ctx,corners,roof)
+    const {n,mask}=roof
+    if(!roof.image){
+      const image=document.createElement('canvas')
+      image.width=image.height=n
+      const fill=image.getContext('2d'),pixels=fill.createImageData(n,n)
+      for(let j=0;j<mask.length;j++)if(mask[j])pixels.data.set([31,64,72,192],j*4)
+      fill.putImageData(pixels,0,0);roof.image=image
+    }
+    const [[x,y],[u,v],,[a,d]]=corners
+    ctx.save()
+    ctx.transform((u-x)/n,(v-y)/n,(a-x)/n,(d-y)/n,x,y)
+    ctx.drawImage(roof.image,0,0)
+    ctx.restore()
+  }
   if(b.site){
     ctx.setLineDash([5,4]);polygon(b.site,'#ffffff25','#123f40',1.6);ctx.setLineDash([])
     for(const [i,z] of b.zones.entries()){
       const active=i===b.active
       polygon(z.polygon,active?'#ffd47677':z.source==='zoning'?'#51ae9250':'#8cb9dc55',active?'#95531c':'#315b61',active?2.3:1.2)
       polygon([z.start,z.end],null,active?'#b45721':'#123f40',3,false)
-      if(!active&&z.row)for(const lot of z.row.lots){
+      if(!active&&z.row)for(const [j,lot] of z.row.lots.entries()){
         if(lot.plot?.length)polygon(lot.plot,fill[useOf(lot)]+'aa',lot.selected?'#006cc5':lot.pinned?'#a44c18':'#ffffff',lot.selected||lot.pinned?2:1)
+        paintRoof(lot,z.row.fit?.lots[j])
       }
       const [x,y]=screen(z.start),[u,v]=screen(z.end)
       if(!b.facing&&!active&&Math.hypot(u-x,v-y)>20)badge(mid(z.start,z.end),streetLetter(i))
@@ -1248,23 +1267,7 @@ export function paintBlock(ctx,s,screen){
     const fit=b.fit?.lots[i],outline=fit?.outline??lot.outline
     if(lot.plot?.length)polygon(lot.plot,'#f2f3dd99','#37574b',1.5)
     polygon(outline,fit?.blocked?'#ffb9a0ba':on?'#ffbb6adb':fill[useOf(lot)]+'ed',fit?.blocked?'#ac462c':on?'#a44c18':'#154f49',on?3:1.5)
-    const roof=b.roofs?.get(modelKey(lot.item.assetRef))
-    if(roof&&fit?.adjusted)fittedRoof(ctx,outline.map(p=>screen(p)),roof)
-    else if(roof){
-      const {n,mask}=roof
-      if(!roof.image){
-        const image=document.createElement('canvas')
-        image.width=image.height=n
-        const fill=image.getContext('2d'),pixels=fill.createImageData(n,n)
-        for(let j=0;j<mask.length;j++)if(mask[j])pixels.data.set([31,64,72,192],j*4)
-        fill.putImageData(pixels,0,0);roof.image=image
-      }
-      const [[x,y],[u,v],,[a,d]]=lot.outline.map(p=>screen(p))
-      ctx.save()
-      ctx.transform((u-x)/n,(v-y)/n,(a-x)/n,(d-y)/n,x,y)
-      ctx.drawImage(roof.image,0,0)
-      ctx.restore()
-    }
+    paintRoof(lot,fit)
     if(fit?.adjusted){
       ctx.setLineDash([4,4]);polygon(lot.outline,null,'#804510',1.5);ctx.setLineDash([])
     }

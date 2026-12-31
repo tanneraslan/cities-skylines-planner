@@ -121,6 +121,25 @@ test('a break in the middle of a street restarts the spacing at its far side',()
   const shuffled=run({...row.nextShuffle,selectedOffsets:[19]})
   assert.deepEqual(shuffled.lots.map(l=>l.offsetM),[0,19,29,39])
 })
+test('a spacing interval crossing an occupied address cannot join two isolated row homes',()=>{
+  const row={...building(1,1,3,'Townhome'),facets:{housing:'row'}}
+  const detached=building(2,1,3,'Cottage')
+  const places=[{pos:[12,0,-12],rotation:[0,0,0,1],lot:[1,3],kind:'building'}]
+  const run=(length,extra={},asset=row)=>planBlock({...city,places},plan,
+    {...opts,end:[length,0],spacingM:8,...extra},[asset])
+  assert.equal(run(24).action,null)
+  assert.deepEqual(run(40).lots.map(l=>l.offsetM),[16,32])
+  assert.deepEqual(run(24,{},detached).lots.map(l=>l.offsetM),[0,16])
+  const pinned=run(24,{pinned:[{offsetM:0,assetId:row.assetId}]})
+  assert.deepEqual(pinned.lots.map(l=>[l.offsetM,l.pinned]),[[0,true]])
+})
+test('a crossing track ends a row even when its entire width is inside fractional spacing',()=>{
+  const row={...building(1,1,2,'Townhome'),facets:{housing:'row'}}
+  const crossing={kind:'rails',width:4,pts:[20,0,-20,-40].flatMap(z=>[22.5,0,z])}
+  const run=network=>planBlock({...city,network},plan,{...opts,end:[33,0],spacingM:4.5},[row])
+  assert.deepEqual(run([]).lots.map(l=>l.offsetM),[0,12.5,25])
+  assert.deepEqual(run([crossing]).lots.map(l=>l.offsetM),[0,12.5])
+})
 test('a diagonal boundary releases a full-depth lot at the next half metre, on either side',()=>{
   const home=building(1,2,3,'Cottage')
   for(const sign of [1,-1]){

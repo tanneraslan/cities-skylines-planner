@@ -380,6 +380,11 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
   // A deliberate single-site placement or targeted edit keeps its footprint.
   const pair=p.maxCount>1&&!p.selectionOnly
   const open=0,pending=1,continuing=2
+  // A spacing jump can step over an entire side street, track or occupied
+  // address. Count breaks at the front so a clear side yard can connect a
+  // run but two houses across a barrier cannot count as neighbors.
+  const breaks=pair&&spacing?new Uint16Array(slots+1):null
+  if(breaks)for(let j=0;j<slots;j++)breaks[j+1]=breaks[j]+Number(!available[j])
   states[0][0]={score:0,covered:0,lots:[],edge:open}
   // A fractional tail from tracing a street should not force a larger,
   // distorted site over a row of clean rectangular lots.
@@ -450,7 +455,11 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
       for(const {pool,span,coverage,weight} of options){
         const attached=pair&&rowHome(pool[0])
         if(prev.edge===pending&&!attached)continue
-        const edge=!attached?open:reservation||prev.edge!==open?continuing:pending
+        const end=tick+span*cell,advance=Math.min(slots,end+spacing)
+        const interrupted=breaks&&breaks[end]!==breaks[advance]
+        const needsNeighbor=attached&&!reservation&&prev.edge===open
+        if(needsNeighbor&&interrupted)continue
+        const edge=!attached||interrupted?open:needsNeighbor?pending:continuing
         let choice,best=-Infinity
         for(const c of pool){
           const used=prev.lots.some(l=>l.choice.family===c.family)
@@ -460,7 +469,7 @@ function arrange({ranked,p,available,zone,locked,mix},rejected=new Set(),rectang
           if(value>best){best=value;choice=c}
           if(!used&&!same)break
         }
-        const next=states[Math.min(slots,tick+span*cell+spacing)]
+        const next=states[advance]
         let balance=0
         for(const change of goals)balance+=change(choice.a)
         const path={score:prev.score+coverage*(weight+best)+balance*100,covered:prev.covered+coverage+(n?p.spacingM:0)}

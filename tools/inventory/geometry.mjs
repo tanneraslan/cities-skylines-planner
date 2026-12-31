@@ -203,26 +203,50 @@ export async function readModel(raw,entries,load,slice,stamp,options){
 export async function assembleMeshes(meshes,readRender,readGeometry,material,detail){
   check(meshes.length>0&&meshes.length<=32)
   const budget={vertices:240000,indices:480000}
+  // A wing can be repeated with different transforms and surface assignments.
+  // Cache only this building's successful reads. Object references resolve
+  // against the game, while strings resolve against the package and its links.
+  const renders=new Map(),local=new Map(),game=new Map()
+  async function prefab(ref){
+    if(!renders.has(ref))renders.set(ref,await readRender(ref))
+    return renders.get(ref)
+  }
+  async function shape(ref){
+    const cache=typeof ref==='string'?local:game
+    const key=cache===game&&typeof ref?.id==='string'?ref.id:ref
+    const previous=cache.get(key)
+    if(previous){
+      // Reuse saves archive bytes and decoding, not the rendered vertex cost.
+      check(previous.vertices<=budget.vertices&&previous.indices<=budget.indices)
+      budget.vertices-=previous.vertices
+      budget.indices-=previous.indices
+      return previous.parts
+    }
+    const remaining={...budget}
+    const parts=await decodeGeometry(await readGeometry(ref),remaining)
+    cache.set(key,{parts,vertices:budget.vertices-remaining.vertices,indices:budget.indices-remaining.indices})
+    Object.assign(budget,remaining)
+    return parts
+  }
   const parts=[]
   for(const mesh of meshes){
     if(mesh.m_RequireState!==0)continue
-    const main=await readRender(mesh.m_Mesh)
+    const main=await prefab(mesh.m_Mesh)
     const levels=main.lods?.slice(0,3)??[]
     const order=detail==='area'||detail==='thumbnail'?[...levels.slice(0,1),null,...levels.slice(1)]:[null,...levels]
     let decoded,render,error
     for(const level of order)try{
-      const remaining={...budget}
-      render=level==null?main:await readRender(level)
-      decoded=await decodeGeometry(await readGeometry(render.m_GeometryAsset),remaining)
-      Object.assign(budget,remaining)
+      render=level==null?main:await prefab(level)
+      decoded=await shape(render.m_GeometryAsset)
       break
     }catch(e){error=e}
     if(!decoded)throw error
     const {x,y,z,w}=mesh.m_Rotation.value,p=mesh.m_Position
     check([x,y,z,w,p.x,p.y,p.z].every(Number.isFinite)&&Math.abs(Math.hypot(x,y,z,w)-1)<.001)
-    for(const [index,{indices,positions:v,uv}] of decoded.entries()){
+    for(const [index,{indices,positions,uv}] of decoded.entries()){
+      const v=new Float32Array(positions.length)
       for(let i=0;i<v.length;i+=3){
-        const a=v[i],b=v[i+1],c=v[i+2]
+        const a=positions[i],b=positions[i+1],c=positions[i+2]
         const u=2*(y*c-z*b),t=2*(z*a-x*c),s=2*(x*b-y*a)
         v[i]=p.x+a+w*u+y*s-z*t
         v[i+1]=p.y+b+w*t+z*u-x*s

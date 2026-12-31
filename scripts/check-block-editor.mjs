@@ -40,6 +40,18 @@ try{
   const models=process.argv.includes('--models')
   let generation=0,polled=false,modelReads=0
   if(models){
+    // Count distinct projected roof placements on the real map canvas.
+    await page.addInitScript(()=>{
+      const draw=CanvasRenderingContext2D.prototype.drawImage
+      window.roofs=new Set()
+      CanvasRenderingContext2D.prototype.drawImage=function(image,...args){
+        if(this.canvas.id==='map'&&image.width===160&&image.height===160){
+          const m=this.getTransform()
+          window.roofs.add([m.a,m.b,m.c,m.d,m.e,m.f].join())
+        }
+        return draw.call(this,image,...args)
+      }
+    })
     const meta=await (await fetch(url+'/api/city',{headers})).json()
     assert.equal(meta.buildingModels,false)
     assert.equal((await fetch(url+'/api/building-model',{headers})).status,404)
@@ -96,6 +108,7 @@ try{
   await act('planBlock')
   await page.waitForSelector('.frontage [data-lot]')
   assert.equal(await page.locator('[data-orient] option').count(),5)
+  if(models)await page.waitForFunction(()=>window.roofs.size>=5)
   // Enter 3D midway through the fill. No interaction with a street or the
   // queue should be needed to see the other three rows arrive.
   const focus=text=>page.locator('#modelFocus').filter({hasText:text}).waitFor()
@@ -134,11 +147,13 @@ try{
   await wait()
   assert.equal(await lots.evaluate(el=>el.scrollTop),0)
   const reads=modelReads
+  if(models)await page.evaluate(()=>window.roofs.clear())
   await page.click('[data-orbit=flat]')
+  if(models)await page.waitForFunction(()=>window.roofs.size>=20)
   await page.click('#view3d')
   await wait()
   await focus(models?'20 of 20 models':'20 estimated boxes')
-  if(models)assert.ok(modelReads>reads,'Opening 3D reloads every visible row')
+  if(models)assert.equal(modelReads,reads,'Toggling projections reuses the block models')
   await op('face')
   assert.equal(await page.getAttribute('[data-block=face]','aria-pressed'),'true')
   await page.keyboard.press('Escape')

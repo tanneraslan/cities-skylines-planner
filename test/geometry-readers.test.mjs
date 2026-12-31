@@ -122,6 +122,44 @@ test('repeated external surfaces stay textured after the two distinct reads are 
   for(const [i,tile] of [brick,roof,brick,undefined,roof].entries())assert.equal(parts[i].tile,tile)
 })
 
+test('repeated wings share a geometry read without sharing transforms, materials or archive namespaces',async()=>{
+  const [wing]=binaryPrefab(building()).m_Meshes.$rcontent
+  const local=cid(1),variant=cid(2),game={id:cid(3)}
+  const meshes=[local,variant,local,game].map((m_Mesh,i)=>({...wing,m_Mesh,m_Position:{x:i*4,y:0,z:1}}))
+  const renders=[],reads=[]
+  const read=id=>{
+    renders.push(id)
+    return {m_GeometryAsset:id===game?{id:cid(4)}:cid(4),m_SurfaceAssets:{$rcontent:[id]}}
+  }
+  const load=id=>{reads.push(id);return geometry()}
+  const parts=await assembleMeshes(meshes,read,load,id=>id,'area')
+  assert.deepEqual(reads,[cid(4),{id:cid(4)}])
+  assert.deepEqual(renders,[local,variant,game])
+  assert.deepEqual(parts.map(p=>p.tile),[local,variant,local,game])
+  assert.deepEqual(parts.map(p=>p.positions[0]),[0,4,8,12])
+  assert.deepEqual(parts.map(p=>p.positions[2]),[1,1,1,1])
+})
+
+test('a repeated mesh still spends the vertex budget and switches to its own linked LOD',async()=>{
+  const [wing]=binaryPrefab(building()).m_Meshes.$rcontent
+  // 31 instances fit, the 32nd would exceed 240,000 vertices.
+  const main=geometry(),count=7501
+  const points=new Float32Array(count*3)
+  points.set([0,0,0,1,1,0,1,0,1])
+  const body=zstdCompressSync(points)
+  const prefix=main.subarray(0,138+main.readUInt32LE(78))
+  prefix.writeUInt32LE(body.length,22)
+  prefix.writeUInt32LE(0,38)
+  prefix.writeUInt32LE(count,86)
+  const read=id=>({m_GeometryAsset:id,lods:id===cid(1)?[cid(2)]:[]})
+  const calls=[]
+  const load=id=>{calls.push(id);return id===cid(1)?bytes(prefix,body):geometry()}
+  const parts=await assembleMeshes(Array(32).fill(wing),read,load,null,'full')
+  assert.deepEqual(calls,[cid(1),cid(2)])
+  assert.equal(parts[30].positions.length,count*3)
+  assert.equal(parts[31].positions.length,9)
+})
+
 test('area detail takes an explicit linked LOD and recovers if a level is malformed',async()=>{
   const meshes=binaryPrefab(building()).m_Meshes.$rcontent
   const ids=[]
