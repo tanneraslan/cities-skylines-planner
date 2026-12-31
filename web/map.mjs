@@ -1,5 +1,5 @@
 import {paintBlock} from './block.mjs'
-import {boundaryReading,boundaryTarget} from './lot-drawing.mjs'
+import {boundaryReading,boundaryTarget,draftSurface} from './lot-drawing.mjs'
 import {drawBuildingPins,paintReadout} from './pins.mjs'
 import {evaluate} from '/geometry/curves.mjs'
 import {terrainPreview,routeTargets} from '/route-drawing.mjs'
@@ -123,12 +123,23 @@ export function makeMap(canvas,state){
     const b=world(p);cam.x+=a[0]-b[0];cam.y+=a[1]-b[1];redraw()
   }
   function redraw(){state.drawModel?.();if(!pending){pending=true;requestAnimationFrame(draw)}}
+  const drawingLots=()=>state.orbiting&&state.blockPick?.drawing&&!state.buffer
+  const ink=draftSurface(canvas,drawingLots,layer=>{
+    layer.setTransform(dpr,0,0,dpr,0,0)
+    layer.lineJoin='round';layer.lineCap='round'
+    paintBlock(layer,state,state.projection.view().screen)
+    if(state.gridHit)dot(state.gridHit,'#6744ad',5,'white',layer)
+    paintBoundary(layer)
+  },redraw)
+  function redrawDraft(){
+    if(!pending)ink.redrawDraft()
+  }
   function path(f){return drawPath(f,screen)}
   function draftPath(){
     const {ink,tool,areaCursor}=state
     return path({kind:tool,points:areaCursor?[...ink,areaCursor]:ink})
   }
-  function paintBoundary(){
+  function paintBoundary(target=ctx){
     const points=boundaryTarget(state)
     if(!points?.length)return
     const cursor=state.areaCursor??state.blockPick?.cursor
@@ -137,16 +148,16 @@ export function makeMap(canvas,state){
       reading=boundaryReading([...points,cursor])
     }
     if(!reading)return
-    if(reading.invalid)stroke(path({kind:'area',points:cursor?[...points,cursor]:points}),'#c03828',2,[5,3])
-    paintReadout(ctx,screen(reading.point),reading.label,reading.invalid)
+    if(reading.invalid)stroke(path({kind:'area',points:cursor?[...points,cursor]:points}),'#c03828',2,[5,3],target)
+    paintReadout(target,screen(reading.point),reading.label,reading.invalid)
   }
   function pan(dx,dy){state.clearHover?.();cam.x-=dx/cam.z;cam.y-=dy/cam.z;redraw()}
-  function stroke(p,color,width,dash=[]){
-    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke(p)
+  function stroke(p,color,width,dash=[],target=ctx){
+    target.strokeStyle=color;target.lineWidth=width;target.setLineDash(dash);target.stroke(p)
   }
   function line(a,b,color,width,dash){const p=new Path2D();p.moveTo(...screen(a));p.lineTo(...screen(b));stroke(p,color,width,dash)}
-  function dot(q,color,size,outline='white'){
-    const p=new Path2D();p.arc(...screen(q),size,0,2*Math.PI);ctx.fillStyle=color;ctx.fill(p);stroke(p,outline,1.6)
+  function dot(q,color,size,outline='white',target=ctx){
+    const p=new Path2D();p.arc(...screen(q),size,0,2*Math.PI);target.fillStyle=color;target.fill(p);stroke(p,outline,1.6,[],target)
   }
   function label(q,s,color,size=12,space=0){
     const [x,y]=screen(q)
@@ -319,8 +330,11 @@ export function makeMap(canvas,state){
       for(const c of buffer.cubics||[])for(const [a,b] of [[0,1],[2,3]])line(c[a],c[b],'#2c6663',1.5,[3,3])
       for(const {p,j} of controls(buffer))dot(p,j===1||j===2?'#ffbd71':'#fff',5,'#0e514b')
     }
-    cells.paint(ctx,state,screen,box,z,w,h)
+    // Resolve camera and canvas dimensions once, not for every cell corner.
+    cells.paint(ctx,state,projection.view().screen,box,z,w,h)
     pinHits=drawBuildingPins(ctx,state,screen,pins)
+    ink.sync()
+    if(drawingLots())return
     paintBlock(ctx,state,screen)
     if(state.gridHit)dot(state.gridHit,'#6744ad',5)
     paintBoundary()
@@ -355,6 +369,7 @@ export function makeMap(canvas,state){
     ctx.lineJoin='round';ctx.lineCap='round'
     pinHits=[]
     if(state.orbiting)return overlay3D(z)
+    ink.sync()
     const box=[...world([-30,-30]),...world([w+30,h+30])]
     paintTerrain(city,l)
     if(l.districts)for(const district of city.districts){
@@ -541,5 +556,5 @@ export function makeMap(canvas,state){
     return hit||(f?{feature:f[0]}:e?{base:e}:lot||{})
   }
   function handle(p){return controls(state.buffer).find(({p:q})=>dist(p,screen(q))<9)}
-  return {init,cam,get network(){return network},redraw,fit,zoom,pan,world,screen,routeSnap,viewBounds,hit,hitPin,pinsInRect,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
+  return {init,cam,get network(){return network},redraw,redrawDraft,captureDraft:ink.captureDraft,fit,zoom,pan,world,screen,routeSnap,viewBounds,hit,hitPin,pinsInRect,hitRail,handle,cellPoint:q=>cells.near(screen(q)),relief(){raster=null;redraw()}}
 }

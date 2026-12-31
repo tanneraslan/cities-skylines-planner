@@ -55,6 +55,24 @@ for(const perspective of [false,true]){
   })
 }
 
+test('3D guides reuse shared corners and skip offscreen and subpixel strips before indexing',t=>{
+  const block={pos:[150,2,-150],direction:[0,1],size:[10,6],runs:Array.from({length:6},(_,j)=>[j,0,10])}
+  const {paint,near,state}=drawing(t,{grid:[block]})
+  state.orbiting=true
+  state.blockPick={cells:true,zones:[]}
+  let calls=0
+  const [lines]=paint(p=>{calls++;return p})
+  assert.equal(calls,4+11*7)
+  assert.equal(lines.lines.length,10*7+11*6)
+  for(const run of block.runs)for(const corner of runCorners(block,run))assert.deepEqual(near(corner),corner)
+  for(const project of [([x,y])=>[x+1200,y],([x,y])=>[x/10,y/10]]){
+    calls=0
+    assert.deepEqual(paint(p=>{calls++;return project(p)}),[])
+    assert.equal(calls,4)
+    assert.equal(near([110,126]),undefined)
+  }
+})
+
 test('painted evidence stays solid while estimated guides are dashed and never replace an empty authoritative grid',t=>{
   const block={pos:[150,2,-150],direction:[0,1],size:[2,1],runs:[[0,0,2,1]]}
   const road={kind:'roads',prefab:'Small Road',pts:[20,0,-30,36,0,-30,52,0,-30,68,0,-30]}

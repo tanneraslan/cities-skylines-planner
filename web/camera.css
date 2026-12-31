@@ -2,6 +2,7 @@
 #view3d:hover{background:#e0f0eb}
 #model{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none}
 .orbiting #map{position:relative;z-index:0}
+.lot-ink{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
 .orbiting #model{z-index:-1;pointer-events:none}
 .orbiting #viewport{isolation:isolate;background:#cedfe6;--camera-bottom:14px;--camera-width:calc(100% - 90px)}
 .orbiting #scale,.orbiting #coordinates{display:none}

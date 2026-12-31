@@ -70,8 +70,48 @@ export function boundaryReading(points,index){
   return {point,label,invalid:!!error}
 }
 
+// Only the outline changes during a pointer gesture. Keep the camera, map
+// and snap index intact until a real scene redraw, including when panning.
+export function draftSurface(canvas,active,paint,redraw){
+  let layer,frame
+  function draw(){
+    frame=undefined
+    if(!active()){
+      layer?.remove()
+      layer=null
+      return
+    }
+    if(!layer){
+      layer=canvas.ownerDocument.createElement('canvas')
+      layer.className='lot-ink'
+      layer.setAttribute('aria-hidden','true')
+      canvas.after(layer)
+    }
+    if(layer.width!==canvas.width)layer.width=canvas.width
+    if(layer.height!==canvas.height)layer.height=canvas.height
+    const ctx=layer.getContext('2d')
+    ctx.resetTransform()
+    ctx.clearRect(0,0,layer.width,layer.height)
+    paint(ctx)
+  }
+  return {
+    sync(){
+      if(frame!==undefined)cancelAnimationFrame(frame)
+      draw()
+    },
+    redrawDraft(){
+      if(!active()||!layer)return redraw()
+      if(frame===undefined)frame=requestAnimationFrame(draw)
+    },
+    captureDraft(ctx){
+      if(layer&&active())ctx.drawImage(layer,0,0,ctx.canvas.width,ctx.canvas.height)
+    }
+  }
+}
+
 export function draftHandlers(model,map,{finish,notify,ready,inside}){
   const draft=()=>model.draft
+  const repaint=map.redrawDraft??map.redraw
   // Even a foreshortened 8 m grid square must remain drawable.
   const near=(p,q)=>dist(p,q)<4&&dist(map.screen(p),map.screen(q))<10
   function done(){
@@ -86,14 +126,15 @@ export function draftHandlers(model,map,{finish,notify,ready,inside}){
   }
   function update(){
     ready(draft().length)
-    map.redraw()
+    repaint()
   }
   return {
     finish:done,
     boundaryChanged:update,
     move(q){
       if(!model.drawing||model.drawing!=='polygon')return
-      model.cursor=q;map.redraw()
+      if(model.cursor===q)return
+      model.cursor=q;repaint()
     },
     undo(){if(model.drawing){draft().pop();update()}},
     addPoint(q){

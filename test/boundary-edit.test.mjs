@@ -1,10 +1,52 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {boundaryGesture,boundaryProblem,boundaryReading,draftHandlers,mapHint} from '../web/lot-drawing.mjs'
+import {boundaryGesture,boundaryProblem,boundaryReading,draftHandlers,draftSurface,mapHint} from '../web/lot-drawing.mjs'
 
 const block=[[0,0],[100,0],[100,100],[0,100]]
 const courtyard=[[100,0],[100,100],[70,100],[70,30],[30,30],[30,100],[0,100],[0,0]]
 const map={screen:p=>p,world:p=>p,redraw(){}}
+
+test('3D lot drawing repaints only the sketch and preserves it in map captures',t=>{
+  const queue=new Map()
+  let token=0,scene=0,frames=0,removed=false,active=true,drawn
+  const layer={setAttribute(){},getContext(){return {resetTransform(){},clearRect(){}}},remove(){removed=true}}
+  const canvas={width:1440,height:900,ownerDocument:{createElement:()=>layer},after(el){assert.equal(el,layer)}}
+  const prior=Object.getOwnPropertyDescriptors(globalThis)
+  for(const [name,fn] of Object.entries({
+    requestAnimationFrame:cb=>{queue.set(++token,cb);return token},
+    cancelAnimationFrame:id=>queue.delete(id)
+  })){
+    globalThis[name]=fn
+    t.after(()=>{if(prior[name])Object.defineProperty(globalThis,name,prior[name]);else delete globalThis[name]})
+  }
+  const model={draft:[],drawing:'polygon'}
+  const redraw=()=>scene++
+  const surface=draftSurface(canvas,()=>active,()=>{drawn=model.cursor;frames++},redraw)
+  const handlers=draftHandlers(model,{...map,...surface,redraw},{inside:()=>true,ready(){},finish:assert.fail,notify:assert.fail})
+  surface.sync()
+  handlers.addPoint([0,0])
+  for(let i=0;i<100;i++)handlers.move([i,12])
+  assert.equal(queue.size,1)
+  const cb=queue.get(token);queue.delete(token);cb()
+  assert.equal(frames,2)
+  assert.deepEqual(drawn,[99,12])
+  assert.equal(scene,0)
+  let captures=0
+  const ctx={canvas,drawImage(...args){assert.deepEqual(args,[layer,0,0,1440,900]);captures++}}
+  surface.captureDraft(ctx)
+  handlers.move([50,50])
+  canvas.width=1200
+  surface.sync()
+  assert.equal(queue.size,0)
+  assert.equal(layer.width,1200)
+  active=false
+  surface.sync()
+  assert.ok(removed)
+  surface.captureDraft(ctx)
+  assert.equal(captures,1)
+  surface.redrawDraft()
+  assert.equal(scene,1)
+})
 function editor(shape){
   const points=structuredClone(shape),s={buffer:{kind:'area',points}},warnings=[]
   const edit=(at,button=0)=>boundaryGesture(s,map,at,button,{

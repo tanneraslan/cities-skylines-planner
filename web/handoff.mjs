@@ -30,6 +30,7 @@ export async function openHandoff(s,map,canvas,api){
     ctx.fillRect(0,0,preview.width,preview.height)
   }
   ctx.drawImage(canvas,0,0,preview.width,preview.height)
+  map.captureDraft(ctx)
   const extent=request.camera?request.camera.kind+' · '+request.camera.tiltDegrees.toFixed(0)+'° tilt':Math.round(right-left)+' m across'
   get('viewSubject').textContent=(trace?'Saved rail trace':f?.name||s.route?.name||s.base?.prefab||s.place?.name||city.cityName)+' · '+extent
   message.value=''

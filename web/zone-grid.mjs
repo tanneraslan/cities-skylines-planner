@@ -39,6 +39,16 @@ export function zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth}){
       }
       return [x,y]
     }
+    // In a tilted view the ground bounds can extend to the far end of
+    // town. Test the strip before sampling every corner against terrain.
+    function distant(at,n,depth){
+      const a=screen(at(0,0)),b=screen(at(n,0)),c=screen(at(n,depth)),d=screen(at(0,depth))
+      const corners=[a,b,c,d]
+      if(corners.every(([x])=>x< -64)||corners.every(([x])=>x>w+64)||
+         corners.every(([,y])=>y< -64)||corners.every(([,y])=>y>h+64))return true
+      const tiny=(p,q,k)=>(p[0]-q[0])**2+(p[1]-q[1])**2<4*k*k
+      return tiny(a,b,n)&&tiny(c,d,n)&&tiny(a,d,depth)&&tiny(b,c,depth)
+    }
     function strip(start,end,depth,path,count){
       const dx=end[0]-start[0],dy=end[1]-start[1],len=Math.hypot(dx,dy)
       const n=count??Math.floor((len+.0001)/8)
@@ -47,6 +57,7 @@ export function zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth}){
       // can shift a seam or drop the final column on a rotated block.
       const scale=count?1/count:8/len
       const at=(i,j)=>[start[0]+scale*(dx*i-dy*j),start[1]+scale*(dy*i+dx*j)]
+      if(s.orbiting&&!model?.zones.length&&distant(at,n,depth))return
       const previous=[]
       for(let j=0;j<=depth;j++){
         let left
@@ -75,9 +86,17 @@ export function zoningGuide({runCorners,intersects,cubicOf,networkHalfWidth}){
     }
     for(const entry of cache){
       if(!intersects(box,entry.box))continue
-      for(const [j,i,n] of entry.b.runs){
+      // Consecutive equal runs share every corner along their seam. Draw
+      // those lines and index the snap points just once, preserving gaps.
+      const {runs}=entry.b
+      for(let k=0;k<runs.length;){
+        const [j,i,n]=runs[k++]
+        let depth=1
+        while(k<runs.length&&runs[k][0]===j+depth&&runs[k][1]===i&&runs[k][2]===n){
+          k++;depth++
+        }
         const [b,a]=runCorners(entry.b,[j,i,n])
-        strip(a,b,1,saved,n)
+        strip(a,b,depth,saved,n)
       }
     }
     if(!city.zoning?.grid){

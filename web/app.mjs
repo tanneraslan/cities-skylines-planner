@@ -599,7 +599,7 @@ function gridTarget(q,e){
   }
 }
 function clearGridHit(){
-  if(s.gridHit){s.gridHit=null;map.redraw()}
+  if(s.gridHit){s.gridHit=null;map.redrawDraft()}
 }
 const hint=document.createElement('div')
 hint.className='map-hint';hint.hidden=true;document.body.append(hint)
@@ -621,7 +621,7 @@ function inspectPoint(e,p,raw){
   },160)
 }
 function clearPreview(){
-  if(s.blockPick?.cursor){s.blockPick.cursor=null;map.redraw()}
+  if(s.blockPick?.cursor){s.blockPick.cursor=null;map.redrawDraft()}
   if(s.routePreview||s.areaCursor){s.routePreview=s.areaCursor=null;map.redraw()}
 }
 canvas.onpointerleave=()=>{hover.clear();clearGridHit();clearHint();clearPreview()}
@@ -693,7 +693,7 @@ canvas.onpointerdown=e=>{
 canvas.onpointermove=e=>{
   if(!s.city)return
   const p=pos(e),raw=map.world(p),hit=!drag&&gridTarget(raw,e)
-  if(hit||s.gridHit){s.gridHit=hit;map.redraw()}
+  if(hit!==s.gridHit&&(hit||s.gridHit)){s.gridHit=hit;map.redrawDraft()}
   const q=hit||raw,ground=sample(s.city,'terrain',...q),depth=sample(s.city,'water',...q)
   $('#coordinates').textContent=ground==null?'Outside city':'X '+Math.round(q[0])+'  Z '+Math.round(-q[1])+'   ·   '+ground.toFixed(1)+' m'+(depth>.1?'   ·   '+depth.toFixed(1)+' m water':'')
   if(!drag&&!s.blockPick&&s.tool==='pan'&&!s.buffer&&!s.vertical&&!s.railPick&&!busy&&e.pointerType!=='touch')hover.move(p)
@@ -728,7 +728,9 @@ canvas.onpointermove=e=>{
   }else if(drag.pan||s.tool==='pan'||s.buffer){
     map.pan(dx,dy)
   }
-  drag.last=p;map.redraw()
+  drag.last=p
+  if(drag.lasso)map.redrawDraft()
+  else map.redraw()
 }
 canvas.onpointercancel=()=>{
   drag?.pin?.end(true)
