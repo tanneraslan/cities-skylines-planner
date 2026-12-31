@@ -1,4 +1,5 @@
 import {api} from './host.mjs'
+import {gameImage} from './hud.mjs'
 import {esc,icon} from './controls.mjs'
 import {picture,observeArt} from './art.mjs'
 
@@ -28,12 +29,6 @@ const categoryIcons={groups:'layers',collections:'package',tags:'tag'}
 const labels={groups:'Groups',collections:'Packs',tags:'Tags'}
 const themes={NA:'North American',EU:'European'}
 const themeOf=r=>r.themes?.length===1?r.themes[0]:/^North American\b/i.test(r.name)?'NA':/^European\b/i.test(r.name)?'EU':''
-const gameImages=new Map()
-function gameImage(name){
-  if(!gameImages.has(name))gameImages.set(name,api('game-icon?id='+encodeURIComponent(name))
-    .then(b=>b instanceof Blob&&b.type==='image/svg+xml'?URL.createObjectURL(b):null).catch(()=>null))
-  return gameImages.get(name)
-}
 const sprite=(name,fallback)=>'<span class="bf-icon" data-sprite="'+esc(name)+'">'+icon(fallback)+'</span>'
 function paintSprites(root){
   for(const node of root.querySelectorAll('[data-sprite]')){

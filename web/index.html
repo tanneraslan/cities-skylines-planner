@@ -4,7 +4,7 @@
 <title>City Planner</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icons/map.svg">
 <link rel="stylesheet" href="/building-filters.css">
 <link rel="stylesheet" href="/block.css"><link rel="stylesheet" href="/lot-fit.css">
-<link rel="stylesheet" href="/camera.css"></head>
+<link rel="stylesheet" href="/camera.css"><link rel="stylesheet" href="/hud.css"></head>
 <body>
 <header><button id="toggle" title="Toggle sidebar" aria-label="Toggle sidebar"><img src="/icons/panel-left.svg" alt=""></button>
 <div class="brand"><img src="/icons/map.svg" alt="">City Planner</div><b id="city">Opening map…</b>
@@ -18,7 +18,7 @@
 <span id="watchHelp" hidden>Controls new save imports for all tabs on this companion. Game autosaves and plan editing continue.</span>
 <footer id="revision"></footer></aside>
 <section id="viewport">
-<canvas tabindex="0" id="map" aria-label="Planning map. Drag to pan, scroll to zoom. Select a drawing tool above."></canvas>
+<canvas tabindex="0" id="map" aria-label="Planning map. Drag to pan, scroll to zoom. Select a drawing tool below."></canvas>
 <canvas hidden id="model" aria-hidden="true"></canvas>
 <button type="button" class="float" id="view3d" title="Inspect this view in perspective or orthographic 3D"><img src="/icons/box.svg" alt="">3D view</button>
 <nav hidden id="modelTools" class="float" aria-label="3D view">
@@ -35,7 +35,7 @@
 <div id="modelFocus" hidden></div>
 <div id="orbitHelp" class="modelHelp">Drag to pan · Right drag or use arrow keys to orbit · Scroll to zoom</div>
 <div id="buildingTip" role="tooltip" class="float" hidden></div>
-<nav id="toolbar" class="float"></nav>
+<nav id="toolbar" class="float" aria-label="Planning tools"></nav>
 <div class="float" id="hint" hidden></div>
 <div id="zoom" class="float"></div>
 <div id="scale"><span></span></div>

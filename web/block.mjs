@@ -1,4 +1,4 @@
-import {api,copyText} from './host.mjs'
+import {api,copyText,readLocalText,saveLocalText} from './host.mjs'
 import {networkHalfWidth} from '/zoning.mjs'
 import {esc,icon} from './controls.mjs'
 import {pointer} from './canvas.mjs'
@@ -52,6 +52,7 @@ function orientationLabel(f,zones){
     (f.source==='road'?' · estimated':f.source==='boundary'?' · boundary':'')
 }
 const btn=(op,label)=>'<button type="button" class="outline" data-block="'+op+'">'+label+'</button>'
+const cardTool=(op,image,label)=>'<button type="button" data-block="'+op+'" aria-label="'+label+'" title="'+label+'">'+icon(image)+'</button>'
 function strip(o){
   const [x,y]=o.start,[u,v]=o.end,k=(o.side==='right'?1:-1)/(length(o.start,o.end)||1)
   const shift=(p,depth)=>[p[0]+(y-v)*k*depth,p[1]+(u-x)*k*depth]
@@ -67,7 +68,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   panel.setAttribute('aria-label','Plan lots')
   panel.innerHTML='<div class="row block-head"><h2>Plan lots</h2><div class="spacer"></div>'+btn('pause','Pause')+'<button aria-label="Discard lot preview" title="Discard lot preview" data-block="close">'+icon('x')+'</button></div>'+
     '<div data-selection hidden><div class="selection-info"></div><div class="row lot-actions" role="group" aria-label="Selected buildings">'+btn('reroll','Shuffle selected')+btn('pinSelection','Pin')+btn('deselect','Clear')+'</div></div>'+
-    '<div class="lot-tools">'+btn('polygon','Polygon')+btn('lasso','Freehand')+btn('draw','Street line')+'</div>'+
+    '<div class="lot-tools">'+btn('polygon',icon('vector-polygon')+'Polygon')+btn('lasso',icon('pencil')+'Freehand')+btn('draw',icon('route')+'Street line')+'</div>'+
     '<div class="cell-options"><label><input type="checkbox" data-cells checked> 8 m grid</label><label><input type="checkbox" data-snap checked> Snap</label><small data-grid-source></small></div>'+
     '<div data-draft><p></p><div class="row">'+btn('undo','Undo corner')+btn('finish','Find streets')+'</div></div>'+
     '<div data-sites hidden><div class="row"><strong data-count></strong><div class="spacer"></div>'+btn('frame','See all')+'</div>'+
@@ -321,7 +322,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   const layoutBar=el('.lot-layout'),layoutPick=el('[data-layout-pick]'),layoutName=el('[data-layout-name]')
   const saveLayout=el('[data-layout-save]'),removeLayout=el('[data-layout-delete]'),cancelName=el('[data-layout-cancel]')
   const layoutKey='planner.lot-layouts.v1',dimensions=['depth','setback','spacingM','maxCount']
-  const read=()=>{try{return readLayouts(localStorage.getItem(layoutKey))}catch{return []}}
+  const read=()=>{try{return readLayouts(readLocalText(layoutKey))}catch{return []}}
   let layouts=read(),activeLayout=''
   function showLayouts(){
     layoutBar.hidden=form.hidden&&!layouts.length
@@ -346,7 +347,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     layoutName.focus();layoutName.select()
   }
   function persist(next,name){
-    try{localStorage.setItem(layoutKey,JSON.stringify(next))}
+    try{saveLocalText(layoutKey,JSON.stringify(next))}
     catch{return toast('Browser storage unavailable. No layout changes saved.')}
     layouts=next;activeLayout=name;naming(false)
     toast(name?'Layout saved in this browser.':'Layout removed. Current settings kept.')
@@ -801,13 +802,14 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
         '<b>'+(i+1)+' · '+esc(lot.facets?.displayName||lot.name)+'</b><small>'+format(lot.spanM)+' × '+format(lot.depthM)+' · '+Math.round(lot.pose?.bearing??r.bearing)%360+'°</small>'+
         (lot.measured?'<small>'+format(lot.measured.streetEdgeM)+' from street edge'+
           (lot.measured.nearestLot?' · '+format(lot.measured.nearestGapM)+' to lot '+Number(lot.measured.nearestLot):'')+'</small>':'')+
-        '<small>'+esc([lot.facets?.zoneName,lot.item.assetRef.packageName].filter(Boolean).join(' · '))+'</small>'+
+        '<small class="lot-source" title="'+esc(lot.facets?.zoneName)+'">'+esc(lot.item.assetRef.packageName||lot.facets?.zoneName)+'</small>'+
         (lot.hits.length?'<small>Matched '+esc(lot.hits.join(', '))+'</small>':'')+
         '<small>'+esc(facetLabel(lot.facets)||lot.useEvidence)+'</small>'+
         '<small data-model>'+(lot.namedFloors?lot.namedFloors+' floors in name':'Height unknown')+'</small>'+
         lot.warnings.map(w=>'<small class="block-warn">'+esc(w)+'</small>').join('')+
-        btn('pick','Select')+'<button type="button" aria-pressed="'+!!lot.pinned+'" data-block="pin">'+icon('pin')+(lot.pinned?'Pinned':'Pin')+'</button>'+
-        (lot.alternatives?.length?btn('swap','Swap'):'')+btn('copy','Copy ID')+properties(lot)+'<small class="raw-id" title="In-game prefab">'+esc(lot.name)+'</small></div></article>').join('')
+        '<div class="lot-card-actions">'+btn('pick',icon('crosshair')+'Select')+'<button type="button" aria-pressed="'+!!lot.pinned+'" data-block="pin">'+icon('pin')+(lot.pinned?'Pinned':'Pin')+'</button>'+
+        (lot.alternatives?.length?cardTool('swap','replace','Swap building'):'')+cardTool('copy','copy','Copy prefab name')+'</div>'+
+        properties(lot)+'<small class="raw-id" title="In-game prefab">'+esc(lot.name)+'</small></div></article>').join('')
     if(r.lots.length&&!positioned){
       const z=zone()
       model.fitSettings=z.fitSettings??={open:false,fitted:true,verify:!!fields.autoFit?.checked,maxDistortionPercent:12,overflowM:2,clearanceM:0}

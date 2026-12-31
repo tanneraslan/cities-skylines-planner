@@ -1,0 +1,316 @@
+/* Shared game-style interface. The cartography, route colors, sign artwork
+   and model canvases keep their own palettes. */
+:root {
+  color-scheme:dark;
+  --ink:#f1f7fb;
+  --sub:#b6c8d3;
+  --border:#ffffff25;
+  --paper:#1b2a34;
+  --green:#76dcfe;
+  --hot:#ffca73;
+  --hud:#192732f5;
+  --deep:#101d27;
+  --glass:#182630ed;
+  --field:#0e1921cf;
+  --chip:#ffffff0f;
+  --hover:#ffffff20;
+  --select:#076e99;
+  --cyan:#5edcff;
+  --shadow:0 4px 16px #06131e32,0 1px 3px #07182038;
+  --bar:48px;
+  font:14px/1.38 "Segoe UI",system-ui,sans-serif;
+}
+body {color:var(--ink);background:var(--deep)}
+* {scrollbar-color:#668090 transparent;scrollbar-width:thin}
+body>header {height:var(--bar);background:#14212b;border-bottom:1px solid #53636b;
+  padding:0 12px;gap:12px;color:#f6fafc}
+header .brand {gap:8px;font-size:16px;letter-spacing:0;border-color:var(--border);padding-right:15px}
+header .brand img {background:var(--cyan);width:27px;height:27px;border-radius:50%;padding:5px}
+header #city {font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:26vw}
+#sync,#roadAge {color:var(--sub);line-height:1.25}
+#sync:before {background:#9ee56e}
+header #commands {gap:3px}
+header :is(button,.guideLink) {font-size:12px;padding:8px;gap:6px;border-radius:5px;border:0}
+header .guideLink,header button:not(:disabled):hover {background:var(--chip)}
+header a.guideLink:hover {background:var(--hover)}
+#commands [data-action=agent] {margin-left:6px;color:var(--cyan)}
+#commands [data-action=undo] {border-radius:6px 0 0 6px}
+#commands [data-action=redo] {border-radius:0 6px 6px 0}
+#commands :is([data-action=undo],[data-action=redo]) {background:var(--chip)}
+body>main {height:calc(100dvh - var(--bar))}
+body button {border-radius:5px;transition:background-color .12s,color .12s,box-shadow .12s}
+body button:not(:disabled):hover {background-color:var(--hover)}
+body button img[src^="/icons/"],.sj-search img,.bf-wrap img[src^="/icons/"] {filter:brightness(0) invert(1);opacity:.9}
+body :is(button,a,summary,input,select,textarea):focus-visible {outline:2px solid var(--cyan);outline-offset:-2px}
+body :is(input,select,textarea):not([type=range],[type=color],[type=checkbox],[type=radio]) {
+  border-radius:4px;background:var(--field);border:1px solid #ffffff30;color:var(--ink);
+  padding:6px 8px;font-size:13px;line-height:1.4;
+}
+body :is(input,textarea)::placeholder {color:#98aebd}
+body input {accent-color:var(--cyan)}
+body option {color:var(--ink);background:var(--paper)}
+body label {color:var(--sub)}
+body h2 {font-size:17px;letter-spacing:0}
+body h3 {font-size:11px;color:var(--green);letter-spacing:1px;margin:17px 0 7px}
+body .mark {color:var(--green)}
+body :is(button.outline,button.tile) {background:var(--chip);border-color:var(--border)}
+body :is(button.active,button[aria-pressed=true]:not(.line),button.chosen) {background:var(--select);color:white}
+body button.primary,body button.primary:not(:disabled):hover {background:var(--cyan);color:#0d2a38;font-weight:700}
+body button.primary img[src^="/icons/"] {filter:brightness(0);opacity:.85}
+body button.primary:not(:disabled):hover {background:#9beaff}
+body :is(.tile.current,.proposalSet .member.active) {background:#13516a;border-color:#48bade;color:white}
+body :is(.danger,.block-warn) {color:#ff9884}
+body :is(.notice,.tile.review,.titleAlert,.movementRisk),#updateList label:has(:disabled) {
+  background:#573e26;color:#ffdda1;border-color:#d6954f;
+}
+body :is(.tile,.notice,.proposalSet,.metrics>div,.audit,.assetTabs,.pinArt) {border-radius:6px}
+body :is(.proposalSet,.metrics>div,.assetTabs,.pinMeta code,.pinDetails code,.buildEvidence,#updateList label:nth-child(odd)) {
+  background:var(--chip);color:var(--ink);
+}
+body :is(.pinMeta,.pinLayer,.proposalSet .member:hover) {color:var(--green)}
+body .float,body dialog,#updates,#handoff,body .buildingFilters .bf-wrap:popover-open {
+  background:var(--glass);border:1px solid #ffffff26;box-shadow:var(--shadow);border-radius:8px;
+  color:var(--ink);backdrop-filter:blur(14px) saturate(1.15);
+}
+body dialog::backdrop,#updates::backdrop,#handoff::backdrop {background:#06121c80}
+body :is(#buildingTip,#toast,#notice,.map-hint,#modelFocus,.modelHelp,#projectStatus) {
+  background:var(--hud);color:var(--ink);border:1px solid #ffffff25;box-shadow:var(--shadow);border-radius:5px;
+}
+body #buildingTip b {color:var(--hot)}
+body #toast {bottom:96px;z-index:8}
+#viewport :is(#scale,#coordinates) {background:#11212ccf;color:white;bottom:10px;border-radius:4px}
+#viewport #scale span {border-color:currentColor}
+#viewport #zoom {right:14px;bottom:48px;padding:3px}
+#viewport #zoom button {padding:8px}
+#viewport {container-type:inline-size}
+#viewport #view3d {top:12px;right:14px;bottom:auto;left:auto;color:var(--ink);font-size:13px;padding:9px 12px}
+#viewport #view3d:hover {background:#26536b}
+body.blocking #viewport #view3d,#viewport:has(#inspector:not([hidden])) #view3d {left:12px;right:auto}
+body #inspector {top:12px;right:12px;max-height:calc(100% - 106px)}
+body #vertical {bottom:90px;max-height:calc(100% - 112px)}
+body #hint {top:auto;bottom:88px;max-width:calc(100% - 28px);padding:5px 8px;z-index:2}
+body .route-tools [role=group] {background:var(--field);border-radius:5px}
+body .route-tools [aria-pressed=true] {background:var(--select)}
+body #hint button {font-size:12px;padding:6px 8px}
+body #hint kbd {border-color:#ffffff4a;font-size:10px;width:15px}
+body #hint [data-action^="curve-"] {gap:5px}
+body #hint [data-action^="curve-"] svg {pointer-events:none;flex:none}
+@container (max-width:1070px) {body #hint kbd {display:none}}
+@container (max-width:930px) {body #hint [data-action^="curve-"] span {display:none}}
+@container (max-width:750px) {
+  .route-tools>span {width:auto;min-width:106px;max-width:190px}
+  #viewport #hint {max-height:32%;overflow:auto}
+}
+body.orbiting #viewport #modelTools {top:12px;bottom:auto;left:12px;border-radius:6px}
+body.orbiting #viewport .modelHelp {top:calc(20px + var(--camera-height,46px));bottom:auto;left:12px}
+body.orbiting #viewport #modelFocus {top:12px;bottom:auto;left:12px}
+body.orbiting #viewport:has(#modelFocus:not([hidden])) #modelTools {top:54px}
+#viewport #modelTools [aria-pressed=true] {background:var(--select)}
+body.orbiting #viewport:has(#inspector:not([hidden])) {--camera-width:calc(100% - 350px)}
+/* Main tool dock */
+body #viewport #toolbar {
+  left:50%;top:auto;bottom:12px;max-width:calc(100% - 228px);
+  padding:5px;gap:3px;overflow-x:auto;scrollbar-width:none;border-radius:9px;z-index:2;
+}
+#viewport #toolbar button {
+  display:flex;flex:0 0 59px;height:58px;gap:2px;padding:3px;flex-direction:column;
+  color:var(--ink);font-size:11px;line-height:14px;background:transparent;border-radius:5px;
+}
+#viewport #toolbar button:is([data-action=tool-area],[data-action=tool-measure],[data-action=drawLots]) {
+  margin-left:8px;position:relative;
+}
+#viewport #toolbar button:is([data-action=tool-area],[data-action=tool-measure],[data-action=drawLots])::before {
+  position:absolute;content:"";left:-6px;top:8px;bottom:8px;width:1px;background:#ffffff2a;
+}
+#viewport #toolbar img {height:32px;width:32px;padding:5px;object-fit:contain}
+#viewport #toolbar img.hud-native {width:36px;padding:0;opacity:1;filter:drop-shadow(0 2px 1px #07152270)}
+#viewport #toolbar button:hover {background:var(--hover)}
+#viewport #toolbar button.active {background:var(--select);box-shadow:inset 0 -3px var(--cyan)}
+#viewport #toolbar .lot-tool.paused {color:var(--hot);box-shadow:inset 0 -3px var(--hot)}
+body.blocking #viewport #toolbar {left:calc(50% - 175px);max-width:calc(100% - 380px)}
+body.blocking #viewport :is(#scale,#coordinates) {display:none}
+body #side {
+  width:clamp(288px,22vw,326px);flex:none;background:var(--paper);border-right:1px solid #435563;
+  box-shadow:2px 0 9px #0715221a;
+}
+#side #tabs {display:flex;justify-content:stretch;background:#111f29;gap:2px;padding:5px 6px 0}
+#side #tabs button {
+  flex:1 1 0;min-width:0;height:55px;font-size:11.5px;line-height:14px;letter-spacing:0;
+  display:flex;flex-direction:column;gap:3px;padding:3px 0 5px;color:var(--sub);
+  border-radius:4px 4px 0 0;border-bottom:3px solid transparent;
+}
+#side #tabs img {width:24px;height:24px;object-fit:contain}
+#side #tabs button.chosen {background:#134862;color:white;border-color:var(--cyan)}
+#side #tabs button:not(.chosen):hover {background:var(--hover);color:white}
+#side #tabs button span {max-width:100%;text-overflow:ellipsis;overflow:hidden}
+#side #contents {padding:0 12px 14px;scrollbar-gutter:stable}
+#side footer {padding:9px 12px;background:var(--deep);font-size:11px;font-variant-numeric:tabular-nums}
+#side #watchToggle {color:var(--sub);padding:5px 9px;margin:6px 12px;font-size:12px}
+#side #watchToggle.paused {color:var(--hot);background:var(--chip)}
+#side #projectStatus {border-radius:0;padding:8px 12px}
+#contents>.line {font-size:13px;gap:9px;min-height:33px;padding:5px 6px}
+#contents .line.off {color:#9daeba}
+#contents .line img[src^="/icons/eye"] {width:15px;margin-left:auto}
+#contents .line[aria-pressed=true] img[src^="/icons/eye"] {filter:brightness(0) saturate(100%) invert(80%) sepia(62%) saturate(930%) hue-rotate(158deg);opacity:1}
+#contents .line img.hud-layer {margin:0;width:23px;height:23px;opacity:1;object-fit:contain}
+#contents .line .hud-layer:not(.hud-native),#contents .line img.hud-native+i {display:none}
+#contents .line.off .hud-native {filter:grayscale(.8);opacity:.58}
+#side #contents>.line:has(>i) {background:transparent}
+#side #contents>.line:hover {background:var(--hover)}
+#contents .road-key {margin-left:16px;color:var(--sub)}
+#contents .road-key .line {font-size:12px}
+body :is(.builtTitles,.mileGrid) {color:var(--ink);background:var(--chip);border-color:var(--border)}
+body .builtTitles summary,body .mileGrid :is(small,a) {color:var(--green)}
+body .mileGrid .row {background:var(--field)}
+body .mileGrid .row button {color:var(--ink)}
+body .mileGrid .row button[aria-pressed=true] {background:var(--select);color:white}
+body .mileGrid button:hover {background:var(--hover)}
+body .mileGrid>button:before {background:var(--field);border-color:var(--border)}
+body .mileGrid>button[aria-pressed=true]:before {box-shadow:inset 0 0 0 2px var(--deep);background:var(--cyan)}
+/* Parcel tools, search and shared inspector surfaces */
+/* The lot actions are fixed to screen coordinates. A backdrop filter on
+   their scrolling parent would anchor them inside the panel instead. */
+body .frontage {top:12px;right:12px;max-height:calc(100% - 24px);background:var(--hud);padding-inline:12px;backdrop-filter:none}
+.frontage :is(.block-head,.lot-search,.block-actions) {background:var(--paper);box-shadow:0 -3px var(--paper)}
+.frontage .block-head {padding-block:8px}
+body .frontage :is(.lot-tools,.lotFit .fit-pair,.lotFit[open],[data-composition] details) {
+  background:var(--field);border-radius:5px;
+}
+body .frontage :is(.lot-tools button,.lotFit .fit-pair button,.lot-layout button,[data-sites] button,
+  [data-block=pause],[data-selection] .quick-locks button,.lot-weight span) {color:var(--ink)}
+body .frontage :is(.lot-tools,.lotFit .fit-pair,[data-selection] .quick-locks) button[aria-pressed=true],
+body .frontage [data-block=face][aria-pressed=true],body .frontage [data-block=reroll] {background:var(--select);color:white}
+body .frontage :is([data-block=face],article [data-block=swap],[data-selection] .quick-locks button) {
+  background:var(--chip);color:var(--cyan);border-color:var(--border);
+}
+body .frontage [data-selection] .quick-locks button[aria-pressed=mixed] {background:#845525}
+body .frontage [data-block=finish] {background:var(--cyan);color:var(--deep)}
+body .frontage :is(summary,[data-composition] summary,[data-distance],.fit-report,[data-fit-result]:not(.block-warn),.face-help) {color:var(--green)}
+body .frontage :is(.fit-report.warn,.block-warn) {color:var(--hot)}
+body .frontage :is(.cell-options,.lot-locks) input {accent-color:var(--cyan)}
+body .frontage :is(.raw-id,figcaption) {color:var(--sub)}
+body .frontage :is([data-selection],article.picked) {background:#18445b;box-shadow:inset 3px 0 var(--cyan)}
+body .frontage article:is(:hover,:focus-within) {background:#315062}
+body .frontage .lot-actions.on-map {border:1px solid #657580;background:var(--deep);box-shadow:var(--shadow)}
+body .buildingFilters>summary {background:#234c60;color:var(--ink);border:1px solid #47829b;border-radius:5px}
+body .buildingFilters[open]>summary {box-shadow:inset 0 0 0 1px var(--cyan)}
+body .buildingFilters>summary small {color:#c4e7f6}
+body .buildingFilters .bf-wrap:popover-open {--accent:var(--cyan);background:var(--hud)}
+body .bf-wrap .bf-foot button {background:var(--cyan);color:var(--deep)}
+body .bf-wrap .bf-foot button:hover {background:#a4ebff}
+body .bf-wrap .bf-types button[aria-pressed=true],body .bf-wrap .bf-grid button[aria-pressed=true] {
+  box-shadow:inset 0 0 0 1px var(--cyan);background:var(--select)
+}
+body :is(.pinArt,.gallery-grid .pinArt.unavailable,.ip-results figure) {background:linear-gradient(150deg,#405461,#223644)}
+body :is(.ip-results article,.gallery-grid article,.rb-infra>section,.rp-metrics div,.rp-check,.rp-picks) {background:var(--chip);border-color:var(--border)}
+body :is(.ip-status,.ip-body small,.gallery-grid article label,.rp-grid small,.rb-bottom output) {color:var(--sub)}
+body :is(.gallery-grid article:has(:checked),.gallery-bar button.active) {background:#154962;border-color:var(--cyan)}
+body :is(.ip-results figcaption,.rb-bottom,.rp-title,.ip-head,.jx-title,.recordBook .rb-head) {color:var(--ink);background:var(--deep)}
+body :is(.ip-results h3,.ip-results strong,.gallery-grid article button,.gallery-bar b) {color:var(--ink)}
+body :is(.ip-warning,.rb-old,.regionPlan [role=status]:not(:empty)) {color:var(--hot);background:#583e22}
+body .gallery-grid article button {background:var(--select)}
+/* Compact optional workspaces inherit the same panel and state colors. */
+#side .studio {--soft:var(--chip);--text:var(--sub)}
+#side .studio :is(h2,.sj-tabs button,button.line,.sj-live,.sj-impact,.sj-soft,.sj-drive) {color:var(--ink)}
+#side .studio :is(em,.sj-link) {color:var(--green)}
+#side .studio :is(.sj-resume,.sj-current,.sj-tabs button.sj-on,.sj-on) {background:#164961;color:white}
+#side .studio :is(.sj-question,.sj-tabs,.sj-feed,.sj-impact,.sj-live,.sj-drive) {background:var(--chip);border-color:var(--border);color:var(--ink)}
+#side .studio :is(.sj-warn,.movementRisk) {background:#53391f;color:#ffdcac}
+#side .studio button:not(:disabled):hover {background:var(--hover)}
+#side .studio .sj-tile svg {background:var(--field)}
+#side .studio .sj-tile path {stroke:var(--green)}
+body .jx :is(.jx-tabs button,th,td,caption,.jx-muted,label,.jx-roadlist small,table button) {color:var(--sub)}
+body .jx :is(.jx-roadlist,.jx-code,.jx-switch,th,article,.jx-tag,.jx-tags button) {background:var(--chip);color:var(--ink)}
+body .jx :is(.jx-tabs,.jx-roadlist,table,.jx-switch) [aria-pressed=true] {color:white;background:var(--select)}
+body .jx :is(.jx-alert,.jx-warning,.jx-change) {color:#ffdcac;background:#523d29}
+body .jx .jx-code button {color:var(--cyan)}
+/* Keep both framing and tool access predictable on narrow map panes. */
+@container (max-width:910px) {
+  #viewport #toolbar button {flex-basis:48px}
+  #viewport #toolbar button:is([data-action]) {margin-left:0}
+  #viewport #toolbar button::before {display:none}
+  #viewport #coordinates {display:none}
+  #viewport #scale {bottom:86px}
+  body #viewport #toolbar {max-width:calc(100% - 26px)}
+}
+@container (max-width:805px) {
+  body.blocking #viewport #toolbar {bottom:10px}
+  #viewport #toolbar button {flex-basis:40px;height:42px;padding:2px}
+  #viewport #toolbar button span {display:none}
+  body #hint {bottom:73px}
+  #viewport #scale {bottom:74px}
+  body #viewport:has(#hint:not([hidden])) #scale {display:none}
+  body.orbiting #viewport:has(#inspector:not([hidden])) #modelTools {max-width:calc(100% - 24px)}
+  body.orbiting #inspector {top:calc(66px + var(--camera-height,50px));max-height:calc(100% - var(--camera-height,50px) - 138px)}
+}
+@media(max-width:950px){
+  body #side {width:258px}
+  #side #tabs button {font-size:10.5px}
+  body>header {gap:5px;padding-inline:7px}
+  body>header #commands button {padding:6px}
+}
+@container (max-width:763px){
+  body.blocking .frontage {top:auto;bottom:3px;max-height:44%;right:6px}
+  body.blocking #viewport .frontage {width:calc(100% - 12px)}
+  body.blocking.orbiting #viewport :is(#modelTools,#modelFocus) {max-width:calc(100% - 24px)}
+  body.blocking #viewport #toolbar {left:50%;max-width:calc(100% - 16px);bottom:calc(44% + 9px)}
+  body.blocking #viewport #view3d {top:8px;bottom:auto;left:8px;max-width:none}
+}
+@media(max-width:740px){
+  body #side {top:var(--bar);width:min(306px,90vw)}
+  body>header .connection {display:none}
+  body>header #commands {gap:0}
+  header #commands [data-action=agent] {margin:0}
+}
+@media(max-width:510px){
+  body>header #commands button,body>header .guideLink,body>header #toggle {padding:5px}
+  body>header {padding:0 4px;gap:2px}
+  body>header #sync {display:none}
+  body>header #city {max-width:19vw}
+  #viewport #toolbar button {flex-basis:34px}
+  #viewport #toolbar img.hud-native {width:30px}
+}
+@media(prefers-reduced-motion:reduce){body button{transition:none}}
+/* Preserve room for the dock and the active street controls. */
+@media(min-width:1100px) and (min-height:720px){
+  #viewport .frontage .buildingFilters .bf-wrap:popover-open {left:12px;right:362px;bottom:92px;max-height:min(478px,calc(100dvh - 164px))}
+  body .frontage .buildingFilters .bf-wrap:popover-open:has(.bf-selects:not([hidden])) {width:min(944px,calc(100vw - 378px))}
+}
+body #side .sj-search input {padding-left:32px}
+#side .pinLayer .line,#side .studio .line {flex:1;justify-content:flex-start}
+#side .pinLayer .line img,#side .studio .line img {margin-left:0}
+#side button.tile:has(>img) {display:flex;align-items:center;justify-content:flex-start;gap:8px}
+#side button.tile.review:not(:has(img)) {color:var(--ink);background:var(--chip);border:0;border-left:3px solid #e4ae61}
+#side button.tile.review:not(:has(img)):hover {background:var(--hover)}
+#side .line.gridToggle i {border-color:#a591db}
+#coordinates:empty {display:none}
+body :is(summary,.guideLink,.bf-top,.ip-head,.rb-head) img[src^="/icons/"] {filter:brightness(0) invert(1)}
+body .frontage .buildingFilters>summary {color:var(--ink)}
+body .placeLab header {background:var(--deep)}
+body .placeLab [data-markers] button {background:var(--chip)}
+body .placeLab :is([role=alert],.pm-warning) {color:var(--hot)}
+body .jx table button {background:var(--chip);color:var(--green)}
+body .frontage .lot-tools button {gap:4px;padding-inline:3px}
+body .frontage .lot-tools button img {width:14px;height:14px;pointer-events:none}
+body .frontage .lot-tools button[aria-pressed=true] {box-shadow:inset 0 -2px var(--cyan)}
+body .frontage .block-head {margin-top:-10px}
+body .frontage .zone-select select {font-size:12px;padding-inline:5px}
+body .frontage .block-actions {margin:2px 0;gap:5px}
+/* Planning studies and records retain their own map, lane and sign colors. */
+body :is(.siding-work,.rb-readings span,.sh-current,.jx .jx-route,.rp-check),
+#viewport #inspector :is(.yard-fit,.siteSurvey) {background:var(--chip);color:var(--ink);border-color:var(--border)}
+body :is(.jx .jx-lanes,.jx .jx-source span),#viewport #inspector :is(.yard-fit small,.siteSurvey small:last-child) {color:var(--sub)}
+body :is(.rp-grid h3,.rb-readings span),#viewport #inspector :is(.yard-fit summary,.yard-reading strong) {color:var(--cyan)}
+#viewport #inspector .siteSurvey.siteConcern,body :is(.siding-work .sh-short,.jx .jx-taking .jx-lanes span) {background:#513728;color:#ffcb9b}
+#viewport #inspector :is(.siding-work,.yard-fit) input {accent-color:var(--cyan)}
+body .jx .jx-tags button:hover,body .rp-picks button:hover {background:var(--select);color:white}
+body .frontage article[data-lot] {padding:9px 6px;border-radius:5px}
+body .frontage article[data-lot] figure {flex-basis:74px}
+body .frontage article[data-lot] figure img {width:74px;height:78px}
+body .frontage [data-model] {color:#9adffe;font-size:11.5px;font-weight:500;margin:4px 0}
+body .frontage .lot-source {font-weight:600;color:var(--ink);margin-top:3px}
+body .frontage .lot-card-actions {display:flex;align-items:center;gap:3px;margin:7px 0}
+body .frontage article .lot-card-actions button {margin:0;min-height:29px;gap:3px;padding:4px 6px;background:var(--chip)}
+body .frontage article .lot-card-actions button[aria-pressed=true] {background:var(--select)}
+body .frontage article .lot-card-actions button:not(:disabled):hover {background:var(--hover)}
+body .frontage article .lot-card-actions img {width:14px;height:14px;pointer-events:none}

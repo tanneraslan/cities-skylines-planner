@@ -1,4 +1,5 @@
 import {pinDetails,pinLayer,showArtwork} from './pins.mjs'
+import {paintDock,paintSidebar,curveIcon} from './hud.mjs'
 import {routeModes,routePrompt} from '/route-drawing.mjs'
 import {traceRail} from '/rail-trace.mjs'
 import {buildingForm,buildingResults} from './explore.mjs'
@@ -33,13 +34,14 @@ export function toolbar(s){
   $('#toolbar').innerHTML=Object.entries(tools).map(([key,[n,title]])=>b('tool-'+key,n,'',key===s.tool?'active':'',title)).join('')+
     b('drawLots','panels-top-left',s.parkedLots?'Resume lots':'Lots','lot-tool'+(s.parkedLots?' paused':''),s.parkedLots?'Resume lots':s.blockPick?'Pause lots':'Draw lots or trace a site')
   $('#map').style.cursor=s.tool==='pan'?'grab':'crosshair'
+  paintDock($('#toolbar'),s)
   const hint=$('#hint')
   hint.hidden=s.tool==='pan'&&!s.buffer&&!s.railPick
   if(s.alignment){
     const draft=s.alignment,mode=s.routeMode
     const choices=Object.entries(routeModes).map(([key,label],i)=>
       '<button data-action="curve-'+key+'" aria-pressed="'+(mode===key)+'" aria-keyshortcuts="'+(i+1)+'" title="'+label+' ('+(i+1)+')">'+
-      '<kbd aria-hidden="true">'+(i+1)+'</kbd>'+label+'</button>').join('')
+      curveIcon(key)+'<span>'+label+'</span><kbd aria-hidden="true">'+(i+1)+'</kbd></button>').join('')
     hint.innerHTML='<div class="route-tools"><div role="group" aria-label="Drawing mode">'+choices+'</div>'+
       '<span aria-live="polite">'+routePrompt(draft,mode)+(draft.length?' · '+units(draft.length):'')+'</span>'+
       b('finish','check','Finish','primary','Finish (Enter)')+b('back','undo-2','','','Undo last click (Backspace)')+
@@ -84,10 +86,10 @@ export function sidebar(s){
   $('#tabs').innerHTML=['Layers','Transit','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
   $('#revision').textContent='Revision '+s.plan.revision+'  ·  '+s.city.roads.toLocaleString()+' roads  ·  '+s.city.rails.toLocaleString()+' rails'
   historyControls(s)
-  const el=$('#contents'),top=el.scrollTop
+  const el=$('#contents'),top=el.dataset.panel===s.tab?el.scrollTop:0
+  el.dataset.panel=s.tab
   if(s.tab==='Layers'){
-    el.innerHTML=pinLayer(s,all)+(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
-    layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='power'||k==='pipe'?s.city.observed[k]:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
+    el.innerHTML=layers.map(([title,...list])=>'<h3>'+title+'</h3>'+list.filter(([k])=>k==='waterways'?s.city.waterways:k==='power'||k==='pipe'?s.city.observed[k]:k==='zoning'?s.city.zonedCells:k==='districts'?s.city.districtCount:k==='walk'||k==='cycle'?s.city.pathCount||s.city.network.some(e=>e.pedestrian||e.cycle):true).map(([key,label,col])=>
       '<button class="line '+(s.layers[key]?'':'off')+'" data-action="layer-'+key+'" aria-pressed="'+s.layers[key]+'"><i class="'+key+'" style="background-color:'+col+'"></i>'+label+(title==='Planning'?' <small>'+count(key)+'</small>':'')+icon(s.layers[key]?'eye':'eye-off')+'</button>').join('')).join('')+
       (s.layers.zoneGrid&&!s.blockPick?'<button class="line" data-action="layer-zoneSnap" aria-pressed="'+s.layers.zoneSnap+'">Snap to corners'+icon(s.layers.zoneSnap?'check':'square')+'</button>'+
         '<small>Zoom to street level for 8 m cells. Solid lines follow saved cells. Dashes show estimates. Hold Alt to skip snapping.</small>':'')+
@@ -95,6 +97,7 @@ export function sidebar(s){
         Object.entries(zoneColors).map(([k,col])=>'<button class="line '+(s.layers['zone_'+k]?'':'off')+'" data-action="layer-zone_'+k+'" aria-pressed="'+s.layers['zone_'+k]+'"><i style="background:'+col+'"></i>'+k[0].toUpperCase()+k.slice(1)+icon(s.layers['zone_'+k]?'eye':'eye-off')+'</button>').join('')+
         '<small>Classes inferred from saved zone codes. Select an exposed zone to see its prefab.</small>':'')+
       (all.some(f=>f.author==='legacy')?'<h3>Atlas overlays</h3>'+[['legacy','Earlier plans'],['former','Retired tracks']].map(([k,t])=>b('layer-'+k,s.layers[k]?'eye':'eye-off',t,'line '+(s.layers[k]?'':'off'))).join('')+'<small>Approximate locations. Also filtered by plan status.</small>':'')+
+      pinLayer(s,all)+(pending?b('review','git-pull-request',pending+' awaiting review','tile review'):'')+
       (s.city.rails?b('traceStart','train-track','Trace saved rail','outline'):'')+
       b('surveyView','scan','Survey visible area','outline')+referencePanel(s.comparison)+'<label>Plan opacity<input aria-label="Plan opacity" type="range" id="opacity" min=".1" max="1" step=".05" value="'+s.opacity+'"></label><hr><h3>Map views</h3>'+
       s.views.map(([name],i)=>b('view-'+i,'scan',name,'line')).join('')+'<hr><p>Drag to pan. Scroll to zoom. Select a street or track to inspect the saved alignment.</p>'+layerReport(s.city)
@@ -108,6 +111,7 @@ export function sidebar(s){
     el.innerHTML='<h3>Local playset</h3><div class="row assetTabs">'+b('packages',null,'Packages',s.byBuilding?'':'active')+b('byBuilding',null,'Buildings',s.byBuilding?'active':'')+'</div>'+(s.byBuilding?buildingForm(s):'<form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>')
     if(s.byBuilding)buildingResults(s);else results(s)
   }
+  paintSidebar($('#tabs'),el)
   el.scrollTop=top
 }
 export function updateDialog(data){

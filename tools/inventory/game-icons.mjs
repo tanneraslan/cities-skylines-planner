@@ -4,10 +4,14 @@ import {lstat,readFile} from 'node:fs/promises'
 import {defaultRoots} from './vanilla.mjs'
 
 const themes={NA:'North American',EU:'European'}
+const tools=new Set(['Roads','DoubleTrainTrack','Transportation','Zones','Districts','ZoneSignatureLandmarks',
+  'City','AreasCategory','CityStatistics','BuildingLevel','Pathways','Bicycle','Water','TerrainHeight',
+  'Terraforming','MapMarker','ZoneToggle','Electricity','WaterStorage','Ship','MapTile',
+  'BusLine','BusStop','CargoTrain','DoubleTramTrack','MarkerOutsideConnectionRoad'])
 const zone=/^Zone(?:NA)?(?:Residential(?:Low|LowRent|Medium|MediumRow|High|Mixed)?|Commercial(?:Low|High)?|Industrial|Office(?:Low|High)?)$/
 const roots=defaultRoots()
 export async function gameIcon(id,locations=roots){
-  if(typeof id!=='string'||!Object.hasOwn(themes,id)&&!zone.test(id))return
+  if(typeof id!=='string'||!Object.hasOwn(themes,id)&&!zone.test(id)&&!tools.has(id))return
   const name=themes[id]??id
   for(const root of locations)for(const folder of ['Content/Game/UI','StreamingAssets/~UI~/HookUI']){
     const file=join(root,'Cities2_Data',folder,'Media','Game',

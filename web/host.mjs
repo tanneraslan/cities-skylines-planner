@@ -21,6 +21,9 @@ export function saveJson(name,doc){
 export function copyText(value){return navigator.clipboard.writeText(value)}
 export const createImageURL=blob=>URL.createObjectURL(blob)
 export const releaseImageURL=url=>URL.revokeObjectURL(url)
+// User-saved presets need to report failed writes, unlike view restoration.
+export const readLocalText=key=>localStorage.getItem(key)
+export const saveLocalText=(key,value)=>localStorage.setItem(key,value)
 export function showImage(img,blob){
   const url=URL.createObjectURL(blob)
   img.onload=img.onerror=()=>URL.revokeObjectURL(url)
