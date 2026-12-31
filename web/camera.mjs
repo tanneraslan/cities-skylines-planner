@@ -19,7 +19,10 @@ async function loadModel(ref,detail='area'){
 // Keep at most two reads running even if the whole block changes in flight.
 // Replace the waiting list on each edit so obsolete choices don't hold up a shuffle.
 export function modelQueue(redraw,load=loadModel){
-  const models=new Map(),running=new Set()
+  const models=new Map(),running=new Set(),previous=new Map()
+  // Only the 3D draw pass can see a pending replacement. Measurements,
+  // lot checks and detail upgrades must wait for fresh evidence.
+  const display={get:key=>models.has(key)?models.get(key):previous.get(key)}
   let wanted=new Map(),waiting=[],generation=0
   async function read(key,ref,token){
     running.add(key)
@@ -27,6 +30,8 @@ export function modelQueue(redraw,load=loadModel){
     try{model=await load(ref,key.startsWith('full:')?'full':'area')}catch{/* An unavailable model keeps its selectable envelope. */}
     running.delete(key)
     if(token===generation&&wanted.has(key)){
+      previous.delete(key)
+      if(!model)previous.delete('full:'+key)
       models.set(key,model??null)
       redraw()
     }else if(wanted.has(key)){
@@ -45,17 +50,24 @@ export function modelQueue(redraw,load=loadModel){
     wanted=new Map(refs.map(ref=>[modelKey(ref),ref]))
     // A single inspected model may upgrade after its first preview. Both
     // reads share the same concurrency cap and playset invalidation rules.
-    if(detail&&models.has(modelKey(detail))&&wanted.has(modelKey(detail)))
-      wanted=new Map([['full:'+modelKey(detail),detail],...wanted])
+    const selected=detail&&modelKey(detail)
+    const full=selected&&wanted.has(selected)?'full:'+selected:null
+    if(full&&models.has(selected))wanted=new Map([[full,detail],...wanted])
+    for(const key of previous.keys())if(!wanted.has(key)&&key!==full)previous.delete(key)
     waiting=[...wanted.keys()].filter(key=>!models.has(key)&&!running.has(key))
     for(const key of models.keys())if(!wanted.has(key)&&(!wanted.size||key.startsWith('full:')||models.size>wanted.size+16))models.delete(key)
     pump()
   }
   function clear(){
     generation++
+    wanted.clear();waiting=[];models.clear();previous.clear()
+  }
+  function refresh(){
+    generation++
+    for(const [key,model] of models)if(model&&wanted.has(key))previous.set(key,model)
     wanted.clear();waiting=[];models.clear()
   }
-  return {sync,clear,models}
+  return {sync,clear,refresh,models,display}
 }
 
 const keyOf=lot=>modelKey(lot.item.assetRef)
@@ -143,14 +155,13 @@ export function setupCamera(s,map,{remember,toast}){
   const queue=modelQueue(()=>{
     if((active()||s.blockPick)&&!update)update=setTimeout(()=>{update=null;map.redraw()},150)
   },(ref,detail)=>s.city?.buildingModels?loadModel(ref,detail):null)
-  const {models}=queue
+  const {models,display}=queue
   // The same package version can gain or lose a dependency when changing
   // playsets. Drop both successful and failed reads without touching pins.
   s.resetModels=()=>{
-    queue.clear();entries=[];scoreKey=null
-    engine?.buildings.clear()
-    engine?.pins.clear()
-    pinVolumes.clear()
+    if(active())queue.refresh()
+    else queue.clear()
+    scoreKey=null
     const block=s.blockPick??s.parkedLots
     if(!block){if(active())map.redraw();return}
     block.roofs=null
@@ -205,7 +216,7 @@ export function setupCamera(s,map,{remember,toast}){
       for(const [i,lot] of (z.row?.lots??[]).entries()){
         const fit=(current?block.fit:z.row.fit)?.lots[i]
         const base=ground(lot.center)
-        const model=lot.selected?inspected(models,keyOf(lot)):models.get(keyOf(lot))
+        const model=lot.selected?inspected(display,keyOf(lot)):display.get(keyOf(lot))
         const height=model?.info.heightM??(lot.namedFloors??2)*3.5
         entries.push({zi,i,lot,fit,current,model,base,top:base+height,outline:fit?.outline??lot.outline})
       }
@@ -262,7 +273,7 @@ export function setupCamera(s,map,{remember,toast}){
     pinVolumes.clear()
     for(const entry of ready)pinVolumes.set(entry.lot.item.id,entry)
     const {textured,rebuilt}=engine.buildings.sync(entries,massMesh)
-    const loading=entries.some(e=>e.model===undefined)
+    const loading=entries.some(e=>!models.has(keyOf(e.lot)))
     if(!block)return
     if(rebuilt||!block.roofs)block.roofs=new Map(entries.map(e=>{
       const key=keyOf(e.lot)
@@ -287,7 +298,7 @@ export function setupCamera(s,map,{remember,toast}){
     }
     if(entries.length){
       const total=entries.filter(e=>e.model).length
-      const settled=entries.filter(e=>e.model!==undefined).length
+      const settled=entries.filter(e=>models.has(keyOf(e.lot))).length
       focus.textContent=loading?'Reading shapes · '+settled+' of '+entries.length:total+' of '+entries.length+' models · '+(textured?textured+' textured':'Study colors')+
         (entries.some(e=>e.fit?.adjusted)?' · Fit preview':'')+(total<entries.length?' · '+(entries.length-total)+' estimated boxes':'')
       const stale=block.zones?.filter(z=>z.dirty&&z.row).length
@@ -342,7 +353,7 @@ export function setupCamera(s,map,{remember,toast}){
       if(!selected&&solo){solo=false;controls()}
       bar.querySelector('[data-orbit=street]').hidden=!s.blockPick?.report?.lots.length
       const editing=s.buffer?.assetRef?s.buffer:null
-      const pins=pinScene(s,view(),models,ground,{solo,showInk})
+      const pins=pinScene(s,view(),display,ground,{solo,showInk})
       const modeled=new Set(pins.filter(e=>e.model).map(e=>e.lot.item.id))
       const next=[s.plan.revision,s.selection,editing?.id,s.projectId,s.tab,s.studioPage,s.studioBreak,s.studioCompare?.id,z,l.review,l.draft,l.accepted,l.buildings,l.legacy,l.former,showInk,solo,l.pipe,l.power,l.facilities,
         ...Object.keys(l).filter(k=>k.startsWith('svc_')&&l[k]===false)].join()

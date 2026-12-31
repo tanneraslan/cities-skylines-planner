@@ -17,7 +17,7 @@ import {reviewUpdates} from './plan.mjs'
 import {networkReport} from './network-report.mjs'
 import {siteCandidates} from './sites.mjs'
 import { openWorkspace } from './workspace.mjs'
-import {inventoryStamp,readBuildingPreview,readThumbnail,readBuildingModel} from '../tools/inventory/index.mjs'
+import {previewStamp,readBuildingPreview,readThumbnail,readBuildingModel} from '../tools/inventory/index.mjs'
 import {packModel} from './building-model.mjs'
 import { inventory } from './catalog.mjs'
 
@@ -113,7 +113,7 @@ export function makeServer(workspace=openWorkspace(),watch=null){
       if(path==='/api/agent-view')return ok({shared:getView(m,workspace.state(m))})
       if(path==='/api/extensions')return ok(capabilities())
       if(path==='/api/status')return ok({snapshot:m.id,revision:workspace.revision(m),watch:watch?.state()??null,
-        inventoryStamp:m.demo?null:await inventoryStamp()})
+        inventoryStamp:m.demo?null:await previewStamp()})
       if(path==='/api/scene'||path==='/api/world-guide'){
         const plan=workspace.state(m)
         if(path==='/api/scene')return ok(buildScene(m,plan))

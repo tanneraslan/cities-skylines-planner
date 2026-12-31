@@ -1,5 +1,6 @@
 import { lstat, open, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { archiveStamp, buildingAssets, packIcon } from './prefabs.mjs';
 import { rasterPreview } from './preview.mjs';
@@ -109,6 +110,27 @@ export async function readPackIcon({id,version,gameRoot}={}){
     }
     return image&&await resolvePackage(options)===dir?image:null
   }catch{return null}
+}
+
+// The catalog includes online metadata that can be rewritten during play.
+// Search needs catalog freshness, but a timestamp is not a new set of
+// renderable assets. Read only the small playset when its file changes.
+let previewCache
+export async function previewStamp(gameRoot){
+  if(!gameRoot&&process.platform!=='win32')return null
+  const root=path.resolve(gameRoot??defaultGameRoot(),'.cache','Mods')
+  const name='playset_config.json'
+  const [play,folders]=await Promise.all([name,'pdx_mods'].map(n=>lstat(path.join(root,n)).catch(()=>null)))
+  const dir=folders?.isDirectory()?archiveStamp(folders):'-'
+  const stamp=play?.isFile()?archiveStamp(play):'-'
+  if(previewCache?.root===root&&previewCache.stamp===stamp)return previewCache.key+'|'+dir
+  const selected=play?.isFile()?activePlayset(await settings(root,name,8*1024**2,[],'')):null
+  if(!Array.isArray(selected?.mods))return 'unavailable|'+dir
+  const mods=selected.mods.filter(m=>m?.source==='pdx_mods'&&numeric(m.sourceId))
+    .map(m=>JSON.stringify([m.sourceId,m.sourceVersion??null,m.isEnabled===true])).sort()
+  const key=createHash('sha256').update(JSON.stringify([selected.id,mods])).digest('hex')
+  previewCache={root,stamp,key}
+  return key+'|'+dir
 }
 
 export async function inventoryStamp(gameRoot){

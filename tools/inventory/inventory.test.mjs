@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateRawSync, crc32, zstdCompressSync } from 'node:zlib';
-import { readBuildingModel, readBuildingPreview, readThumbnail, scanInventory } from './index.mjs';
+import { previewStamp, readBuildingModel, readBuildingPreview, readThumbnail, scanInventory } from './index.mjs';
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
 
 const member=(sourceId,opts={})=>({sourceId,source:'pdx_mods',isEnabled:true,...opts});
@@ -20,6 +20,7 @@ async function setup(t,mods,items,overrides={}) {
   }));
   await writeFile(path.join(cache,'pdx_mods_cache.json'),JSON.stringify({configVersion:1,items}));
   return {
+    gameRoot,cache,
     async put(folder,filename='game.dll',content='dummy') {
       const p=path.join(folders,folder,filename);
       await mkdir(path.dirname(p),{recursive:true});
@@ -31,6 +32,27 @@ async function setup(t,mods,items,overrides={}) {
     shape:options=>readBuildingModel({gameRoot,...options})
   };
 }
+
+test('preview polling ignores catalog activity and playset rewrites, but catches changed packages',async t=>{
+  const a=member('10',{sourceVersion:'1'}),b=member('20')
+  const {gameRoot,cache,put}=await setup(t,[a,b],[])
+  const play=async(mods,id='A')=>{
+    await writeFile(path.join(cache,'playset_config.json'),JSON.stringify({
+      configVersion:1,activePlaysetId:id,playsets:[{id,mods,displayName:'Renamed'}]
+    }))
+    return previewStamp(gameRoot)
+  }
+  const before=await previewStamp(gameRoot)
+  await writeFile(path.join(cache,'pdx_mods_cache.json'),JSON.stringify({configVersion:1,items:[item('10')]}))
+  assert.equal(await previewStamp(gameRoot),before)
+  assert.equal(await play([b,a]),before)
+  assert.notEqual(await play([b,{...a,isEnabled:false}]),before)
+  assert.notEqual(await play([b,{...a,sourceVersion:'21'}]),before)
+  assert.notEqual(await play([a,b],'other'),before)
+  assert.equal(await play([a,b]),before)
+  await put('10_1')
+  assert.notEqual(await previewStamp(gameRoot),before)
+})
 
 // Minimal synthetic ZIP fixtures. Never depend on a game installation.
 function zip(members,zip64=false) {
