@@ -18,7 +18,9 @@ export function mountFit(host,block,polygon,area,redraw,verify){
     '<div class="fit-report" aria-live="polite"></div>'+
     '<small>Shape study only. Check eaves, roads and access in game. Close to review the original row.</small>'
   const row=host.querySelector('.block-actions')
-  row.after(panel)
+  const gallery=host.querySelector('.lot-gallery')
+  if(gallery)gallery.after(panel)
+  else row.after(panel)
   const save=host.querySelector('[data-block=save]')
   const report=panel.querySelector('.fit-report')
   const controls=[...panel.querySelectorAll('input[name]')]
@@ -70,7 +72,7 @@ export function mountFit(host,block,polygon,area,redraw,verify){
           tag.textContent=v.blocked?'Original only · '+v.reason:
             (v.adjusted?'Fit · '+v.distortionPercent+'% change · '+(v.areaChangeM2>0?'+':'')+v.areaChangeM2+' m²':'')+
             (v.fillLimitPercent?(v.adjusted?' · ':'')+'Filling this gap needs '+v.fillLimitPercent+'%.':'')
-          host.querySelector('[data-lot="'+i+'"] [data-model]').after(tag)
+          host.querySelector('[data-lot="'+i+'"] .lot-card-actions').after(tag)
         }
       }catch(error){
         if(token!==generation||!panel.isConnected)return

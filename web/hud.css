@@ -295,7 +295,13 @@ body .frontage .lot-tools button img {width:14px;height:14px;pointer-events:none
 body .frontage .lot-tools button[aria-pressed=true] {box-shadow:inset 0 -2px var(--cyan)}
 body .frontage .block-head {margin-top:-10px}
 body .frontage .zone-select select {font-size:12px;padding-inline:5px}
-body .frontage .block-actions {margin:2px 0;gap:5px}
+body .frontage .block-actions {margin:2px 0;gap:5px;top:36px}
+.frontage:not(:has(.lot-gallery)) [data-block=gallery] {display:none}
+.frontage [data-block=gallery] {background:var(--chip);padding:5px 7px;min-width:73px}
+.frontage [data-block=gallery] span {display:inline-flex;align-items:center;gap:5px;font-size:12px}
+.frontage [data-block=gallery] img {width:14px;height:14px}
+.frontage [data-block=gallery]:not(.at-gallery) span:last-child,
+.frontage [data-block=gallery].at-gallery span:first-child {display:none}
 /* Planning studies and records retain their own map, lane and sign colors. */
 body :is(.siding-work,.rb-readings span,.sh-current,.jx .jx-route,.rp-check),
 #viewport #inspector :is(.yard-fit,.siteSurvey) {background:var(--chip);color:var(--ink);border-color:var(--border)}
@@ -304,13 +310,85 @@ body :is(.rp-grid h3,.rb-readings span),#viewport #inspector :is(.yard-fit summa
 #viewport #inspector .siteSurvey.siteConcern,body :is(.siding-work .sh-short,.jx .jx-taking .jx-lanes span) {background:#513728;color:#ffcb9b}
 #viewport #inspector :is(.siding-work,.yard-fit) input {accent-color:var(--cyan)}
 body .jx .jx-tags button:hover,body .rp-picks button:hover {background:var(--select);color:white}
-body .frontage article[data-lot] {padding:9px 6px;border-radius:5px}
-body .frontage article[data-lot] figure {flex-basis:74px}
-body .frontage article[data-lot] figure img {width:74px;height:78px}
-body .frontage [data-model] {color:#9adffe;font-size:11.5px;font-weight:500;margin:4px 0}
-body .frontage .lot-source {font-weight:600;color:var(--ink);margin-top:3px}
-body .frontage .lot-card-actions {display:flex;align-items:center;gap:3px;margin:7px 0}
-body .frontage article .lot-card-actions button {margin:0;min-height:29px;gap:3px;padding:4px 6px;background:var(--chip)}
-body .frontage article .lot-card-actions button[aria-pressed=true] {background:var(--select)}
-body .frontage article .lot-card-actions button:not(:disabled):hover {background:var(--hover)}
-body .frontage article .lot-card-actions img {width:14px;height:14px;pointer-events:none}
+/* Keep the images aligned when a lot's details open below the pair. */
+.frontage .lot-gallery-head {display:flex;align-items:center;gap:7px;margin:8px 0;position:relative}
+.lot-gallery-head b {font-size:14px}
+.lot-gallery-head>span {font:600 11px/18px system-ui;color:var(--sub);background:var(--chip);border-radius:4px;padding:0 6px}
+.lot-gallery-head details {margin-left:auto}
+.lot-gallery-head summary,.lot-gallery article>details>summary {list-style:none}
+.lot-gallery-head summary {padding:3px}
+.lot-gallery-head small {position:absolute;z-index:1;top:100%;right:0;background:var(--deep);padding:10px;border:1px solid var(--border);border-radius:5px}
+.frontage .lot-caution {color:var(--hot);display:flex;align-items:center;gap:6px;font-size:12px}
+.frontage .lot-caution img {width:15px;height:15px;flex:none;filter:brightness(0) saturate(100%) invert(81%) sepia(75%) saturate(425%) hue-rotate(326deg)}
+.frontage .lot-gallery {
+  --gap:7px;--picture:126px;--actions:33px;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:var(--gap);
+  padding:3px 2px 10px;margin-top:6px;
+}
+.frontage .lot-gallery article[data-lot] {
+  position:relative;min-width:0;display:block;margin:0;padding:0;border:0;
+  box-shadow:none;background:transparent;scroll-margin-block:96px 16px;
+}
+.frontage .lot-photo,.frontage .lot-feature figure {
+  height:var(--picture,108px);display:grid;place-items:center;position:relative;
+  background:radial-gradient(ellipse at 45% 38%,#526d7c,#354c5b 67%,#2b404d);
+  border-radius:6px 6px 0 0;overflow:hidden;
+}
+.frontage .lot-photo figure {height:100%;width:100%;display:grid;place-items:center}
+.frontage :is(.lot-photo,.lot-feature) figure img {width:100%;height:var(--picture,108px);object-fit:contain;padding:3px}
+.frontage :is(.lot-photo,.lot-feature) figure:has(img:not([hidden])) figcaption {display:none}
+.frontage :is(.lot-photo,.lot-feature) figure:has(img[alt^="Package cover"]) figcaption {
+  position:absolute;display:block;right:4px;top:4px;background:#513821;color:#ffe2af;padding:2px 4px;border-radius:3px;
+}
+.frontage :is(.lot-photo,.lot-feature) figcaption {color:var(--ink);font-size:11px;text-align:center}
+.frontage .lot-photo button[data-block=pick] {
+  position:absolute;inset:0;width:100%;margin:0;padding:0;border:0;background:transparent;
+  border-radius:inherit;color:white;text-align:left;
+}
+.frontage .lot-photo button[data-block=pick]:hover {background:#a1e8ff13}
+.frontage .lot-photo:has(.lot-caption:not(.fallback-only)) figure img {padding-bottom:21px}
+.frontage .lot-photo:not(:has(.unavailable)) .fallback-only {display:none}
+.frontage .lot-gallery+.lotFit {margin-top:6px}
+.lot-photo :is(.lot-number,.lot-tick) {
+  position:absolute;top:5px;width:21px;height:21px;display:grid;place-items:center;
+  border-radius:50%;font-weight:700;font-size:12px;color:white;background:#0a1a25e6;
+}
+.lot-photo .lot-number {left:5px}
+.lot-photo .lot-tick {right:5px;display:none}
+.lot-photo .lot-tick img {width:14px;height:14px}
+.lot-photo .lot-caption {
+  position:absolute;bottom:0;left:0;right:0;color:white;font-size:11.5px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;background:#142632e0;padding:3px 6px;text-align:center;
+}
+.lot-gallery article.picked .lot-number {background:var(--cyan);color:var(--deep)}
+.lot-gallery article.picked .lot-tick {display:grid;background:var(--select)}
+.lot-gallery article.picked::after {
+  content:"";position:absolute;inset:-1px -1px auto;height:calc(var(--picture) + var(--actions) + 2px);
+  border-radius:7px;box-shadow:inset 0 0 0 2px var(--cyan);pointer-events:none;
+}
+.frontage .lot-card-actions {display:flex;height:var(--actions);background:var(--deep);border-radius:0 0 6px 6px}
+.frontage .lot-gallery article>details {margin:0}
+.frontage .lot-gallery :is(.lot-card-actions button,article>details>summary) {
+  width:25%;height:var(--actions);padding:0;margin:0;display:grid;place-items:center;
+  border:0;border-radius:4px;background:transparent;color:var(--ink);
+}
+.lot-gallery article>details>summary {position:absolute;top:var(--picture);right:0}
+.lot-gallery article>.lot-locks>summary {right:25%}
+.frontage .lot-gallery :is(.lot-card-actions button,article>details>summary) img {width:16px;height:16px;pointer-events:none}
+.frontage .lot-gallery :is(.lot-card-actions button:enabled:hover,article>details>summary:hover) {background:var(--hover)}
+.frontage .lot-gallery :is(.lot-card-actions button[aria-pressed=true],article>details[open]>summary,.has-locks) {background:var(--select)}
+.lot-gallery article .lot-drawer {
+  width:calc(200% + var(--gap));background:var(--deep);padding:10px;margin-top:6px;
+  border:1px solid var(--border);border-radius:6px;line-height:1.4;font-size:13px;
+}
+.lot-gallery article:nth-child(even) .lot-drawer {margin-left:calc(-100% - var(--gap))}
+.frontage .lot-drawer .row button {margin:0 0 0 auto;flex:none}
+.lot-drawer .lot-id,.frontage .lot-pose {font-size:11px;color:var(--sub);margin-top:5px}
+.lot-drawer .lot-id {user-select:all}
+.frontage .lot-drawer [data-model] {font-size:12px;color:var(--sub);margin:5px 0;font-weight:400}
+.frontage .lot-drawer .assetTagEditor {margin-bottom:0}
+.frontage .lot-drawer .assetTagEditor input {width:100%}
+.frontage .lot-feature {display:grid;grid-template-columns:42% 1fr;align-items:center;gap:9px}
+.frontage .lot-feature figure {margin:0;width:100%;border-radius:5px}
+.frontage .lot-feature [data-height] {font-size:11px;color:var(--sub);margin-top:5px}
+.frontage .lot-feature b {display:block;margin-bottom:4px}

@@ -2,7 +2,7 @@ import {api,copyText,readLocalText,saveLocalText} from './host.mjs'
 import {networkHalfWidth} from '/zoning.mjs'
 import {esc,icon} from './controls.mjs'
 import {pointer} from './canvas.mjs'
-import {observeArt} from './art.mjs'
+import {observeArt,renderArt} from './art.mjs'
 import {contains} from '/records.mjs'
 import {draftHandlers} from './lot-drawing.mjs'
 import {rowShuffle,lotLayout,readLayouts} from '/row-state.mjs'
@@ -66,7 +66,9 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   const panel=document.createElement('section')
   panel.className='frontage float'
   panel.setAttribute('aria-label','Plan lots')
-  panel.innerHTML='<div class="row block-head"><h2>Plan lots</h2><div class="spacer"></div>'+btn('pause','Pause')+'<button aria-label="Discard lot preview" title="Discard lot preview" data-block="close">'+icon('x')+'</button></div>'+
+  panel.innerHTML='<div class="row block-head"><h2>Plan lots</h2><div class="spacer"></div>'+
+    '<button type="button" data-block="gallery"><span>'+icon('layout-grid')+'Gallery</span><span>'+icon('sliders-horizontal')+'Setup</span></button>'+
+    btn('pause','Pause')+'<button aria-label="Discard lot preview" title="Discard lot preview" data-block="close">'+icon('x')+'</button></div>'+
     '<div data-selection hidden><div class="selection-info"></div><div class="row lot-actions" role="group" aria-label="Selected buildings">'+btn('reroll','Shuffle selected')+btn('pinSelection','Pin')+btn('deselect','Clear')+'</div></div>'+
     '<div class="lot-tools">'+btn('polygon',icon('vector-polygon')+'Polygon')+btn('lasso',icon('pencil')+'Freehand')+btn('draw',icon('route')+'Street line')+'</div>'+
     '<div class="cell-options"><label><input type="checkbox" data-cells checked> 8 m grid</label><label><input type="checkbox" data-snap checked> Snap</label><small data-grid-source></small></div>'+
@@ -109,6 +111,27 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   const el=q=>panel.querySelector(q),button=k=>el('[data-block="'+k+'"]')
   const form=el('form'),fields=form.elements
   const result=el('[data-row]'),status=el('output'),search=el('[type=submit]'),zonePick=el('.zone-select select')
+  const jump=button('gallery')
+  function updateJump(){
+    const inGallery=panel.scrollTop>0&&result.firstChild&&result.getBoundingClientRect().top-panel.getBoundingClientRect().top<panel.clientHeight*.55
+    jump.classList.toggle('at-gallery',!!inGallery)
+  }
+  function showGallery(){
+    if(!result.querySelector('.lot-gallery'))return
+    panel.scrollTop+=result.getBoundingClientRect().top-el('.block-head').getBoundingClientRect().bottom
+    updateJump()
+  }
+  panel.addEventListener('scroll',updateJump,{passive:true})
+  // Selection tools can change size or float onto the map on the next paint.
+  // Anchor the gallery during either transition, even with scroll anchoring off.
+  function galleryTop(){
+    return jump.classList.contains('at-gallery')?result.getBoundingClientRect().top:null
+  }
+  function restoreGallery(top){
+    if(top===null)return
+    const shift=result.getBoundingClientRect().top-top
+    if(shift)panel.scrollTop+=shift
+  }
   const snapshot=s.city.id
   let stopArt
   let revision=s.plan.revision,generation=0,building=false,custom=false,manual=null,requesting=false,filling=false
@@ -220,7 +243,11 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     else{
       actions.style.visibility=''
       const at=placeActions(ctx.canvas,c)
-      actions.classList.toggle('on-map',!!at)
+      if(actions.classList.contains('on-map')!==!!at){
+        const top=galleryTop()
+        actions.classList.toggle('on-map',!!at)
+        restoreGallery(top)
+      }
       if(at){
         actions.style.left=Math.round(at[0])+'px'
         actions.style.top=Math.round(at[1])+'px'
@@ -387,21 +414,26 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     if(zone()){dirty(true);find()}
   }
   function selection(){
+    const top=galleryTop()
     const lots=selectedLots()
     el('[data-selection]').hidden=!lots.length
     const info=el('.selection-info')
     if(lots.length){
       const one=lots.length===1,l=lots[0],f=l.facets??{}
-      const body=one?'<b>'+esc(f.displayName||l.name)+'</b><small>'+esc(facetLabel(f)||l.useEvidence)+'</small>'+
-        '<small>'+esc([f.zoneName,l.item.assetRef.packageName].filter(Boolean).join(' · '))+' · '+format(l.spanM)+' × '+format(l.depthM)+'</small>'+
-        '<small data-height></small>'+(l.pose&&model.report?.lots.includes(l)?btn('resetSelected','Reset position'):''):'<b>'+lots.length+' buildings selected</b><small>'+lots.filter(l=>l.pinned).length+' pinned · Shift-click to change the selection</small>'
+      const body=one?'<div class="lot-feature"><figure><img hidden><figcaption></figcaption></figure><div>'+
+        '<b>'+esc(l.item.assetRef.packageName||f.displayName||l.name)+'</b><small>'+esc(f.displayName||l.name)+'</small>'+
+        '<small data-height></small>'+(l.pose&&model.report?.lots.includes(l)?btn('resetSelected','Reset position'):'')+'</div></div>':
+        '<b>'+lots.length+' buildings selected</b><small>'+lots.filter(l=>l.pinned).length+' pinned</small>'
       const shared=Object.entries(lockLabels(l)).filter(([key,label])=>label&&lots.every(v=>lockLabels(v)[key]))
       info.innerHTML=body+'<div class="quick-locks"><span>Keep</span>'+shared.map(([key,label])=>{
         const count=lots.filter(v=>v.lockedFields?.includes(key)).length
         return '<button type="button" data-keep="'+key+'" aria-pressed="'+(count===lots.length?'true':count?'mixed':'false')+'">'+label+'</button>'
       }).join('')+'</div>'
       const height=info.querySelector('[data-height]')
-      if(height)height.dataset.height=modelKey(l.item.assetRef)
+      if(height){
+        height.dataset.height=modelKey(l.item.assetRef)
+        renderArt(info.querySelector('figure'),l.item.assetRef)
+      }
     }else info.replaceChildren()
     button('reroll').textContent='Shuffle selected · '+lots.length
     button('reroll').disabled=lots.every(l=>l.pinned)
@@ -413,13 +445,22 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       card.querySelector('[data-block=pick]').setAttribute('aria-pressed',!!lot.selected)
       const b=card.querySelector('[data-block=pin]')
       b.setAttribute('aria-pressed',!!lot.pinned)
-      b.innerHTML=icon('pin')+(lot.pinned?'Pinned':'Pin')
+      b.title=lot.pinned?'Unpin building':'Pin building'
+      b.setAttribute('aria-label',b.title)
       const swap=card.querySelector('[data-block=swap]')
-      if(swap)swap.disabled=!!(lot.pinned||lot.lockedFields?.length)
+      if(swap){
+        swap.disabled=!lot.alternatives?.length||!!(lot.pinned||lot.lockedFields?.length)
+        swap.title=lot.pinned?'Unpin to swap':lot.lockedFields?.length?'Release property locks to swap':
+          lot.alternatives?.length?'Swap building':'No alternate building fits'
+      }
       for(const cb of card.querySelectorAll('[data-lock]'))cb.checked=lot.lockedFields?.includes(cb.dataset.lock)??false
       const n=lot.lockedFields?.length
-      card.querySelector('.lot-locks summary').textContent='Keep properties'+(n?' · '+n:'')
+      const locks=card.querySelector('.lot-locks summary')
+      locks.title='Keep properties'+(n?' · '+n:'')
+      locks.setAttribute('aria-label',locks.title)
+      locks.classList.toggle('has-locks',!!n)
     }
+    restoreGallery(top)
     map.redraw()
   }
   function mark(lot,add){
@@ -777,9 +818,45 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
   }
   function properties(lot){
     const fields=lockLabels(lot)
-    return '<details class="lot-locks"><summary>Keep properties'+(lot.lockedFields?.length?' · '+lot.lockedFields.length:'')+'</summary>'+
+    return '<details class="lot-locks" name="lot-panel"><summary>'+icon('lock-keyhole')+'</summary>'+
+      '<div class="lot-drawer"><b>Keep properties</b><div>'+
       Object.entries(fields).filter(([,label])=>label).map(([key,label])=>'<label><input type="checkbox" data-lock="'+key+'" '+(lot.lockedFields?.includes(key)?'checked':'')+'> '+label+'</label>').join('')+
-      '<small>Keep these traits at this address. Pin freezes the whole building.</small></details>'
+      '</div><small>Keep these traits when shuffling. Pin keeps the whole building.</small></div></details>'
+  }
+  function gallery(r,fit){
+    if(!r.lots.length)return btn('relax','Clear filters and retry')
+    const first=r.lots[0]
+    const pack=first.item.assetRef.packageName
+    const shared=pack&&r.lots.every(l=>l.item.assetRef.packageId===first.item.assetRef.packageId)
+    const common=first.warnings.filter(w=>r.lots.length>1&&r.lots.every(l=>l.warnings.includes(w)))
+    return '<div class="lot-gallery-head"><b>'+esc(shared?pack:'Street buildings')+'</b><span>'+r.lots.length+'</span>'+
+      '<details><summary title="Selection tips" aria-label="Selection tips">'+icon('circle-help')+'</summary>'+
+      '<small>'+r.matched+' size matches. Select photos to build a selection. On the map, Shift-click to add and Ctrl-click to pin.'+
+      (fit?'':' Drag a selected building or its gold handle to move or rotate it.')+'</small></details></div>'+
+      common.map(w=>'<small class="lot-caution">'+icon('triangle-alert')+esc(w)+'</small>').join('')+
+      '<div class="lot-gallery">'+r.lots.map((lot,i)=>{
+        const name=lot.facets?.displayName||lot.name,source=lot.item.assetRef.packageName||lot.facets?.zoneName
+        const label=[name,source].filter(Boolean).join(' · ')
+        const warnings=lot.warnings.filter(w=>!common.includes(w))
+        const note=warnings.length?warnings.join(' · '):'Building details'
+        const bearing=Math.round(lot.pose?.bearing??r.bearing)%360+'°'
+        return '<article data-lot="'+i+'"><div class="lot-photo"><figure><img hidden><figcaption></figcaption></figure>'+
+          '<button type="button" data-block="pick" title="'+esc(label)+'" aria-label="Select lot '+(i+1)+' · '+esc(label)+'">'+
+          '<span class="lot-number">'+(i+1)+'</span><span class="lot-tick">'+icon('check')+'</span>'+
+          '<span class="lot-caption'+(shared?' fallback-only':'')+'">'+esc(shared?name:source||name)+'</span></button></div>'+
+          '<div class="lot-card-actions">'+cardTool('pin','pin','Pin building')+cardTool('swap','replace','Swap building')+'</div>'+
+          (lot.measured?'<small class="lot-pose">'+bearing+' · '+format(lot.measured.streetEdgeM)+' from street edge'+
+            (lot.measured.nearestLot?' · '+format(lot.measured.nearestGapM)+' to lot '+Number(lot.measured.nearestLot):'')+'</small>':'')+
+          properties(lot)+'<details name="lot-panel" class="lot-info"><summary title="'+esc(note)+'" aria-label="Building details'+(warnings.length?' · '+esc(note):'')+'">'+
+          (warnings.length?'<span class="lot-caution">'+icon('triangle-alert')+'</span>':icon('info'))+'</summary>'+
+          '<div class="lot-drawer"><div class="row"><b>'+esc(name)+'</b>'+cardTool('copy','copy','Copy prefab name')+'</div>'+
+          '<small>'+esc(source)+' · '+format(lot.spanM)+' × '+format(lot.depthM)+' · '+bearing+'</small>'+
+          '<small>'+esc(facetLabel(lot.facets)||lot.useEvidence)+'</small>'+
+          (lot.hits.length?'<small>Matched '+esc(lot.hits.join(', '))+'</small>':'')+
+          '<small data-model>'+(lot.namedFloors?lot.namedFloors+' floors in name':'Height unknown')+'</small>'+
+          warnings.map(w=>'<small class="block-warn">'+esc(w)+'</small>').join('')+
+          '<small class="lot-id">'+esc(lot.name)+'</small></div></details></article>'
+      }).join('')+'</div>'
   }
   function display(r,replaceIndex){
     filters.automatic(r.autoStyle?.name)
@@ -794,22 +871,10 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
         (yards?format(yards)+' spacing · ':'')+format(Math.max(0,r.gapM-yards))+' open'+
         (fit?' · '+fit+' adjusted':''))
     result.innerHTML='<div class="block-actions">'+btn('again','Shuffle street')+
-      (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div>'+(positioned?'':'<div data-composition></div>')+
+      (r.action?'<button class="primary" data-block="save">Review street</button>':'')+'</div>'+
       (r.warnings||[]).map(w=>'<p class="block-warn">'+esc(w)+'</p>').join('')+
       (fit?'<small>Fitted preview only. Turn off Unsquare and search again for rectangular pins.</small>':'')+
-      (!r.lots.length?btn('relax','Clear filters and retry'):'<small>'+r.matched+' size matches · Select a lot. Shift-click to add. Ctrl-click to pin.'+(fit?'':' Drag a selected building or its gold handle to move or rotate and pin it.')+'</small>')+
-      r.lots.map((lot,i)=>'<article tabindex="0" data-lot="'+i+'"><figure><img hidden><figcaption></figcaption></figure><div>'+
-        '<b>'+(i+1)+' · '+esc(lot.facets?.displayName||lot.name)+'</b><small>'+format(lot.spanM)+' × '+format(lot.depthM)+' · '+Math.round(lot.pose?.bearing??r.bearing)%360+'°</small>'+
-        (lot.measured?'<small>'+format(lot.measured.streetEdgeM)+' from street edge'+
-          (lot.measured.nearestLot?' · '+format(lot.measured.nearestGapM)+' to lot '+Number(lot.measured.nearestLot):'')+'</small>':'')+
-        '<small class="lot-source" title="'+esc(lot.facets?.zoneName)+'">'+esc(lot.item.assetRef.packageName||lot.facets?.zoneName)+'</small>'+
-        (lot.hits.length?'<small>Matched '+esc(lot.hits.join(', '))+'</small>':'')+
-        '<small>'+esc(facetLabel(lot.facets)||lot.useEvidence)+'</small>'+
-        '<small data-model>'+(lot.namedFloors?lot.namedFloors+' floors in name':'Height unknown')+'</small>'+
-        lot.warnings.map(w=>'<small class="block-warn">'+esc(w)+'</small>').join('')+
-        '<div class="lot-card-actions">'+btn('pick',icon('crosshair')+'Select')+'<button type="button" aria-pressed="'+!!lot.pinned+'" data-block="pin">'+icon('pin')+(lot.pinned?'Pinned':'Pin')+'</button>'+
-        (lot.alternatives?.length?cardTool('swap','replace','Swap building'):'')+cardTool('copy','copy','Copy prefab name')+'</div>'+
-        properties(lot)+'<small class="raw-id" title="In-game prefab">'+esc(lot.name)+'</small></div></article>').join('')
+      gallery(r,fit)+(positioned?'':'<div data-composition></div>')
     if(r.lots.length&&!positioned){
       const z=zone()
       model.fitSettings=z.fitSettings??={open:false,fitted:true,verify:!!fields.autoFit?.checked,maxDistortionPercent:12,overflowM:2,clearanceM:0}
@@ -820,20 +885,16 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
       const card=input.closest('[data-lot]'),lot=r.lots[+card.dataset.lot]
       if(requesting){input.checked=!input.checked;return}
       lot.lockedFields=[...card.querySelectorAll('[data-lock]:checked')].map(v=>v.dataset.lock)
-      const n=lot.lockedFields.length
-      card.querySelector('.lot-locks summary').textContent='Keep properties'+(n?' · '+n:'')
       selection()
     }
-    const arts=[...result.querySelectorAll('figure')]
-    arts.forEach((art,i)=>{
+    result.querySelectorAll('[data-lot]').forEach((card,i)=>{
       const lot=r.lots[i]
-      const swap=art.parentElement.querySelector('[data-block=swap]')
-      if(swap)swap.disabled=lot.pinned||!!lot.lockedFields?.length
-      mountTagEditor(art.nextElementSibling,lot.item.assetRef,{snapshot,manualTags:lot.manualTags,onSave:tags=>{
+      mountTagEditor(card.querySelector('.lot-info .lot-drawer'),lot.item.assetRef,{snapshot,manualTags:lot.manualTags,onSave:tags=>{
         lot.manualTags=tags;filters.reload()
       }})
     })
     model.refreshArt()
+    updateJump()
     if(replaceIndex!=null)el('[data-lot="'+replaceIndex+'"] [data-block=swap]')?.focus({preventScroll:true})
     map.redraw()
   }
@@ -936,6 +997,7 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     historyControls()
     if(edit)map.redraw()
     fillControls()
+    if(!failed&&!shuffle&&!edit&&!only&&!reroll&&!zone()?.dirty&&!result.querySelector('.lotFit[open]'))showGallery()
     if(!all&&shuffle&&model.report?.lots.every(l=>l.pinned)&&model.report?.lots.length)status.textContent='All buildings pinned. Unpin one to change it.'
   }
   zonePick.onchange=()=>select(+zonePick.value)
@@ -974,6 +1036,11 @@ export function openBlock(s,feature,{send,map,choose,toast,refresh,unsquare,upda
     }
     const op=e.target.closest('button')?.dataset.block
     if(!op||building)return
+    if(op==='gallery'){
+      if(jump.classList.contains('at-gallery'))panel.scrollTop=0
+      else showGallery()
+      return
+    }
     if(op==='pause')return model.pause()
     if(op==='close'){
       if(!locked()||confirm('Discard this preview and its pinned choices? Use Pause to keep them in this tab.'))close()
