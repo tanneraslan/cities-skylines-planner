@@ -639,6 +639,21 @@ function clearAcross(a,mid,gap,site,occupied,roadsOnly=false){
   return !site.sides.some(crosses)&&!occupied.some(b=>(!roadsOnly||b.kind)&&intersects(box,b.box)&&edges(b.points).some(crosses))
 }
 
+// After a player turns two rows, a single remaining grid address between
+// their backs can face the old street. Leave that gap as yard space. Use
+// the actual ends of both claims so unrelated narrow lots remain available.
+function betweenYards(zone,first,second){
+  if(zone.lengthM>=2*CELL)return false
+  function touches(row,p,q){
+    const f=frame(row.polygon[3],row.polygon[2])
+    if(!f)return false
+    const [u,v]=f.local(p),[x,y]=f.local(q)
+    return u>=-CELL&&u<=f.length+CELL&&v>=-.025&&v<=CELL+.025&&y-v>Math.abs(x-u)
+  }
+  const joins=(p,q)=>first.some(r=>touches(r,p,q))&&second.some(r=>touches(r,q,p))
+  return joins(zone.start,zone.end)||joins(zone.end,zone.start)
+}
+
 function continuousRows(sources,site,occupied,city,zones,priority,pair,pairedOnly=false){
   const runs=[]
   for(const source of sources)for(const choice of source.choices){
@@ -785,6 +800,7 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
   const orientations=sources.flatMap(s=>s.choices).filter(o=>!replaced.has(o))
   const priority=preferred!==undefined?closestOrientation(orientations,preferred):null
   const pair=facingPair(priority,orientations,depth,site,occupied)
+  let turned
   // Honor one street before allocating the rest by depth and usable width.
   // The same clipping, water, grid and obstruction checks apply to both.
   if(pattern==='rows'){
@@ -799,7 +815,9 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
       distribute(rows,site,first,occupied,city,zones,priority)
       if(pair&&zones.length){
         const other=sources.find(s=>s.choices.includes(pair.choice))
+        const split=zones.length
         distribute(other.rows,site,other.limit,occupied,city,zones,pair.choice,{mark:false})
+        if(zones.length>split)turned={first:zones.slice(0,split),second:zones.slice(split),count:zones.length}
       }
     }
     if(!zones.length)warnings.push('That frontage is no longer available. Showing automatic alignment.')
@@ -816,6 +834,9 @@ export function detectFrontages(city,plan,{points,depth=4,preferred,frontageMode
     if(explicit)continue
     if(zones.length&&rows[0]?.source==='boundary')continue
     distribute(rows,site,limit,occupied,city,zones)
+  }
+  if(turned)for(let i=zones.length-1;i>=turned.count;i--){
+    if(betweenYards(zones[i],turned.first,turned.second))zones.splice(i,1)
   }
   if(!zones.length&&gameGrid){
     warnings.push(orientations.length?'No usable game cells here. Pick a curb with Face street to try a custom layout.':

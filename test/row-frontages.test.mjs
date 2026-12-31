@@ -77,6 +77,26 @@ test('picking a side street turns both rows even if only the top and bottom have
   }
 })
 
+test('turning a block leaves the one-cell gap between back yards open without hiding the original curb',()=>{
+  const points=rectangle(104,104)
+  const network=points.map(([x,y],i)=>{
+    const [a,b]=points[(i+1)%4]
+    return {kind:'roads',width:16,pts:[x,0,-y,x,0,-y,a,0,-b,a,0,-b]}
+  })
+  const grid=[{size:[11,5],pos:[28,0,-52],direction:[-1,0],
+    runs:Array.from({length:5},(_,i)=>[i,0,11])}]
+  const run=preferred=>detectFrontages({bounds,network},plan,{points,depth:5,preferred},{grid})
+  const original=run()
+  assert.equal(original.zones[0].lengthM,88)
+  for(const choice of original.orientations.filter(o=>o.start[1]===o.end[1])){
+    const turned=run([choice.start,choice.end])
+    assert.deepEqual(turned.zones.map(z=>z.lengthM),[88,88])
+    assert.equal(turned.zones[0].segmentId,choice.segmentId)
+    assert.deepEqual(turned.orientations,original.orientations)
+  }
+  assert.equal(original.orientations.length,4)
+})
+
 test('a short saved curb does not hide the full street when intentionally turning a block',()=>{
   const points=rectangle(96,96)
   const network=points.map(([x,y],i)=>{
