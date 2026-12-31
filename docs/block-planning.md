@@ -21,7 +21,9 @@ The directed line uses east and south metres. Depth is in 8 m cells. Setback use
 
 In **Lots**, drag a corner, hold an edge to add a corner, or right-click a corner to remove it. Escape during a drag restores the previous outline. These gestures work while sketching a lot polygon or editing a plan area. Finish the outline to detect streets. Hover over a proposed building to see its name, source, lot dimensions and pin state.
 
-**Gap** (`spacingM`) reserves space between neighboring game lots in half-metre increments. Zero allows adjacent lots to touch. **Setback** (`setback`) measures from the selected edge to the front of the game lot. A building can have additional yard space inside its lot. An estimated street edge may differ from the curb. Leave enough depth for the front yard when drawing a polygon.
+**Gap** (`spacingM`) reserves space between neighboring game lots in half-metre increments. Zero allows adjacent lots to touch. When the gap is clear and at most 8 m wide, the parcel preview divides it evenly into side yards. This keeps the building positions and game lot dimensions unchanged. Wider breaks, obstructions, manually moved buildings and reshaped rows keep their original gaps.
+
+**Setback** (`setback`) measures from the selected edge to the front of the game lot. A building can have additional yard space inside its lot. An estimated street edge may differ from the curb. Leave enough depth for the front yard when drawing a polygon.
 
 Try zero gap for an attached street, then try a narrow detached home with 2.5 m between lots and 3.5 m of setback. These values are examples. A five-metre setback on a curved street needs room for both the house and the yard. Automatic street detection uses short straight frontages around a bend. Check driveways and the remaining wedges between lots.
 

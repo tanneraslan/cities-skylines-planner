@@ -112,7 +112,7 @@ test('only clear front yards reach a tapered property edge across half-metre add
   const row=planBlock(city,{...plan,features:[pin]},input,[building(7,2,2)])
   const [first,second]=row.lots
   assert.ok(first.plot.some(([x,y])=>x===0&&y===0))
-  assert.ok(first.plot.some(([x,y])=>x===16&&Math.abs(y-16*4/33.5)<1e-6))
+  assert.ok(first.plot.some(([x,y])=>x===16.75&&Math.abs(y-16.75*4/33.5)<1e-6))
   assert.equal(Math.min(...second.plot.map(q=>q[1])),9)
   assert.deepEqual(row.lots.map(l=>l.offsetM),[0,17.5])
   assert.deepEqual(row.placement.reserved,[])
@@ -174,8 +174,29 @@ test('a break in the middle of a street restarts the spacing at its far side',()
   const run=extra=>planBlock({...city,places:[place]},plan,{...input,...extra},[home])
   const row=run()
   assert.deepEqual(row.lots.map(l=>l.offsetM),[0,19,29,39])
+  assert.deepEqual(row.lots.map(l=>Math.max(...l.plot.map(q=>q[0]))),[8,28,38,47])
   const shuffled=run({...row.nextShuffle,selectedOffsets:[19]})
   assert.deepEqual(shuffled.lots.map(l=>l.offsetM),[0,19,29,39])
+})
+test('side yards meet halfway without moving buildings or absorbing reserved strips',()=>{
+  const pool=['Cottage','Bungalow','Duplex'].map((name,i)=>building(i+1,2,3,name))
+  const bounds=poly=>[Math.min(...poly.map(q=>q[0])),Math.max(...poly.map(q=>q[0]))]
+    .map(x=>Math.round(x*1e6)/1e6||0)
+  for(const side of ['left','right']){
+    const run=(spacingM,places=[])=>planBlock({...city,places},plan,{...opts,side,spacingM,end:[32+spacingM,0]},pool)
+    for(const gap of [.5,2.5,8]){
+      const row=run(gap)
+      const line=16+gap/2
+      assert.deepEqual(row.lots.map(l=>bounds(l.plot)),[[0,line],[line,32+gap]])
+      assert.deepEqual(row.lots.map(l=>bounds(l.outline)),[[0,16],[16+gap,32+gap]])
+      assert.deepEqual(row.action.items.map(i=>i.points[0][0]),[8,24+gap])
+      assert.deepEqual(row.gaps,[{offsetM:16,lengthM:gap}])
+      for(const l of row.lots)assert.deepEqual(l.alternatives[0].plot,l.plot)
+    }
+    const place={pos:[20,0,side==='left'?28:-28],rotation:[0,0,0,1],lot:[1,1],kind:'building'}
+    assert.deepEqual(run(8,[place]).lots.map(l=>bounds(l.plot)),[[0,16],[24,40]])
+    assert.deepEqual(run(10).lots.map(l=>bounds(l.plot)),[[0,16],[26,42]])
+  }
 })
 test('a spacing interval crossing an occupied address cannot join two isolated row homes',()=>{
   const row={...building(1,1,3,'Townhome'),facets:{housing:'row'}}

@@ -668,6 +668,22 @@ function assemble(context,row,fit=null){
   const gap=to=>{
     if(to-cursor>EPS)gaps.push({offsetM:cursor,lengthM:round(to-cursor)})
   }
+  // Split deliberate spacing into side yards without changing the game lots.
+  // Only bridge a clear strip up to one zoning cell. Longer breaks, moved
+  // buildings and adjusted cages may have other uses for that land.
+  const propertyLines=new Map()
+  if(p.spacingM>0&&p.spacingM<=CELL&&!poses.size&&!fit?.adjustedCount&&!fit?.blockedCount){
+    const {available,yards}=context
+    for(let i=1;i<row.length;i++){
+      const left=row[i-1],from=left.offset+left.choice.span*CELL,to=row[i].offset
+      if(to-from!==p.spacingM)continue
+      let clear=true
+      for(let j=from/p.step;j<to/p.step;j++){
+        if(available[j]!==p.depth||(yards&&yards[j]>-p.setback+EPS)){clear=false;break}
+      }
+      if(clear)propertyLines.set(i,(from+to)/2)
+    }
+  }
   function makeLot(offset,choice,index,alternative){
     const {span,back,hits,a}=choice
     const pose=poses.get(offset)
@@ -705,7 +721,8 @@ function assemble(context,row,fit=null){
     item.note+=' '+choice.useEvidence+'.'
     if(notes.length)item.note+=' '+notes.join(' ')
     const front=(fit?.lots[index].outline??outline).slice(0,2).map(q=>p.local(q)[0])
-    const plot=pose?outline:zone.plot(Math.min(...front),Math.max(...front),context)
+    const plot=pose?outline:zone.plot(propertyLines.get(index)??Math.min(...front),
+      propertyLines.get(index+1)??Math.max(...front),context)
     return {name:a.name,displayName:pin.name,packageName:a.packageName,version:a.version,namedFloors:namedFloors(a.name),center,outline,plot,offsetM:offset,spanM:span*CELL,depthM:back*CELL,hits,warnings:notes,useEvidence:choice.useEvidence,
       ...(pose?{pose}:{}),assetId:a.assetId,facets:a.facets,manualTags:a.facets?.manualTags??[],pinned:row[index].pinned,
       lockedFields:context.locked.get(offset/CELL)?.fields??[],
