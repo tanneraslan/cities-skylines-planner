@@ -1,6 +1,7 @@
 import {modes,services,linesFor,lengthOf,stopPoints} from '/transit.mjs'
 import {button as b,esc,panel,$} from './ui.mjs'
 import {units} from './map.mjs'
+import {silhouette,picture,observeArt} from './art.mjs'
 
 function toggle(s,key,name,col,amount=''){
   const visible=s.layers[key]!==false
@@ -15,22 +16,23 @@ export function serviceTab(s){
   return '<h3>Transport</h3>'+b('tool-transit','bus','Plan a line','primary')+
     (s.isolate?b('showall',null,'Restore lines & markers','outline'):'')+
     toggle(s,'lines','Route lines','#087765',lines.length)+toggle(s,'stops','Stops & transfers','#315c76')+
-    toggle(s,'reach','400 m radius','#91bbc1')+(s.layers.reach?'<small>Straight-line distance from visible stops. Rivers and barriers are ignored.</small>':'')+
+    toggle(s,'reach','400 m radius','#91bbc1')+
     toggle(s,'cargo','Cargo routes','#83523a')+toggle(s,'tracks','Tram tracks','#7065ae',n)+
-    '<small>Track shows saved street infrastructure. Turn on streets to see it.</small>'+
+    (s.layers.reach?'<small>400 m from visible stops, ignoring barriers.</small>':'')+
+    (s.layers.tracks&&!s.layers.roads?'<small>Turn on roads to see tram tracks.</small>':'')+
     (lines.length?'<h3>By mode</h3>'+Array.from(types).map(t=>toggle(s,'type_'+t,modes[t][0],modes[t][1],lines.filter(f=>f.transport.type===t).length)).join('')+
-    '<h3>Lines</h3>'+lines.map(f=>'<button class="tile routeCard" data-action="'+(f.status?'select-':'route-')+esc(f.id)+'">'+badge(f.transport)+'<strong>'+esc(f.name)+'</strong><small>'+esc(f.status|| (f.savedPath?'Saved lane path':f.approximate?'Saved waypoints':f.curves?'Export':'Example'))+' · '+f.transport.stops.length+' stops</small></button>').join(''):
-    '<p>No routes in this view. Plan stops and bends with the bus tool.</p>')+
+    '<h3>Lines</h3>'+lines.map(f=>'<button class="tile routeCard drawing" data-action="'+(f.status?'select-':'route-')+esc(f.id)+'">'+
+      '<span class="drawing-shape" style="color:'+esc(f.transport.color)+'">'+silhouette(f)+'</span><span>'+badge(f.transport)+'<strong>'+esc(f.name)+'</strong><small>'+esc(f.status|| (f.savedPath?'Saved lane path':f.approximate?'Saved waypoints':f.curves?'Export':'Example'))+' · '+f.transport.stops.length+' stops</small></span></button>').join(''):
+    '<small>No transit lines in this view.</small>')+
     (lines.some(f=>f.approximate)?'<p>Dashed saved routes join waypoints in order. Vehicle paths may differ.</p>':'')+
-    '<h3>Map export</h3>'+b('mapview','upload','Open .cs2map','outline')+
-    (s.city.transit!==s.city.observedTransit?b('unload',null,'Restore save lines'):'')+
-    '<p>Temporarily replace saved route guides with exported curves in this browser. Plan edits stay separate.</p>'+
     '<h3>City services</h3>'+toggle(s,'facilities','Service markers','#ad4b4a',places.length)+
     Object.entries(services).map(([k,[label,,col]])=>{
       const n=places.filter(p=>p.service===k).length
       return n?toggle(s,'svc_'+k,label,col,n):''
     }).join('')+b('tool-pin','map-pin','Add a service pin','outline')+
-    '<p>Symbols show sites, not service quality. Select a pin or station for details.</p>'
+    '<h3>Route guides</h3>'+b('mapview','upload','Open .cs2map','outline')+
+    (s.city.transit!==s.city.observedTransit?b('unload',null,'Restore save lines'):'')+
+    '<small>Replaces route guides for this session only.</small>'
 }
 function options(dict,current){
   return Object.entries(dict).map(([v,[label]])=>'<option value="'+v+'" '+(v===current?'selected':'')+'>'+esc(label)+'</option>').join('')
@@ -86,13 +88,16 @@ export function evidenceLine(asset){
     (e.placedCount==null?'':' · '+esc(e.placedCount)+' matching buildings')+
     (e.lotMatch==='different'?' · Lot dimensions differ':'')+'</small>'
 }
-export function renderMatches(r){
+export function renderMatches(r,box){
   const counts=r.counts
   const dist=n=>Number.isFinite(n)?units(n):'unknown'
-  return '<p>'+counts.matched+' matching lots · '+counts.unknownLot+' unknown · '+counts.noFit+' did not fit the tested positions</p>'+
+  const inspector=box.closest('#inspector')
+  inspector.stopSiteArt?.()
+  box.innerHTML='<p>'+counts.matched+' matching lots · '+counts.unknownLot+' unknown · '+counts.noFit+' did not fit the tested positions</p>'+
     (r.warnings||[]).map(v=>'<p>'+esc(v)+'</p>').join('')+
-    r.matches.map((m,i)=>'<div class="tile"><b>'+esc(m.name)+'</b><small>'+esc(m.packageName)+' · '+m.lotMetres.width+' × '+m.lotMetres.depth+' m</small>'+
-      evidenceLine(m)+'<small>Road '+dist(m.roadDistanceM)+' · Rail '+dist(m.railDistanceM)+'</small><p>'+esc(m.issues.join(', ')||'Verify in game')+'</p>'+
+    r.matches.map((m,i)=>'<div class="tile">'+picture+'<b>'+esc(m.name)+'</b><small>'+esc(m.packageName)+' · '+m.lotMetres.width+' × '+m.lotMetres.depth+' m</small>'+
+      '<details><summary>Access &amp; source</summary>'+evidenceLine(m)+'<small>Road '+dist(m.roadDistanceM)+' · Rail '+dist(m.railDistanceM)+'</small></details><p>'+esc(m.issues.join(', ')||'Verify in game')+'</p>'+
       b('preview-'+i,'scan','Preview','outline')+b('reserve-'+i,'map-pin','Pin site','outline')+'</div>').join('')+
     '<p>Estimates use the lot and nearby terrain. Entitlement, entrance geometry, in-game unlocks and placement still need verification.</p>'
+  inspector.stopSiteArt=observeArt(box,r.matches.map(m=>({...m,assetName:m.name})))
 }

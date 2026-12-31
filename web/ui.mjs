@@ -1,3 +1,5 @@
+import {assetTile,browseArt,planList,pinAction,observeArt,picture,silhouette,groupLevels,projectPreviews} from './art.mjs'
+import {memberRef} from '/asset-pin.mjs'
 import {pinDetails,pinLayer,showArtwork} from './pins.mjs'
 import {paintDock,paintSidebar,curveIcon} from './hud.mjs'
 import {routeModes,routePrompt} from '/route-drawing.mjs'
@@ -82,6 +84,9 @@ function layerReport(c){
 }
 export function sidebar(s){
   s.closeMemberArt?.()
+  s.closePlanArt?.()
+  s.closePackageArt?.()
+  s.byBuilding??=true
   const all=s.plan.features.filter(display),count=key=>all.filter(f=>f.status===key).length,pending=count('review')
   $('#tabs').innerHTML=['Layers','Transit','Plans','Assets'].map(t=>b('tab-'+t,null,t+(t==='Plans'&&pending?' ('+pending+')':''),s.tab===t?'chosen':'')).join('')
   $('#revision').textContent='Revision '+s.plan.revision+'  ·  '+s.city.roads.toLocaleString()+' roads  ·  '+s.city.rails.toLocaleString()+' rails'
@@ -108,10 +113,14 @@ export function sidebar(s){
     el.innerHTML=pinLayer(s,all)+(older?b('updates-0','refresh-cw','Check '+older+' older proposal'+(older===1?'':'s'),'tile review'):'')+'<h3>Plans & annotations</h3><input id="filter" type="search" placeholder="Find by name or note" aria-label="Filter plans" value="'+esc(s.filter)+'"><div id="drawings"></div>'
     drawings(s)
   }else{
-    el.innerHTML='<h3>Local playset</h3><div class="row assetTabs">'+b('packages',null,'Packages',s.byBuilding?'':'active')+b('byBuilding',null,'Buildings',s.byBuilding?'active':'')+'</div>'+(s.byBuilding?buildingForm(s):'<form id="search"><label>Package name or ID<input id="query" required minlength="3" maxlength="100" placeholder="e.g. Roundhouse" value="'+esc(s.query)+'"></label><label>Building name (optional)<input id="asset" maxlength="100" value="'+esc(s.asset)+'"></label><button class="primary">Search packages</button></form><p>Search uses files on this PC. A package can be enabled without every building being available in game.</p><div id="results"></div>')
+    el.innerHTML='<div class="row assetTabs">'+b('byBuilding','building-2','Buildings',s.byBuilding?'active':'')+
+      b('packages','package','Packages',s.byBuilding?'':'active')+'</div>'+(s.byBuilding?buildingForm(s):
+      '<form id="search"><input type="search" aria-label="Package name or ID" id="query" required minlength="3" maxlength="100" placeholder="Package name or ID" value="'+esc(s.query)+'">'+
+      '<input id="asset" aria-label="Building name" maxlength="100" placeholder="Building name (optional)" value="'+esc(s.asset)+'"><button class="primary">Search packages</button></form><div id="results"></div>')
     if(s.byBuilding)buildingResults(s);else results(s)
   }
   paintSidebar($('#tabs'),el)
+  if(s.tab==='Projects')projectPreviews(el,s)
   el.scrollTop=top
 }
 export function updateDialog(data){
@@ -138,24 +147,35 @@ export function updateDialog(data){
 }
 
 export function drawings(s){
-  const items=s.plan.features.filter(f=>display(f)&&(f.name+' '+f.kind+' '+f.note+' '+(f.category||'')+' '+(f.group?.title||'')).toLowerCase().includes(s.filter.toLowerCase()))
-  $('#drawings').innerHTML=['review','draft','accepted'].map(status=>{
-    const list=items.filter(f=>f.status===status).reverse()
-    return list.length?'<h3>'+status+' · '+list.length+'</h3>'+list.map(f=>'<button class="tile '+status+(s.selection===f.id?' current':'')+'" data-action="select-'+esc(f.id)+'">'+esc(f.name)+'<small>'+f.kind+' · '+f.author+(f.category?' · '+esc(f.category):'')+(f.group?' · '+esc(f.group.title):'')+'</small></button>').join(''):''
-  }).join('')||'<p>No matching plans. Draw a sketch, trace a route, or mark a site with the map tools.</p>'
+  const items=s.plan.features.filter(f=>display(f)&&((f.assetRef?.assetName||'')+' '+(f.assetRef?.packageName||'')+' '+f.name+' '+f.kind+' '+f.note+' '+(f.category||'')+' '+(f.group?.title||'')).toLowerCase().includes(s.filter.toLowerCase()))
+  planList($('#drawings'),s,items)
 }
 export function results(s){
   const el=$('#results');if(!el)return
+  s.closePackageArt?.()
   if(s.searching){el.textContent='Reading local package headers…';return}
   if(!s.inventory){el.textContent=s.error||'';return}
   const {total,packages,offset,warnings}=s.inventory
-  el.innerHTML=((warnings||[]).includes('origin-census-partial')?'<p>Some package headers could not be checked. Source matches may be incomplete.</p>':'')+'<small>'+total+' matching packages. Up to 40 packages and 40 assets each.</small><div class="row">'+
+  const refs=[]
+  el.innerHTML=((warnings||[]).includes('origin-census-partial')?'<p>Incomplete package scan. Check sources.</p>':'')+
+    '<div class="row"><strong>'+total+(total===1?' package':' packages')+'</strong>'+
     (offset?b('page-'+(offset-40),null,'Previous'):'')+(packages.some(p=>p.assetCount>offset+40)?b('page-'+(offset+40),null,'Next 40 assets'):'')+'</div>'+
-    packages.map((p,i)=>'<article class="tile"><b>'+esc(p.name)+'</b><small>'+esc(p.status)+' · '+esc(p.id)+'</small>'+
-    (p.issues?.length?'<small>'+esc(p.issues.join(', '))+'</small>':'')+
-    (p.coverReview?'<p>Cover · '+esc(p.coverReview.visible.join(', '))+'</p>':'')+
-    (p.hasThumbnail?b('cover-'+i,'image','Show package cover','outline')+'<div id="cover'+i+'"></div>':'')+
-    '<h3>Asset records · '+(p.assetCount||0)+'</h3>'+(p.assets||[]).map((a,j)=>'<p><strong>'+esc(a.name)+'</strong><br>'+esc(a.type)+(a.lotCells?' · '+esc(a.lotCells.width)+' × '+esc(a.lotCells.depth)+' cells':'')+evidenceLine(a)+(a.visualReview?'<br>'+esc(a.visualReview.visible.join(', ')):'')+'</p>'+b('asset-'+i+'-'+j,'map-pin','Mark candidate','outline')).join('')+'</article>').join('')
+    packages.map((p,i)=>'<article class="pack-result"><div class="pack-title"><b>'+esc(p.name)+'</b><small>'+esc(p.status)+' · '+(p.assetCount||0)+' assets</small></div>'+
+      (p.issues?.length?'<small class="asset-notice">'+esc(p.issues.join(', '))+'</small>':'')+
+      (p.hasThumbnail?'<button class="pack-cover" title="View package cover" data-action="cover-'+i+'" id="cover'+i+'">'+picture+'</button>':'')+
+      '<details><summary>Package details</summary><small>'+esc(p.id)+' · '+esc(p.version)+'</small>'+
+      (p.coverReview?'<p>'+esc(p.coverReview.visible.join(', '))+'</p>':'')+'</details>'+
+      '<div class="asset-grid">'+(p.assets||[]).map((a,j)=>{
+        refs.push(memberRef(a,p))
+        return assetTile({name:a.name,pack:a.type==='BuildingPrefab'?'':a.type,lot:a.lotCells,
+          details:evidenceLine(a)+(a.lotCells?'<small>'+esc(a.lotCells.width)+' × '+esc(a.lotCells.depth)+' cells</small>':'')+
+            (a.visualReview?'<p>'+esc(a.visualReview.visible.join(', '))+'</p>':''),
+          actions:pinAction('asset-'+i+'-'+j,a.name)})
+      }).join('')+'</div></article>').join('')
+  groupLevels(el,refs,s.inventory)
+  const stop=browseArt(el,refs)
+  const covers=observeArt(el,packages.filter(p=>p.hasThumbnail).map(p=>({coverOnly:true,packageId:p.id,version:p.version,packageName:p.name})),'.pack-cover figure')
+  s.closePackageArt=()=>{stop();covers();s.closePackageArt=null}
 }
 export function profile(a,base=false){
   if(!a)return ''
@@ -167,6 +187,7 @@ export function profile(a,base=false){
 }
 export function panel(title,body){
   const el=$('#inspector')
+  el.stopSiteArt?.()
   el.hidden=false
   el.innerHTML='<div class="row"><h2>'+esc(title)+'</h2><div class="spacer"></div>'+b('close','x','','','Close')+'</div>'+body
   el.scrollTop=0
@@ -243,7 +264,8 @@ function groupPanel(f,s){
     '<div class="row">'+(stale?'':b('acceptGroup',null,'Accept all '+items.length,'primary'))+
     b('declineGroup',null,'Dismiss all','outline')+'</div>':
     f.status==='review'?'<small>Set changed. Review each remaining item separately.</small>':''
-  return '<section class="proposalSet"><strong>'+esc(group.title)+'</strong>'+list+
+  return '<section class="proposalSet"><strong>'+esc(group.title)+'</strong>'+
+    (items.length>4?'<details><summary>'+items.length+' drawings in set</summary>'+list+'</details>':list)+
     b('locateGroup','scan','Show together')+
     (complete&&!stale&&f.cubics?b('groupTopology','waypoints','Check route with set','outline'):'')+controls+'</section>'
 }
@@ -251,6 +273,7 @@ function groupPanel(f,s){
 export function inspect(f,s){
   const review=f.status==='review',draft=f.status==='draft',route=!!f.cubics,old=f.snapshot!==s.city.id
   panel(f.name,'<div class="mark">'+f.status+' · '+f.kind+' · '+f.author+'</div>'+
+    (route?profile(f.analysis,!!f.analysis?.designed):'')+
     (f.kind==='area'?b('planBlock','building-2','Plan lots','outline'):'')+
     (f.assetRef?pinDetails(f,s):'')+groupPanel(f,s)+
     (f.note?'<p style="white-space:pre-wrap">'+esc(f.note)+'</p>':'')+
@@ -260,7 +283,7 @@ export function inspect(f,s){
     (f.openEnds?.length?'<p>Intentional dead ends · '+f.openEnds.join(' and ')+'</p>':'')+
     (f.reason?'<h3>Design rationale</h3><p>'+esc(f.reason)+'</p>':'')+
     (review&&f.sourceId?'<p>Pink dashes show the original. Accepting archives it. Undo restores it.</p>':'')+
-    (route?profile(f.analysis,!!f.analysis?.designed)+(f.snaps?'<p>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm the junctions in game.</p>':'')+(f.mode!=='ground'&&!f.design?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+
+    (route?(f.snaps?'<small>'+f.snaps.filter(Boolean).length+' of 2 ends snapped. Confirm junctions in game.</small>':'')+(f.mode!=='ground'&&!f.design?'<p>'+f.mode+' · deck grade and clearance still need a design.</p>':''):'')+
     (route?'<label>Grade ceiling (%)<div class="row"><input id="limit" type="number" min=".05" max="30" step=".05" value="'+(f.kind==='rail'?'0.95':'6')+'">'+b('grade',null,'Check profile','outline')+'</div></label><div id="estimate"></div>':'')+
     (review||draft?'<div class="row">'+(review&&old?'':b('accept','check',review?(f.group?'Accept item':'Accept'):'Approve draft','primary'))+(review?b('decline','x',f.group?'Dismiss item':'Dismiss','outline'):'')+'</div>':'')+
     (!review&&(route||f.kind==='sketch')?'<hr><h3>Fit a proposal</h3>'+modes(f.mode)+endChoices(f)+'<label>Snap distance in metres<input id="radius" type="number" value="12" min="0" max="50"></label><div class="row">'+b('fit-road','route','Road','outline')+b('fit-rail','train-track','Rail','outline')+'</div>':'')+
@@ -268,7 +291,14 @@ export function inspect(f,s){
     (route?auditForm(f):'')+
     (f.kind==='area'?b('survey','scan','Survey this area','outline')+(!s.city.demo?siteForm():''):'')+
     '<hr><div class="row wrap">'+b('edit','spline','Edit','outline')+b('focus','scan','Locate')+b('delete','trash-2','','danger','Delete')+'</div>')
-  if(f.assetRef)showArtwork(s)
+  const inspector=$('#inspector')
+  if(f.assetRef){
+    const pin=inspector.querySelector('.pinDetails')
+    inspector.querySelector('.mark').after(pin)
+    showArtwork(s)
+  }else if(f.points?.length>1||route){
+    inspector.querySelector('h2').insertAdjacentHTML('beforebegin',silhouette(f))
+  }
 }
 export function gradePanel(a){
   const el=$('#estimate')

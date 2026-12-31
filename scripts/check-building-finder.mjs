@@ -60,8 +60,27 @@ try{
     return r.fulfill({json:{snapshot,...findBuildings(catalog,[],options,tags)}})
   })
   await page.goto('http://127.0.0.1:'+server.address().port)
+  // Interleaved levels share a tile, never a pin target. A different pack
+  // or different lot size must remain a separate result.
+  assert.deepEqual(await page.evaluate(async()=>{
+    const {groupLevels,assetTile,pinAction}=await import('/art.mjs')
+    const refs=[1,1,4,3].map((level,i)=>({assetName:'Brick_L'+level+'_3x4',
+      packageId:i===1?'other':'first',version:'1',lotCells:{width:i===3?4:3,depth:4}}))
+    const root=document.createElement('div'),report={}
+    const draw=()=>{
+      root.innerHTML=refs.map((r,i)=>assetTile({name:r.assetName,actions:pinAction('test-'+i,'Brick'),details:''})).join('')
+      groupLevels(root,refs,report)
+    }
+    draw()
+    const select=root.querySelector('select')
+    select.value='2'
+    select.dispatchEvent(new Event('change'))
+    draw()
+    return [...root.querySelectorAll('article:not([hidden])')].map(n=>[n.querySelector('button').dataset.action,n.querySelector('.thumb-slot').dataset.sourceIndex])
+  }),[['test-2','2'],['test-1','1'],['test-3','3']])
   await page.click('[data-action=tab-Assets]')
-  await page.click('[data-action=byBuilding]')
+  await page.waitForSelector('#memberSearch')
+  assert(!await page.locator('.asset-options').evaluate(el=>el.open))
   await page.click('.buildingFilters summary')
   await page.locator('.bf-grid.groups [data-pick-filter=groups]').first().waitFor()
   await page.click('[data-theme=NA]')
@@ -98,7 +117,9 @@ try{
   await submit()
   assert.equal(await page.textContent('#members article b'),'Prairie Square B')
   assert.equal(await page.locator('#members article').count(),1)
-  assert.equal(await page.locator('#members article details small').first().isVisible(),false)
+  assert(await page.isChecked('[data-previews]'))
+  assert.equal(await page.locator('#members .asset-facts').first().isVisible(),false)
+  await page.click('#members .asset-inspect > summary')
   await page.click('#members .assetTagEditor summary')
   await page.fill('.assetTagEditor input','manual only')
   assert.equal(new Set(previews.map(r=>r.assetId)).size,previews.length)
@@ -141,6 +162,14 @@ try{
   await page.click('.bf-foot [data-close]')
   await submit()
   await page.waitForSelector('#members strong:text("5 candidates")')
+  await page.check('[data-previews]')
+  const photos=page.locator('#members .thumb-slot figure')
+  const [a,b]=await Promise.all([photos.first().boundingBox(),photos.nth(1).boundingBox()])
+  assert(a.y===b.y&&b.x>a.x&&a.width>=110)
+  await photos.nth(1).click()
+  assert(await page.locator('#members .asset-inspect[open] .asset-facts').isVisible())
+  await photos.nth(1).click()
+  await page.uncheck('[data-previews]')
   await page.click('[data-gallery]')
   const gallery=page.locator('.building-gallery')
   const card=label=>gallery.locator('article').filter({hasText:label})

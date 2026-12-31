@@ -544,7 +544,7 @@ $('#inspector').onsubmit=async e=>{
   try{
     const a=await api('sites?'+q)
     if(id!==s.selection||!box.isConnected||a.revision!==s.plan.revision||a.snapshot!==s.city.id)return
-    s.matches=a;box.innerHTML=renderMatches(a);box.scrollIntoView({block:'nearest'})
+    s.matches=a;renderMatches(a,box);box.scrollIntoView({block:'nearest'})
   }catch(e){box.textContent=e.message}
 }
 async function search(offset=0){

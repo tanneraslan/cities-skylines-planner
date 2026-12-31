@@ -53,6 +53,45 @@ export function paintDock(bar,state){
   }
 }
 
+const shortLabels={roads:'Roads',rails:'Rail',walk:'Paths',cycle:'Cycling',lots:'Buildings',
+  zoneGrid:'Zone grid',zoning:'Zoning',districts:'Districts',power:'Power',pipe:'Pipes',waterways:'Shipping',
+  water:'Depth',relief:'Terrain',contours:'Contours',names:'Labels',lines:'Routes',stops:'Stops',cargo:'Cargo',
+  tracks:'Tram tracks',reach:'400 m',facilities:'Services',svc_connection:'Links'}
+
+function layerTiles(contents){
+  let grid
+  for(const el of [...contents.children]){
+    if(el.matches('.road-key')){
+      // The road legend belongs under the complete base map, not between tiles.
+      continue
+    }
+    const key=el.dataset.action?.slice(6)
+    if(!el.matches('button.line[data-action^="layer-"]')||!(key in layers||key==='reach')){
+      grid=null
+      continue
+    }
+    if(!grid){
+      grid=document.createElement('div')
+      grid.className='layer-tiles'
+      el.before(grid)
+    }
+    const label=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE)
+    if(label){
+      const full=label.textContent.trim()
+      el.title=full
+      el.setAttribute('aria-label',el.textContent.trim())
+      label.textContent=shortLabels[key]||full
+    }
+    if(key==='reach'){
+      const radius=document.createElement('img')
+      radius.src='/icons/circle-dashed.svg'
+      radius.alt=''
+      el.querySelector('i').replaceWith(radius)
+    }
+    grid.append(el)
+  }
+}
+
 export function paintSidebar(nav,contents){
   nav.setAttribute('aria-label','City panels')
   for(const button of nav.querySelectorAll('button')){
@@ -75,4 +114,5 @@ export function paintSidebar(nav,contents){
     button.prepend(image)
     nativeImage(image,name)
   }
+  layerTiles(contents)
 }

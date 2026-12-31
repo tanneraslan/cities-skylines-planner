@@ -13,11 +13,12 @@ export function pinDetails(f,s){
   const a=f.assetRef,ground=pinTerrain(s.city,f)
   const info=ground&&!ground.unknown?ground.relief.toFixed(1)+' m relief'+(ground.wet?' · Water detected':''):'Terrain unverified'
   return '<div class="pinDetails">'+(s.city.demo?'':picture)+'<div class="pinMeta"><b>'+lot(a)+'</b><span>'+info+'</span></div>'+
-    '<strong>'+esc(a.assetName)+'</strong><p>'+esc(a.packageName)+' · v'+esc(a.version)+'</p>'+
+    '<strong>'+esc(a.packageName)+'</strong><small>'+esc(a.assetName)+'</small>'+
+    '<details><summary>Placement tips</summary>'+
     '<small>'+(a.frontageOffsetM?'Gold marks the proposed frontage. ':a.lotCells?'Unrotated lot estimate. ':'')+
     (s.orbiting?'Height is schematic. ':'')+'Verify placement and access in game.</small>'+
     (a.lotCells?'<small>Drag the building to move it or the gold handle to turn it. Hold Shift to follow the frontage or turn in 15° steps.</small>':'')+
-    '<details><summary>Asset identifiers</summary><code>'+esc(a.packageId)+'</code><code>'+esc(a.assetId)+'</code>'+
+    '</details><details><summary>Asset identifiers</summary><code>'+esc(a.packageId)+' · v'+esc(a.version)+'</code><code>'+esc(a.assetId)+'</code>'+
     button('copyAsset','copy','Copy IDs')+'</details></div>'
 }
 

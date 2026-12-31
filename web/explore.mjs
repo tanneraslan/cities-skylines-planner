@@ -2,19 +2,22 @@ import {button as b,esc,$,panel} from './ui.mjs'
 import {evidenceLine} from './services.mjs'
 import {facetLabel,mountBuildingFilters,mountTagEditor} from './building-filters.mjs'
 import {api as companion} from './host.mjs'
-import {picture,observeArt} from './art.mjs'
+import {picture,observeArt,assetTile,browseArt,pinAction,groupLevels} from './art.mjs'
 import {memberRef} from '/asset-pin.mjs'
 
 const options=(items,key)=>items.map(([v,t])=>'<option value="'+v+'" '+(key===v?'selected':'')+'>'+t+'</option>').join('')
 export function buildingForm(s){
   const q=s.memberQuery??{}
-  return '<form id="memberSearch"><label>Building, collection or tag<input name="query" maxlength="100" value="'+esc(q.query)+'" placeholder="e.g. roundhouse"></label>'+
+  const fit=[q.width||'–',q.depth||'–'].join(' × ')
+  const advanced=q.width||q.depth||q.evidence&&q.evidence!=='any'
+  return '<form id="memberSearch"><input type="search" aria-label="Building, collection or tag" name="query" maxlength="100" value="'+esc(q.query)+'" placeholder="Building, collection or tag">'+
+    '<details class="asset-options"><summary>Lot &amp; source'+(advanced?' · '+(q.width||q.depth?esc(fit)+' cells':'Filtered'):'')+'</summary>'+
     '<div class="row">'+['width','depth'].map(k=>'<label>'+ (k==='width'?'Width':'Depth')+' (cells)<input type="number" name="'+k+'" min="1" max="1023" value="'+esc(q[k])+'"></label>').join('')+'</div>'+
     '<label>Lot fit<select name="fit">'+options([['exact','Exact dimensions'],['within','Up to these dimensions']],q.fit)+'</select></label>'+
     '<label class="row"><input name="rotate" type="checkbox" '+(q.rotate==='false'?'':'checked')+'> Allow rotation</label>'+
     '<label>Evidence<select name="evidence">'+options([['any','All eligible candidates'],['referenced','In save registry'],['group-supported','Matching package group'],['placed','Observed in save'],['reviewed','Individual visual review']],q.evidence)+'</select></label>'+
-    '<button class="primary" type="submit">Find buildings</button></form>'+
-    '<p>Search words rank matches. Selected filters are required. Check unlocks and placement in game.</p><div id="members"></div>'
+    '</details><button class="primary" type="submit">Find buildings</button></form>'+
+    '<div id="members"></div>'
 }
 const lotSize=a=>a.lotCells?a.lotCells.width+' × '+a.lotCells.depth+' cells'+(a.rotated?' · rotated':''):'Lot size unknown'
 
@@ -86,25 +89,40 @@ export function buildingResults(s){
     }})
   }
   if(s.memberPending){box.textContent='Checking local buildings…';return}
-  if(!s.members){box.textContent=s.memberError||'';return}
+  if(!s.members){
+    const recent=s.plan.features.filter(f=>f.assetRef&&['draft','review','accepted'].includes(f.status)).slice(-12).reverse()
+    if(s.memberError||s.city.demo||!recent.length){box.textContent=s.memberError||'';return}
+    box.innerHTML='<h3>On your plan</h3><div class="asset-grid">'+recent.map(f=>
+      '<button type="button" class="planned-thumb" data-action="select-'+esc(f.id)+'" title="Locate '+esc(f.name)+'">'+
+        picture+'<span>'+esc(f.name)+'</span></button>').join('')+'</div>'
+    const stop=observeArt(box,recent.map(f=>f.assetRef))
+    s.closeMemberArt=()=>{stop();s.closeMemberArt=null}
+    return
+  }
+  s.memberArt??=true
   const {offset,total,nextOffset,matches,warnings,limit}=s.members
-  box.innerHTML='<strong>'+total.toLocaleString()+(total===1?' candidate':' candidates')+'</strong>'+
+  box.innerHTML='<div class="result-strip"><strong>'+total.toLocaleString()+(total===1?' candidate':' candidates')+'</strong>'+
+    (offset?b('members-'+Math.max(0,offset-limit),'chevron-left','','','Previous'):'')+
+    (nextOffset!=null?b('members-'+nextOffset,'chevron-right','','','Next'):'')+
+    '<button type="button" data-refine>Filters</button></div>'+
     (!total?'<p>Try fewer words or remove a filter.</p>':s.members.textMatches===0?'<p>'+(matches[0]?.matchBoost?'Showing partial word matches.':'No word matches. Showing buildings that fit the lot and filters.')+'</p>':'')+
-    (warnings.some(k=>k.startsWith('origin-census'))?'<p>Some package headers could not be checked.</p>':'')+
-    (warnings.length?'<details><summary>Scan notes</summary><small>'+esc(warnings.join(', '))+'</small></details>':'')+
-    '<div class="row">'+(offset?b('members-'+Math.max(0,offset-limit),null,'Previous'):'')+
-    (nextOffset!=null?b('members-'+nextOffset,null,'Next'):'')+'</div>'+
-    (matches.length?'<div class="finder-views"><button type="button" data-gallery>Gallery</button>'+
-      '<label class="row"><input type="checkbox" data-previews '+(s.memberArt?'checked':'')+'> Show previews</label></div>':'')+
-    matches.map((a,i)=>'<article class="tile"><b>'+esc(a.facets.displayName||a.name)+'</b><small>'+
-    esc([a.packageName,a.facets.zoneName].filter(Boolean).join(' · '))+'</small>'+
-    (facetLabel(a.facets)?'<small>'+esc(facetLabel(a.facets))+'</small>':'')+
-    (a.matchBoost<6&&s.members.textMatches!=null?'<small>'+(a.matchBoost?'Partial word match':'Other candidate')+'</small>':'')+
-    '<p>'+lotSize(a)+'</p>'+
-    evidenceLine(a)+(a.nameCollision?'<p>Duplicate name. Check the package ID.</p>':'')+
-    (a.reviewExcerpt?'<p>'+esc(a.reviewExcerpt)+'</p>':'')+
-    '<details><summary>Prefab details</summary><small>'+esc(a.name)+'</small><small>'+esc(a.packageId)+' · v'+esc(a.version)+'</small><small>'+esc(a.assetId)+'</small></details>'+
-    b('memberPin-'+i,'map-pin','Mark candidate','outline')+'</article>').join('')
+    (warnings.length?'<details class="scan-warning"><summary>'+(warnings.some(k=>k.startsWith('origin-census'))?'Some sources unverified':'Scan notes')+'</summary><small>'+esc(warnings.join(', '))+'</small></details>':'')+
+    (matches.length?'<div class="finder-views"><button type="button" data-gallery>Compare</button>'+
+      '<label class="row"><input type="checkbox" data-previews '+(s.memberArt?'checked':'')+'> Images</label></div>':'')+
+    '<div class="asset-grid">'+matches.map((a,i)=>assetTile({
+      name:a.facets.displayName||a.name,pack:a.packageName,
+      notice:[a.nameCollision?'Duplicate name':'',a.facets.rowEligible===false?'Manual only':'',
+        a.matchBoost<6&&s.members.textMatches!=null?(a.matchBoost?'Partial match':'Other candidate'):'',
+        a.saveEvidence?.status==='conflicting'?'Source conflict':''].filter(Boolean).join(' · '),
+      details:'<b>'+lotSize(a)+'</b><small>'+esc(a.facets.zoneName)+'</small><small>'+esc(facetLabel(a.facets))+'</small>'+
+        evidenceLine(a)+(a.reviewExcerpt?'<p>'+esc(a.reviewExcerpt)+'</p>':'')+
+        '<details><summary>Prefab details</summary><small>'+esc(a.name)+'</small><small>'+esc(a.packageId)+' · v'+esc(a.version)+'</small><small>'+esc(a.assetId)+'</small></details>',
+      actions:pinAction('memberPin-'+i,a.facets.displayName||a.name)
+    })).join('')+'</div>'
+  box.querySelector('[data-refine]').onclick=()=>{
+    form.closest('#contents').scrollTop=0
+    form.querySelector('.buildingFilters summary').click()
+  }
   const toggle=box.querySelector('[data-previews]')
   if(toggle){
     let stop,dialog
@@ -118,20 +136,22 @@ export function buildingResults(s){
       stop?.()
       box.querySelectorAll('figure.pinArt').forEach(el=>el.remove())
       if(!s.memberArt||!box.isConnected)return
-      box.querySelectorAll('article.tile').forEach(el=>el.insertAdjacentHTML('afterbegin',picture))
-      stop=observeArt(box,matches.map(a=>memberRef(a)))
+      stop=browseArt(box,matches.map(a=>memberRef(a)))
     }
     toggle.onchange=()=>{s.memberArt=toggle.checked;s.refreshMemberArt()}
-    s.refreshMemberArt()
   }
   box.querySelectorAll('article.tile').forEach((el,i)=>{
     const a=matches[i]
-    mountTagEditor(el,a,{snapshot:s.city.id,manualTags:a.facets.manualTags,onSave:tags=>{
+    mountTagEditor(el.querySelector('.asset-facts'),a,{snapshot:s.city.id,manualTags:a.facets.manualTags,onSave:tags=>{
       a.facets.manualTags=tags
       form.filtersUI.reload()
       if(s.members?.matches===matches&&form.isConnected)findMembers(s,companion,0)
     }})
   })
+  if(toggle){
+    groupLevels(box,matches.map(a=>memberRef(a)),s.members)
+    s.refreshMemberArt()
+  }
 }
 export async function findMembers(s,api,offset=0){
   const form=$('#memberSearch')
@@ -155,7 +175,7 @@ export async function findMembers(s,api,offset=0){
     if(s.memberPending===token){
       s.memberPending=false
       buildingResults(s)
-      $('#members')?.scrollIntoView({block:'nearest'})
+      $('#members')?.scrollIntoView({block:'start'})
     }
   }
 }
